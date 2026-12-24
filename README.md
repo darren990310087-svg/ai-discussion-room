@@ -1,70 +1,96 @@
-# AI協作討論室（Claude × ChatGPT × Gemini × Grok × Mistral × GitHub Copilot）
+<p align="center"><img src="docs/icon.png" width="128" alt="AI協作討論室的圖示"></p>
+<h1 align="center">AI協作討論室</h1>
+<p align="center">讓 Claude、ChatGPT、Gemini、Grok、Mistral、GitHub Copilot 一起討論你的問題，<br>互相挑錯，談攏了再給你答案。</p>
+<p align="center"><a href="../../releases/latest"><b>下載 1.0 版</b></a>　Windows 10／11（64 位元）</p>
 
-執行檔：`dist\ClaudeMuseArena\ClaudeMuseArena.exe`，雙擊就能開啟。
+![主畫面](docs/home.png)
 
-## 使用流程
-1. **你提問**：可以附上一個專案資料夾。
-2. **AI 分析**：所有 AI 同時從自己的身份角度分析問題，再把大家想問的合併成一份問題清單。
-3. **釐清細節**：你回答問題，可以點選建議選項，也可以按「略過」讓 AI 自行假設。
-4. **AI 討論**：第一輪大家同時各自提出答案，之後輪流發言、互相反駁，直到全員同意，或達到輪數上限、Token 上限，或被判定在原地打轉。
-5. **給出答案**：產出最終結論。沒有完全共識時，會列出「仍有分歧」的地方。
-6. **一起寫程式**（可選）：一位 AI 寫程式，其他 AI 審查並要求修正，最多來回 N 輪。做網站這類大東西時，會照結論裡的「要做的項目」分批寫、分批審，全部看完才算通過。完成後你可以再提修正意見，也可以按「還原所有變更」。
+## 這是什麼
 
-討論、寫程式、做文件的途中，都可以在畫面下方的輸入框補充文字、檔案、專案資料夾或以前的討論（按「＋」選，檔案也能直接拖進去），下一個發言或動手的 AI 就會看到。回答 AI 的問題、按「繼續討論」、送出修正意見時也一樣能附加。這場已經有專案資料夾時，再加的會當成**參考資料夾**（最多 3 個）：AI 只會看，不會改裡面的檔案；寫程式的 AI 只看得到重點節錄。額度不夠時，按上方 AI 底下的「加額度」就能當場加，已經退出的也會回來。
+只問一個 AI，它答錯了你也不容易發現。這個 App 會把同一個問題交給好幾個 AI，讓它們各自回答、互相反駁，最後整理成一份答案。沒談攏的地方也會列出來，不會假裝大家都同意。
 
-7. **做成簡報或 Word**（可選）：可以填要做幾頁，留空由 AI 決定；分工寫文案、排版、畫圖（有圓餅圖、長條圖、表格、時間軸）。寫的人看得到專案檔案和 App 量好的統計，空著沒填或前後重複的頁會退回重寫。其他 AI 審稿（圖裡的字有沒有超出或疊在一起由 App 量，有問題會請 AI 重畫，最多兩次），產生可以編輯的 `.pptx` 和 `.docx`，存在「文件\AI協作討論室」。
+討論完可以接著請它們寫程式、做簡報或畫圖。
 
-開始前可以做的設定：
-- **選 AI**：至少要選 2 個 AI。
-- **指定身份**：每個 AI 都可以指定身份，例如軟體架構師、資安審查員、魔鬼代言人、務實派，或自訂身份。
+![討論畫面](docs/talk.png)
+<p align="center"><sub>畫面裡的內容是示範資料</sub></p>
 
-## 六個 AI 怎麼接
-| AI | 方式 | 取得 |
+## 功能
+
+| 功能 | 說明 |
+|---|---|
+| **一起討論** | 選 2～6 個 AI，可以各自指定身份，例如軟體架構師、資安審查員、魔鬼代言人 |
+| **先問清楚** | 題目不夠清楚時，AI 會先問你，也可以略過 |
+| **寫程式** | 一個 AI 寫，其他 AI 審查並要求修正，不滿意可以一鍵還原 |
+| **做文件** | 產生可以編輯的 PowerPoint、Word、Excel，能指定要做幾頁 |
+| **畫圖** | 每個 AI 各畫一張，不看是誰畫的，投票選出最好的 |
+| **途中插話** | 討論到一半可以補充文字、檔案或整個資料夾 |
+| **手機接著用** | Android 手機掃 QR 碼配對，在外面也能連回家裡的電腦 |
+
+## 優點
+
+- **不用買 API 金鑰**：用你原本的 AI 帳號登入就能用，算在你自己的方案額度裡。
+- **會互相挑錯**：不是把答案排在一起給你看，而是真的來回反駁，直到談攏或到你設的上限。
+- **依據會核對**：AI 附上的來源，由程式去找原文比對，對不上的會標示出來。
+- **額度看得到、管得住**：每個 AI 剩多少額度都會顯示，也能分別設定最多用多少。
+- **做得出成品**：從討論一路做到程式、簡報、文件和圖片，不用換工具。
+- **資料留在你的電腦**：紀錄存在本機，問題和檔案只會送給你選的 AI。
+
+## 跟類似的專案比
+
+| 專案 | 它的做法 | 跟這個 App 比，不足的地方 |
 |---|---|---|
-| Claude | 本機 Claude Code CLI，用你的訂閱額度 | 安裝 Claude Code，並在終端機執行 `claude` 登入一次 |
-| ChatGPT | **預設**：本機 OpenAI Codex CLI（`codex exec`，唯讀沙箱、空白暫存資料夾），用 ChatGPT 帳號登入，算在 ChatGPT 方案額度裡，不用 API。備用：OpenAI API key（照用量付費） | ChatGPT 卡片 →「安裝並登入 ChatGPT」：用 winget 安裝 `OpenAI.Codex` 並執行 `codex login` |
-| Gemini | **預設**：本機 Google Antigravity CLI（`agy -p --output-format json`，空白暫存資料夾），用 Google 帳號登入，不用 API。備用：AI Studio API key | Gemini 卡片 →「安裝並登入 Gemini」：官方安裝程式 `antigravity.google/cli/install.ps1` + `agy login` |
-| Grok | xAI 官方 Grok Build CLI（`grok`），用 Grok 帳號登入。只負責回答，寫程式時由 App 寫入檔案。有專案資料夾時不讀檔案，從第 2 輪起審查其他 AI 的說法 | Grok 卡片 →「安裝並登入 Grok」 |
-| Mistral | 官方 Mistral Vibe CLI（`vibe -p`，空白暫存資料夾，工具全關），用 Mistral 帳號登入。只負責回答 | Mistral 卡片 →「安裝並登入 Mistral」：用 uv 安裝 `mistral-vibe` ，再開瀏覽器登入（不跑 Vibe 的個人化設定） |
-| GitHub Copilot | 官方 Copilot CLI（`copilot`，空白暫存資料夾），用 GitHub 帳號登入。只負責回答 | GitHub Copilot 卡片 →「安裝並登入 GitHub Copilot」：用 winget 安裝 `GitHub.Copilot` 並執行 `copilot login` |
+| [LLM Council](https://github.com/karpathy/llm-council) | 多個 AI 各自回答，互相評分後，由一個 AI 整理 | 要申請 OpenRouter 金鑰並儲值，還要自己用指令安裝。只互評一次，不會來回反駁。作者說明不會再維護 |
+| [Cherry Studio](https://github.com/CherryHQ/cherry-studio) | 在同一個視窗使用很多家的模型，並比較回答 | 雲端模型主要靠自己設定 API 金鑰。說明裡沒有讓 AI 互相反駁、達成共識的流程 |
+| [ChatHub](https://github.com/chathub-dev/chathub) | 瀏覽器外掛，同時問多個 AI，把回答並排 | 誰對誰錯要自己比。說明裡沒有共同寫程式、審查或做簡報的功能 |
+| [ChatDev](https://github.com/OpenBMB/ChatDev)、[MetaGPT](https://github.com/FoundationAgents/MetaGPT) | 讓多個 AI 扮演不同職位，合作寫軟體 | 要先裝 Python 和 Node.js，再設定 API 金鑰，比較適合會寫程式的人 |
+| [council](https://github.com/seeARMS/council) | 同時問 Codex、Claude、Gemini，再合併成一個答案 | 只有指令，沒有視窗畫面。只支援三家，也不會來回討論 |
+| [Conclave](https://github.com/adndvlp/conclave) | 多個 AI 辯論後再寫程式，做法跟這個 App 最接近 | 以寫程式為主。作者標明是實驗專案，會有錯誤，不建議正式使用 |
 
-**App 本身不需要登入**：打開就直接進主畫面，紀錄存在這台電腦。只有 AI 要各自登入：每個 AI 各自用自己的官方程式在瀏覽器登入，App 不經手任何密碼；登入狀態由 `claude auth status`、`codex login status`、`agy login --status` 檢查。（以前用 Google 帳號登入時的紀錄，第一次開新版時會自動搬過來。）
+<sub>依各專案 2026 年 12 月的官方說明整理，之後可能會改變。它們也有這個 App 沒有的優點，例如 Cherry Studio 支援 Mac 和 Linux。</sub>
 
-在設定填好之後，每個 AI 都可以按「測試」確認連線。測試不會消耗 token。
+## 開始使用
 
-## 額度保護
-| 項目 | 預設 | 程式寫死的上限 |
-|---|---|---|
-| 討論輪數 | 4 | 8 |
-| 討論 Token | 60k | 300k |
-| 寫程式 Token | 250k | 1M |
-| 審查輪數 | 2 | 4 |
-| 每次發言大約幾個字 | 600 | 2000 |
+1. 到[下載頁](../../releases/latest)下載「安裝程式」並打開。不想安裝就下載「免安裝版」，解壓縮後直接執行。
+2. 在 AI 的卡片上按「安裝並登入」，用你自己的帳號登入。討論至少要 2 個 AI。
+3. 輸入問題，按「開始」。
 
-其他省額度的做法：
-- **精簡上下文**：較早的發言只保留各自的提案，不重送全文。
-- **Claude 工具限制**：分析階段只能讀檔。辯論階段不能用任何工具，也不載入預設的長系統提示。
-- **該想的想深一點，小雜事少想**：討論、寫程式和審查用高思考強度；Grok、Mistral 太慢，維持低。Gemini 看你選的模型名稱。
-- **小雜事用便宜的模型**：合併問題、判斷有沒有卡住用 haiku；最終答案用你選的 Claude 模型。
-- **僵局偵測**：偵測到原地打轉就提前收斂，不會繼續耗額度。
+安裝時如果出現「Windows 已保護您的電腦」，是因為程式沒有買數位簽章。先用下載頁的 `SHA256.txt` 確認檔案沒被改過，再按「其他資訊」→「仍要執行」。
+
+## 使用前要知道
+
+- 電腦版只支援 Windows，手機版只支援 Android 11 以上，而且要連回開著的電腦才能用。
+- 同時用好幾個 AI，花的時間和額度會比只問一個多。
+- Grok 和 Mistral 的回應比較慢，有時會逾時。
+- 全部的 AI 都答錯時，討論也不一定抓得出來。重要的事請再自己查證。
 
 ## 安全
-- **寫程式能做的事**：AI 只能讀寫你選的資料夾，**不能執行任何指令**。AI 輸出的檔案路徑如果跑到資料夾外，App 會拒絕寫入。
-- **可能有密碼的檔案不給 AI**：`.env`、金鑰檔、`credentials.json` 這類檔案，還有裡面寫了密碼或金鑰的設定檔，AI 只看得到檔名，也不能改。直接寫在程式碼（`.py`、`.js`）裡的密碼認不出來，請移到 `.env`。你自己附加的檔案照樣會給 AI 看。
-- **自動備份**：開始寫程式前，App 會備份文字檔，之後可以一鍵還原。
-- **加密保存**：API key 用 Windows DPAPI 加密。
-- **本機伺服器**：只聽 127.0.0.1，而且每次啟動會換一組隨機 token。
 
-## 重新打包
-App 的視窗、選檔案和選資料夾的視窗是 Rust 寫的，放在 `window\`。改過才要先重新編譯（需要 Rust 和 Visual Studio 的 C++ 工具）：
-```powershell
-pwsh -File .\window\build.ps1
-```
-再打包：
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1
-```
-每次打包都會自動用 Git 存一版原始碼（`tools\save_version.ps1`）。看存過哪些版本：
-```powershell
-git log --oneline
-```
+- 登入由各家 AI 的官方工具處理，App 不會看到你的密碼。
+- AI 只能修改你選的資料夾，不能在你的電腦執行指令。
+- 寫程式前會自動備份文字檔（超過 2 MB 的檔案除外）。
+- `.env`、金鑰檔這類可能有密碼的檔案，不會給 AI 看內容。
+
+## 程式分布
+
+| 語言 | 比重 | 用在哪裡 |
+|---|---:|---|
+| Python | 79.2% | 討論流程、呼叫 AI、做文件，還有測試 |
+| JavaScript | 11.7% | 畫面上的按鈕和內容 |
+| Java | 2.9% | Android 手機版 |
+| CSS | 2.6% | 畫面外觀 |
+| PowerShell | 1.7% | 打包和安裝 |
+| HTML | 1.6% | 畫面結構 |
+| Rust | 0.4% | Windows 視窗 |
+
+| 資料夾 | 比重 | 內容 |
+|---|---:|---|
+| `app` | 61.3% | 電腦版主程式 |
+| `tests` | 33.8% | 63 個自動測試，全部通過才會打包 |
+| `phone` | 3.1% | Android 手機版 |
+| `tools`、`window`、打包腳本 | 1.8% | 安裝程式、Windows 視窗、打包工具 |
+
+想看怎麼運作、怎麼自己打包，請看[開發說明](docs/開發說明.md)。
+
+---
+
+<sub>這是個人專案，跟 Anthropic、OpenAI、Google、xAI、Mistral AI、GitHub 沒有合作關係。各產品名稱和標誌屬於各自的公司。</sub>

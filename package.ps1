@@ -1,9 +1,9 @@
 ﻿# 產生可以發送給別人的安裝檔：release\AI協作討論室-安裝程式-v<版本>.exe
 # 步驟：打包程式 → 資安檢查（不能夾帶密碼、個人資料）→ 壓縮 + 雜湊 → 用 Windows 內建 IExpress 做成單一安裝檔
-param([string]$Version = "1.0.0")
+param([string]$Version = "1.0")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "版本號格式要像 1.0.0" }
+if ($Version -notmatch '^\d+(\.\d+){1,2}$') { throw "版本號格式要像 1.0 或 1.0.1" }
 
 # 0) 全部測試（含額度用量測試）沒過就不打包
 & "$PSScriptRoot\tests\run.ps1"
@@ -127,7 +127,7 @@ SourceFiles0=$stage\
     Copy-Item "$PSScriptRoot\tools\installer\README-給使用者.txt" (Join-Path $rel "使用說明.txt") -Force
     # 6) 新版做好之後，自動刪掉 release 裡的舊版安裝檔與免安裝版，只留最新的
     Get-ChildItem -LiteralPath $rel -File | Where-Object {
-        $_.Name -match '^AI協作(?:討論室|競技場)-(安裝程式|免安裝版)-v(\d+\.\d+\.\d+)\.(exe|zip)$' -and $Matches[2] -ne $Version
+        $_.Name -match '^AI協作(?:討論室|競技場)-(安裝程式|免安裝版)-v(\d+(?:\.\d+){1,2})\.(exe|zip)$' -and $Matches[2] -ne $Version
     } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force; Write-Host "已刪除舊版：$($_.Name)" }
     Write-Host "完成：$setup" -ForegroundColor Green
     $sums | ForEach-Object { Write-Host $_ }

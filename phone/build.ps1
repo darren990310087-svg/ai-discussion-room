@@ -1,6 +1,6 @@
 ﻿# 做手機 App 的安裝檔（APK）。用 Google 官方的 Android 工具，不需要 Android Studio。
 # 用法：pwsh phone\build.ps1 [-Version 1.0]。改版時 AndroidManifest.xml 的 versionCode 和 app\phone.py 的 APK 都要加 1，手機連上電腦時才會自動更新。
-param([string]$Tools = "$env:USERPROFILE\android-build-tools", [string]$Version = "2.2")
+param([string]$Tools = "$env:USERPROFILE\android-build-tools", [string]$Version = "1.0")
 $ErrorActionPreference = 'Stop'
 $bt = "$Tools\bt\android-16"; $jar = "$Tools\pf\android-36\android.jar"
 $qr = "$Tools\zxing\core-3.5.3.jar"   # 辨識 QR 碼的 ZXing（Apache 2.0），來自 Maven Central 的 com.google.zxing:core
