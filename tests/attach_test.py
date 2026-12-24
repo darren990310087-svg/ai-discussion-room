@@ -63,8 +63,8 @@ put(F, "a.py", "def hello_there():\n    return 1\n"); calls.clear(); want["talk"
 assert d["folder"] == F and [r["name"] for r in d["refs"]] == [N1] and all(f"# {N1}（使用者附加" in c and "hello_there" in c for c in t) and any("📁 附加參考資料夾：素材 一（AI 只會看" in m["body"] for m in d["messages"])
 got = next(c for c in t if "你要看的" in c); assert "50| 第49點" in got and "可能有密碼" in got and "zQ7-x9Kp2" not in "".join(c[2] for c in calls) and "1| def hello_there" in got, got[-900:]   # 只寫 a.py：看專案的，不是參考的
 no(lambda: e.extend(U, i, {}, 1, folder=R1), "已經有這個資料夾"); print("PASS reference folder in a discussion")
-e.start_coding(U, i, F, "gpt", 1, 100000); wait(i); calls.clear(); want["review"] = [f"{N1}/重點.md:3-4"]; e.feedback(U, i, "照素材改", folder=R2); d = wait(i)
-assert [r["name"] for r in d["refs"]] == [N1, N1 + "_2"] and "第二份素材" in of("code")[0] and "只有下面的節錄" in of("code")[0] and f"- {N1}_2/" in of("review")[0] and "3| 第2點" in of("review")[1] and disk(R1) == was and {x["path"] for x in d["code"]["changed"]} == {"a.py"}; print("PASS reference folder while coding, never written")
+e.start_coding(U, i, F, "gpt", 1, 100000); wait(i); calls.clear(); want["review"] = [f"{N1}/重點.md:3-4", f"{N1}/重點.md:?第7點"]; e.feedback(U, i, "照素材改", folder=R2); d = wait(i)
+assert [r["name"] for r in d["refs"]] == [N1, N1 + "_2"] and "第二份素材" in of("code")[0] and "只有下面的節錄" in of("code")[0] and f"- {N1}_2/b.md" in of("review")[0] and f"{N1}/重點.md:8 第7點" in of("review")[1] and "3| 第2點" in of("review")[1] and disk(R1) == was and {x["path"] for x in d["code"]["changed"]} == {"a.py"}; print("PASS reference folder while coding, never written")
 os.rename(R2, R2 + "x"); calls.clear(); e.feedback(U, i, "再改"); d = wait(i); assert "現在找不到這個資料夾" in of("code")[0] and any("找不到參考資料夾" in m["body"] for m in d["messages"]); os.rename(R2 + "x", R2)
 e.feedback(U, i, "x", folder=put(os.path.join(T, "三"), "c.md", "c")); wait(i); no(lambda: e.feedback(U, i, "x", folder=T), "最多加 3 個")
 assert "refs" not in e.portable(storage.load_debate("attachtest", i)); j = e.rerun(U, i); d = wait(j); assert len(d["refs"]) == 3 and d["folder"] == F

@@ -571,7 +571,7 @@ def _find_file(files, name):
 def read_project(folder, item, room=10 ** 9):
     """AI 要求看的專案內容 → (整理後的項目, 內容)。item："路徑:起-訖"，或 "?文字"（找出現在哪幾行）。
     只讀得到 _walk_text_files 列出的檔案，所以不會跑到專案外面。讀不到、或搜尋結果沒有全部列出時，項目是空字串（不算看過）。"""
-    item = str(item).strip()[:300]
+    item = re.sub(r"^[^?].*?:\?(?=\S)", "?", str(item).strip()[:300])   # AI 常把兩種寫法混在一起：「檔名:?文字」就當成找文字
     files = _text_files(folder)
     if item.startswith("?"):
         word, hits = item[1:].strip(), []
@@ -2813,13 +2813,14 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
 """ + ("Diff 只有改到的地方，這次不能看其他檔案：只退回 Diff 裡看得出來的問題。沒列出的程式碼不要猜，也不可以當成退件的理由。" if self.no_read(ai) else """Diff 只有改到的地方；狀態是「新增」的檔案，Diff 裡已經是全部內容，不用再看。要不要核准取決於沒列出的程式碼（例如它呼叫的函式怎麼寫）時，先看再判斷：這次只輸出 {"read": ["檔名:起-訖行", "?要找的文字"]}（一次最多 %d 項），App 會把內容給你，再請你審查，最多看 %d 次。不可以用「請確認」「沒有看到」當退件的理由。""" % (READ_ITEMS, READ_STEPS)))
             # 沒有先討論、或途中才附加的檔案：結論裡沒有它的內容，審查的人也要看得到才能核對
             files = bool(self.data.get("direct")) or any(f.get("late") for f in self.data.get("files") or [])
+            extra = [] if self.no_read(ai) else [rel for rel, _ in _text_files(self.where()) if rel.startswith(REF)]
             prompt = (self.context(include_digest=files) + f"\n\n# 最終答案\n{self.answer_for_ai()}"
                       + "\n\n# 自動語法檢查\n" + (f"沒有完成：{'；'.join(c['syntax_missed'])}。請你自己看這些檔案的語法有沒有錯。" if c.get("syntax_missed") else
                                                   "App 已自動檢查 .py / .json / .js 與 HTML 內的 script，沒有發現語法錯誤。")
                       + "你專心看邏輯、安全與是否符合需求（例如按鈕事件有沒有綁上、元素 id 是否對得上、畫面是否真的能操作）。"
                       + self.plan_text("寫的人沒有回報做完") + ("\n對照這份清單：漏做、只做一半、只有空殼的要退件。標「要使用者自己確認」的不用退件，除非寫檔案就能做好。" if c.get("plan") else "")
                       + "\n\n# 變更檔案\n" + "\n".join(f"- {x['status']} {x['path']}" for x in changed) + batch
-                      + ("\n\n# 可以對照的參考資料夾（檔名前面要加資料夾名稱）\n" + "\n".join(f"- {name}/" for name, _ in self.where()[1:]) if self.where()[1:] and not self.no_read(ai) else "")
+                      + ("\n\n# 使用者附加的參考檔案（跟這次有關就先看再審；檔名要照這裡寫）\n" + "\n".join(f"- {x}" for x in extra[:60]) + ("\n- …" if extra[60:] else "") if extra else "")
                       + f"\n\n# Diff\n```diff\n{diff}\n```")
             seen, got, spent, room, steps = [], "", 0, READ_TURN, 0 if self.no_read(ai) else READ_STEPS
             for more in range(steps, -1, -1):   # 要先看程式就給它看，最後一次一定要給結論
