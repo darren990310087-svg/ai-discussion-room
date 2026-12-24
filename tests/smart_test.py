@@ -83,6 +83,14 @@ if shutil.which("node"):
     assert score(*O, ("a", "disagree", 9), ("b", "agree", 9), ("c", "agree", 9), ("a", "disagree", 9))[0] == 33 and score(*O, ("a", "disagree", 9), ("b", "agree", 9), left="c")[0] == 95
 print("PASS score counts people")
 
+# 4d 輪數打超過上限，畫面要馬上改回上限（電腦端只會跑到上限，畫面寫 100 會讓人誤會）
+HTML = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "ui", "index.html"), encoding="utf-8").read(); assert f'id="optRounds" min="1" max="{storage.HARD_MAX_ROUNDS}"' in HTML and f"上限 {storage.HARD_MAX_ROUNDS} 輪" in HTML and f"上限 ${{coding ? {storage.HARD_MAX_REVIEW} : {storage.HARD_MAX_ROUNDS}}}" in JS
+if shutil.which("node"):
+    cap = JS[JS.index('for (const ev of ["input", "change"])'):]; cap = cap[:cap.index("}, true);") + 9]
+    js = "const S={config:{max_rounds:4}},H={},document={addEventListener:(k,f)=>H[k]=f};" + cap + "const go=(id,v)=>{const x={id,value:v,min:'1',max:'8',defaultValue:''};H.input({target:x});H.change({target:x});return +x.value};console.log(JSON.stringify([...['100','9','8','3','0','-5','2.6',''].map(v=>go('optRounds',v)),go('extRounds','50'),go('other','100')]))"
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8"); assert r.stdout.strip() == "[8,8,8,3,4,4,3,4,8,100]", (r.stdout, r.stderr)
+print("PASS rounds capped on screen")
+
 # 5 小雜事才想得少
 assert not any("effort" in k for *_, k in calls); s.call("claude", "s", "q", effort="low"); assert calls[-1][3]["effort"] == "low"; print("PASS chores")
 print("ALL OK")

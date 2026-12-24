@@ -1,6 +1,6 @@
-﻿# 產生可以發送給別人的安裝檔：release\AI協作討論室-安裝程式-v<版本>.exe
+# 產生可以發送給別人的安裝檔：release\AI協作討論室-安裝程式-v<版本>.exe
 # 步驟：打包程式 → 資安檢查（不能夾帶密碼、個人資料）→ 壓縮 + 雜湊 → 用 Windows 內建 IExpress 做成單一安裝檔
-param([string]$Version = "1.0")
+param([string]$Version = "1.01")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 if ($Version -notmatch '^\d+(\.\d+){1,2}$') { throw "版本號格式要像 1.0 或 1.0.1" }

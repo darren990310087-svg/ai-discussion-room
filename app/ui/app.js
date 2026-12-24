@@ -167,6 +167,12 @@ $("optEndless").onchange = () => { P.set("endless", $("optEndless").checked); en
 
 $("optClarify").onchange = () => P.set("clarify", $("optClarify").checked);
 // 數字欄位邊打就邊記（不用等游標離開欄位，直接關 App 也記得住）
+// 輪數超過上限就改回上限：電腦端本來就只跑到上限，畫面不能顯示跑不到的數字（用 capture：要比各格自己的處理先做）
+for (const ev of ["input", "change"]) document.addEventListener(ev, ({ target: x }) => {
+  if (!/^(opt|ext)Rounds$/.test(x.id)) return;
+  if (+x.value > +x.max) x.value = x.max;
+  else if (ev === "change" && !(Number.isInteger(+x.value) && +x.value >= 1)) x.value = Math.round(+x.value) >= 1 ? Math.round(+x.value) : x.defaultValue || S.config.max_rounds;
+}, true);
 $("optRounds").oninput = $("optRounds").onchange = () => { const v = Math.round(+$("optRounds").value); if (v >= 1 && v <= 8) P.set("rounds", v); };
 $("prefsReset").onclick = async () => {
   if (!confirm("把開新問題的選項（參與的 AI、身份、討論和寫程式的上限、流程、額度、上網）恢復成預設值？")) return;
@@ -1118,7 +1124,7 @@ function extendCard(d, coding) {
   }).join("");
   return `<div class="card surface extend-card"><h3>還沒滿意？${coding ? "再加額度繼續" + (d.code.doc ? "製作" : "寫程式") : "繼續討論"}</h3>
     <p class="desc">${d.final?.reason || d.limit_reason ? `停下原因：${esc(plain(d.final?.reason || d.limit_reason)).replace(/。$/, "")}。` : ""}從中斷的地方接著做，不用重來。填 0 代表那個 AI 不加${coding ? "" : "，沿用原本剩下的額度"}。${!coding && Object.keys(d.left || {}).length ? `<br>${esc(Object.keys(d.left).map((a) => (AIS[a] || { name: a }).name).join("、"))} 已退出：有加額度就會回到討論，填 0 就繼續不參加。` : ""}</p>
-    <div class="code-form">${rows}<label${coding && d.participants.filter((p) => !isOut(d, p.ai)).length < 2 ? ' class="hidden"' : ""}>${coding ? (d.code.doc ? "再審稿幾輪" : "再審查幾輪") : "再討論幾輪"} <input id="extRounds" type="number" min="1" max="${coding ? 4 : 8}" value="${coding ? 1 : 2}"></label></div>
+    <div class="code-form">${rows}<label${coding && d.participants.filter((p) => !isOut(d, p.ai)).length < 2 ? ' class="hidden"' : ""}>${coding ? (d.code.doc ? "再審稿幾輪" : "再審查幾輪") : "再討論幾輪"}（上限 ${coding ? 4 : 8}） <input id="extRounds" type="number" min="1" max="${coding ? 4 : 8}" value="${coding ? 1 : 2}"></label></div>
     ${coding && (d.code.total?.pct || d.code.total?.tok) ? totalRow(d, "extTotal", "總上限再加", "全部 AI 加起來再多用", d.code.total.pct ? d.participants.filter((p) => caps[p.ai]?.pct).length * 5 : d.participants.length * 30000) : ""}
     <label class="switch" title="之後再到上限時自動續加（額度只剩 2% 時一定會停）"><input type="checkbox" id="extAuto" ${a.on ? "checked" : ""}><span></span>之後到上限也自動續加（最多 ${a.max || 5} 次）</label>
     ${coding ? "" : `<textarea data-keep="extText" id="extText" rows="2" maxlength="5000" placeholder="還想問什麼、補充什麼？AI 會先看這裡再接著討論（可不填）"></textarea><div class="attach-list hidden" id="cardFiles"></div>`}

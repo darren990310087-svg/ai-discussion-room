@@ -71,7 +71,7 @@
           <div class="opt-group" data-talk>
             <span class="og-label">流程</span>
             <label class="switch"><input type="checkbox" id="optClarify" checked><span></span>先問清楚我的需求</label>
-            <label class="og-num" id="roundsWrap">討論最多 <input type="number" id="optRounds" min="1" max="8"> 輪</label>
+            <label class="og-num" id="roundsWrap">討論最多 <input type="number" id="optRounds" min="1" max="8"> 輪<span class="og-hint">上限 8 輪</span></label>
             <label class="switch" title="不限輪數：達成共識後還會繼續互相挑毛病、精進答案；只有按停止、或 AI 額度到上限時才會停"><input type="checkbox" id="optEndless"><span></span>無限討論</label>
             <span id="endlessHint" class="og-hint hidden">只有按停止、或 AI 額度到上限才會停</span>
           </div>
@@ -267,6 +267,6 @@
 
 <input type="file" id="phoneFiles" class="hidden" multiple aria-label="選擇手機裡的檔案">
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script src="app.js?v=106"></script>
+<script src="app.js?v=107"></script>
 </body>
 </html>
