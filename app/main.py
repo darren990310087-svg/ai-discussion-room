@@ -543,9 +543,10 @@ class PhoneHandler(Handler):
         p = path.split("/")
         if path == "/api/debate":
             body["device"] = self._mine()["set"]
-        if len(p) == 5 and p[4] not in ("stop", "pause"):   # 改 App 自己的那幾場：手機只能看、暫停和停止
+        if len(p) == 5 and p[4] not in ("stop", "pause", "add-quota"):   # 會改到 App 自己程式的：手機只能看、暫停、停止和加額度。只是拿來討論、做文件的不算
             d = engine.live(p[3]) or storage.load_debate(user["sub"], p[3]) or {}
-            if any(f and phone._own(f) for f in (d.get("folder"), (d.get("code") or {}).get("folder"), *(r["path"] for r in d.get("refs") or []))):
+            writes = p[4] == "code" or p[4] == "rerun" and (d.get("direct") or {}).get("kind") == "code"   # 沒指定資料夾時，會寫進這場的專案資料夾
+            if rsi.using(sid=p[3]) or any(f and phone._own(f) for f in ((d.get("code") or {}).get("folder"), writes and (body.get("folder") or d.get("folder")))):
                 raise ValueError("這場改的是 App 自己的程式，只能在電腦上操作")
         return body
 

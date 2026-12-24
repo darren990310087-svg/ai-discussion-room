@@ -2,6 +2,7 @@
 import gzip, http.client, json, os, re, sys, tempfile, threading, time
 sys.path.insert(0, r"C:\ciaude\AI討論\app")
 import storage
+from unittest import mock
 assert "phones.json" not in os.listdir(storage.APP_DIR) if os.path.isdir(storage.APP_DIR) else True, "要用測試專用的 APPDATA"
 os.makedirs(storage.APP_DIR, exist_ok=True)
 import engine, main, phone, providers
@@ -98,7 +99,15 @@ new = lambda **k: req("POST", "/api/debate", {"topic": "t", "participants": [{"a
 for bad in ({"folder": "C:\\Windows"}, {"folder": own}, {"folder": F + "\\.."}, {"files": [{"name": "a", "path": "C:\\a"}]}, {"files": ["C:\\a"]}): assert new(**bad)[0] == 400 and not got, bad
 assert new(folder=F.upper(), device={"claude_path": "C:\\evil.exe"})[0] == 200 and F in got[0] and got[0][-1]["device"]["reply_words"] == 321 and "claude_path" not in got[0][-1]["device"]
 n = len(got); assert req("POST", "/api/debate?x=1", {"topic": "t", "participants": [{"ai": "claude"}], "device": {"claude_model": 'x" & calc'}}, token=T)[0] == 200 and len(got) == n + 1 and "calc" not in str(got[-1][-1]["device"]); print("PASS query string cannot skip the check")
-s, j, _ = req("POST", "/api/debate/" + "b" * 12 + "/feedback", {"text": "改"}, token=T); assert s == 400 and "只能在電腦" in j["error"], j
+# b：只是拿 App 的程式當資料來討論；e：正在改 App 的程式；f：直接寫程式改 App
+mk("e", own, code={"folder": own, "changed": [], "status": "approved"}, stage="code_done"); mk("f", own, direct={"kind": "code"}); import rsi
+def held(i, act, **k): s, j, _ = req("POST", f"/api/debate/{i * 12}/{act}", k, token=T); return "只能在電腦上操作" in str((j or {}).get("error"))
+with mock.patch.object(engine, "start_coding") as go: assert held("b", "code", writer="gpt") and not go.called and not held("b", "code", writer="gpt", folder=F) and go.call_args[0][2] == F   # 沒指定資料夾就會寫進 App
+assert not any(held("b", x, text="補充", ai="claude", pct=5) for x in ("add-quota", "say", "answer", "extend", "retry", "drop"))
+assert all(held("e", x, text="改") for x in ("feedback", "extend", "resume", "retry", "reload", "code", "say")) and held("f", "rerun") and not held("e", "add-quota", ai="claude", pct=5)
+with mock.patch.object(rsi, "using", lambda ai="", sid="": sid == "b" * 12), mock.patch.object(rsi, "add") as add: assert held("b", "say", text="x") and not held("b", "add-quota", ai="claude", pct=5) and add.called
+for i in "ef": storage.delete_debate(U["sub"], i * 12)
+print("PASS only blocked when it would change the App itself")
 for i in "ac": x = storage.load_debate(U["sub"], i * 12); x["usage"] = {}; storage.save_debate(U["sub"], x)
 x = storage.load_debate(U["sub"], "a" * 12); x["device"] = {"reply_words": 77, "claude_path": "C:\\evil.exe"}; storage.save_debate(U["sub"], x)
 c = engine._session(U, "a" * 12).cfg; assert c["reply_words"] == 77 and "evil" not in c["claude_path"] and engine._session(U, "c" * 12).cfg["reply_words"] != 77   # 手機開的那場，在哪一台繼續都用手機的設定
