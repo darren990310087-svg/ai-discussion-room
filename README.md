@@ -50,6 +50,7 @@
 
 ## 安全
 - **寫程式能做的事**：AI 只能讀寫你選的資料夾，**不能執行任何指令**。AI 輸出的檔案路徑如果跑到資料夾外，App 會拒絕寫入。
+- **可能有密碼的檔案不給 AI**：`.env`、金鑰檔、`credentials.json` 這類檔案，還有裡面寫了密碼或金鑰的設定檔，AI 只看得到檔名，也不能改。直接寫在程式碼（`.py`、`.js`）裡的密碼認不出來，請移到 `.env`。你自己附加的檔案照樣會給 AI 看。
 - **自動備份**：開始寫程式前，App 會備份文字檔，之後可以一鍵還原。
 - **加密保存**：API key 用 Windows DPAPI 加密。
 - **本機伺服器**：只聽 127.0.0.1，而且每次啟動會換一組隨機 token。
@@ -62,4 +63,8 @@ pwsh -File .\window\build.ps1
 再打包：
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+每次打包都會自動用 Git 存一版原始碼（`tools\save_version.ps1`）。看存過哪些版本：
+```powershell
+git log --oneline
 ```

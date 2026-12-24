@@ -75,9 +75,10 @@ addEventListener("pagehide", () => P.flushNow());
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") P.flushNow(); });
 
 const REMOTE = () => !!S.config.remote;   // 手機連進來的：同一套畫面，只能在電腦上做的事藏起來（伺服器那邊也擋）
-async function api(path, body) {
-  const r = await fetch(path, { method: body === undefined ? "GET" : "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
+// 連不上、等太久（ms）、傳到一半斷線，都丟 TypeError：畫面靠這個分辨是斷線還是伺服器說不行
+async function api(path, body, ms) {
+  const r = await fetch(path, { signal: ms ? AbortSignal.timeout(ms) : undefined, method: body === undefined ? "GET" : "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }).catch((e) => { throw new TypeError(e.message); });
+  const j = await r.json().catch(() => { if (r.ok) throw new TypeError("連線中斷"); return {}; });
   if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { code: j.code, files: j.files });
   return j;
 }
@@ -193,15 +194,23 @@ function webUI() {
   $("optWeb").onchange = sync; document.querySelectorAll('input[name="webEng"]').forEach((r) => (r.onchange = sync)); sync();
 }
 // 主畫面即時更新，電腦和手機互相看得到對方做了什麼：歷史清單、開著的對話、AI 狀態每 5 秒看一次；額度要叫出每個 AI 的程式，所以久一點
-$("phoneUpdate").onclick = $("reBtn").onclick = () => { location.href = "aidiscuss://reconnect?v=" + S.config.apk; };   // 手機 App 會攔下來處理
+$("phoneUpdate").onclick = $("reBtn").onclick = $("offBtn").onclick = () => { location.href = "aidiscuss://reconnect?v=" + S.config.apk; };   // 手機 App 會攔下來處理
 $("phoneUnpair").onclick = () => { location.href = "aidiscuss://unpair"; };
 $("phoneOptions").onclick = () => { location.href = "aidiscuss://options"; };
+// 手機沒連上時蓋住舊畫面，免得以為還連著；離開畫面就先蓋住，回來確定連上才打開
+function offline(on) {
+  on = on || (REMOTE() && document.hidden);
+  $("offCover").classList.toggle("hidden", !on);   // 電腦上不會顯示（phone-only）
+  if (!!S.offline === on) return;
+  S.offline = on; if (!on) S.tickAt = 0;
+  if (!REMOTE()) toast(on ? "暫時連不上 App，正在自動重試…" : "已重新連上", on);
+}
 async function live() {
   if (!S.user || document.hidden || S.living) return;
   S.living = true;
   try {
-    const { config } = await api("/api/state?fast=1"), sig = JSON.stringify(config);
-    if (S.offline) { S.offline = false; toast("已重新連上"); S.tickAt = 0; }
+    const { config } = await api("/api/state?fast=1", undefined, REMOTE() ? 6000 : 0), sig = JSON.stringify(config);   // 電腦關機時手機不會馬上知道，要自己設時限
+    offline(false);
     if (REMOTE() && config.run !== S.run && !S.current && !$("topic").value.trim() && !document.querySelector(".modal:not(.hidden)")) {   // 電腦換過新版：手上沒在忙才更新
       const newer = config.apk > S.apk; S.run = config.run; S.apk = config.apk;
       if (newer) location.href = "aidiscuss://update?v=" + config.apk; else location.reload();
@@ -212,10 +221,10 @@ async function live() {
     }
     loadHistory(); if (Date.now() - S.infoAt > (REMOTE() ? 120000 : 300000)) loadInfo();
   } catch (e) {
-    if (e instanceof TypeError && !S.offline) { S.offline = true; toast(REMOTE() ? "暫時連不上電腦，正在自動重試…一直連不上的話，按右上角的「重新讀取」" : "暫時連不上 App，正在自動重試…", true); }
+    if (REMOTE() || e instanceof TypeError) offline(true);   // App 沒開時，手機收到的是 Tailscale 回的錯誤，不是連線失敗
   } finally { S.living = false; }
 }
-setInterval(live, 5000); document.addEventListener("visibilitychange", live);
+setInterval(live, 5000); document.addEventListener("visibilitychange", () => { if (REMOTE() && document.hidden) offline(true); live(); });
 for (const t of ["pointerdown", "keydown"]) document.addEventListener(t, () => (S.touchAt = Date.now()), true);
 // 切回 App 時重新看一次有沒有 ego：剛裝好馬上能選、剛移除馬上不能選
 addEventListener("focus", async () => {
@@ -794,7 +803,7 @@ async function tick() {
   if (S.data?.id === id && (document.hidden || !S.data.running) && Date.now() - (S.tickAt || 0) < (S.data.running ? 6000 : S.data.quota?.settled === false ? 5000 : 60000)) return;   // 結束後只剩補量會變；按任何按鈕都會立刻重讀
   S.tickAt = Date.now(); S.ticking = true;
   try {
-    let d = await api(`/api/debate/${id}${S.data?.id === id && S.data.tag ? `?tag=${S.data.tag}` : ""}`); if (d.same) d = S.data; if (S.offline) { S.offline = false; toast("已重新連上"); } if (S.current !== id) return;
+    let d = await api(`/api/debate/${id}${S.data?.id === id && S.data.tag ? `?tag=${S.data.tag}` : ""}`, undefined, REMOTE() ? 30000 : 0); if (d.same) d = S.data; offline(false); if (S.current !== id) return;
     const was = S.data?.id === id ? S.data.running : undefined; S.data = d;
     try { render(d); } catch (e) {   // 匯入的檔案欄位不對：只有這一場看不到，不能說成連不上 App
       console.error(e); S.sig = "";
@@ -805,7 +814,7 @@ async function tick() {
     if (was && !d.running) loadInfo(true, ids);   // 討論結束 → 更新剩餘額度
     else if (d.running && d.quota?.mode !== "percent" && Date.now() - (S.infoAt || 0) > 90000) loadInfo(true, ids);   // % 模式引擎自己會量，不用再查
   } catch (e) {
-    if (e instanceof TypeError) { if (!S.offline) toast("暫時連不上 App，正在自動重試…", true); S.offline = true; }   // 連線失敗；伺服器回的錯誤照常顯示
+    if (e instanceof TypeError) offline(true);   // 連線失敗；伺服器回的錯誤照常顯示
     else if (S.current === id && S.lastErr !== e.message) { S.lastErr = e.message; toast(e.message, true); }
   } finally { S.ticking = false; }
 }

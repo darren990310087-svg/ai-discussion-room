@@ -118,3 +118,15 @@ phone.new_code(); T2 = pair(phone._now["code"])[1]["token"]; assert req("POST", 
 assert req("GET", "/api/debates", token=T2)[0] == 403 and req("GET", "/api/debates", token=T)[0] == 200 and len(phone.status()["phones"]) == 1; print("PASS phone unpairs only itself")
 phone.remove(mine); assert mine not in open(phone.OWN, encoding="utf-8").read(); assert req("GET", "/api/debates", token=T)[0] == 403; phone.stop(); assert not phone.wanted() and not phone.is_on()
 open(phone.PATH, "w").write("{壞掉"); assert not phone.wanted() and not phone.check(T); print("PASS removed means blocked")
+
+# 手機沒連上（電腦關機一直等、App 沒開、傳到一半斷線）或離開畫面時，舊畫面要蓋住；電腦版不蓋
+import subprocess
+JS = open(r"C:\ciaude\AI討論\app\ui\app.js", encoding="utf-8").read(); cut = lambda a, b: JS[JS.index(a):JS.index(b)]
+js = r'''let NET="ok",phone=true,TOKEN="";const document={hidden:false},S={config:{},user:{},touchAt:0},cover={on:false},REMOTE=()=>phone,toast=()=>{},renderAiCards=()=>{},webUI=()=>{},loadHistory=()=>{},loadInfo=()=>{};
+const $=(x)=>x==="offCover"?{classList:{toggle:(_,h)=>{cover.on=!h}}}:{value:"x"}, BODY={cut:'{"config":',502:"Bad"};
+globalThis.fetch=(u,o)=>NET==="hang"?new Promise((_,no)=>o.signal?.addEventListener("abort",()=>no(o.signal.reason))):NET==="off"?Promise.reject(new TypeError("x")):Promise.resolve(new Response(BODY[NET]||'{"config":{}}',{status:NET==="502"?502:200}));
+''' + cut("async function api(", "function toast(") + cut("function offline(", "setInterval(live").replace("6000", "50") + r'''
+const out=[],keep=setInterval(()=>{},20);for(const n of ["ok","hang","ok","502","ok","cut","ok","off"]){NET=n;await live();out.push(cover.on)}
+NET="ok";document.hidden=true;offline(false);out.push(cover.on);document.hidden=false;await live();out.push(cover.on);console.log(JSON.stringify(out));clearInterval(keep);'''
+f = os.path.join(F, "cover.mjs"); open(f, "w", encoding="utf-8").write(js); r = subprocess.run(["node", f], capture_output=True, text=True, encoding="utf-8", timeout=30)
+assert json.loads(r.stdout or "0") == [False, True, False, True, False, True, False, True, True, False], (r.stdout, r.stderr[-600:]); print("PASS stale screen is covered")

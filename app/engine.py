@@ -472,11 +472,16 @@ _OUTLINE = re.compile(r"^(?: {0,4}|\t)(?:(?:export|default|public|private|protec
 
 # 可能有密碼的檔案：AI 看不到內容、也不能改。名字一看就是的直接算；設定檔再看裡面有沒有寫密碼、金鑰。
 # shortcut: 直接寫在程式碼（.py、.js…）裡的金鑰不擋，擋了 AI 就沒辦法改程式；要擋的話得改成只遮那幾個字，還要防 AI 把遮掉的字寫回去
-_SECRET_NAME = re.compile(r"\.env(?!\.(?:example|sample|template)$)|.*\.(?:pem|key|pfx|p12|ppk|jks|keystore)$|id_(?:rsa|dsa|ecdsa|ed25519)$"
-                          r"|(?:.*[-_.])?(?:credentials?|secrets?|service[-_]?account|client_secret.*)\.(?:json|ya?ml|toml|ini|cfg|conf|properties|xml|txt)$", re.I)
+_SECRET_NAME = re.compile(r"\.env(?!\.(?:example|sample|template)$)|\.(?:npmrc|pypirc|netrc|git-credentials|htpasswd)$|.*\.(?:pem|key|pfx|p12|ppk|jks|keystore|kdbx)$|id_(?:rsa|dsa|ecdsa|ed25519)$"
+                          r"|(?:.*[-_. ])?(?:credentials?|secrets?|passwords?|service[-_]?account|client_secret.*)\.(?:json|ya?ml|toml|ini|cfg|conf|properties|xml|txt|md|csv|xlsx|docx)$"
+                          r"|.*(?:密碼|金鑰|私鑰)\.(?:txt|md|csv|xlsx|docx|json|ini)$", re.I)
 _SECRET_EXT = (".json", ".ini", ".yml", ".yaml", ".toml", ".cfg", ".conf", ".properties", ".xml", ".config")
 _SECRET_KNOWN = re.compile(r"\bsk-[\w-]{20,}|\bAIza[\w-]{30,}|\bgh[pousr]_\w{30,}|\bxox[abprs]-[\w-]{10,}|\bAKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|://[^\s/:@\"']+:[^\s/@\"']+@")
-_SECRET_PAIR = re.compile(r"""(password|passwd|pwd|secret|token(?!iz)|api[-_]?key|access[-_]?key|private[-_]?key|account[-_]?key)([\w-]*)["']?\s*(?:value\s*)?[:=>]\s*(["']?)([!#%-&(-+.-;=?-Z^-z|~]{8,})(?=["'\s,;<]|$)""", re.I)
+_SECRET_PAIR = re.compile(r"""(pass(?:word|wd|phrase)|pwd|secret|token(?!iz)|credential|authorization|(?:api|access|private|account|secret|encryption)[-_]?key)([\w-]*)["']?\s*(?:value\s*)?[:=>]\s*"""
+                          r"""(?:"([^"\s]{4,})"|'([^'\s]{4,})'|([^\s"',;<>{}\[\]][^\s"',;<>]{3,}))""", re.I)
+# 長得像、但不是密碼的：套件版本、網址和路徑、從別處帶入的變數、範例、型別名稱、別國文字的介面說明
+_NOT_SECRET = re.compile(r"[~^>=v]*\d+\.\d|https?://|[./]|\$[{(]|\$\w+$|\{\{|%\w+%$|<|your|example|change|placeholder|[x*.]+$|(?:true|false|null|none|string|number|boolean|text|password|required|optional|hidden|undefined|read|write)$", re.I)
+_NOT_TAIL = re.compile(r"[-_]?(?:ur[li]|path|file|type|name|field|header|label|hint|text|title|message|error|length|count|limit|min|max|expir|policy|required|enabled)", re.I)
 HIDDEN = "（這個檔案可能有密碼或金鑰，App 不給 AI 看內容，AI 也不能改。需要改的話，請告訴使用者自己改哪裡）"
 
 
@@ -486,10 +491,13 @@ def _secret(name, text=""):
         return True
     if not name.endswith(_SECRET_EXT):
         return False
-    return bool(_SECRET_KNOWN.search(text)) or any(
-        not (v.lower() == k.lower() or v.isalpha() and tail or v.isdigit() and not quote   # 多國語言的「密碼」兩個字、數量，不是密碼
-             or re.match(r"[~^>=v]*\d+\.\d|https?://|your|example|change|placeholder|[x*.]+$", v, re.I))   # 套件版本、網址、範例
-        for k, tail, quote, v in _SECRET_PAIR.findall(text))
+    for key, tail, a, b, bare in _SECRET_PAIR.findall(text):
+        bare = bare.rstrip("}])")   # {"max_tokens":1000}
+        v = a or b or bare
+        if not (v.lower() == key.lower() or not v.isascii() or _NOT_SECRET.match(v) or _NOT_TAIL.match(tail) or v.isalpha() and tail   # "passwordHint": "Password"
+                or bare.isdigit() and (tail or "token" in key.lower())):   # max_tokens: 100000
+            return True
+    return bool(_SECRET_KNOWN.search(text))
 
 
 def _secret_file(p):

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>AI協作討論室</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="icon-256.png" sizes="256x256" type="image/png"><link rel="icon" href="icon-96.png" sizes="96x96" type="image/png"><link rel="icon" href="icon-48.png" sizes="48x48" type="image/png"><link rel="icon" href="icon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=81">
+<link rel="icon" href="icon-256.png" sizes="256x256" type="image/png"><link rel="icon" href="icon-96.png" sizes="96x96" type="image/png"><link rel="icon" href="icon-48.png" sizes="48x48" type="image/png"><link rel="icon" href="icon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=82">
 </head>
 <body>
 <div id="bootSplash"><img src="icon.svg" alt=""><b>AI協作討論室</b><span>啟動中…</span></div>
@@ -120,6 +120,7 @@
 </section>
 
 <!-- ===================== 設定 ===================== -->
+<div id="offCover" class="phone-only hidden" role="status"><b>正在重新連線…</b><p>連上電腦後，畫面會自動回來。一直連不上的話，請確認電腦開著、AI協作討論室有打開，再按「重新讀取」。</p><button class="btn" id="offBtn" type="button">重新讀取</button></div>
 <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="設定" tabindex="-1">
   <div class="modal-card surface">
     <h3>設定</h3>
@@ -266,6 +267,6 @@
 
 <input type="file" id="phoneFiles" class="hidden" multiple aria-label="選擇手機裡的檔案">
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script src="app.js?v=99"></script>
+<script src="app.js?v=100"></script>
 </body>
 </html>

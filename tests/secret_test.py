@@ -7,15 +7,17 @@ import engine as e, providers as p, storage
 assert storage.APP_DIR.startswith(T)
 
 # 1. 哪些算：漏掉會把密碼送出去；誤擋會讓 AI 做不了事
-KEY = "zQ7" + "x9Kp2LmW"   # 假的
+KEY = "zQ7" + "-x9Kp2$LmW"   # 假的。真的 AI 測過才發現：有 - 的（例如 UUID）以前認不出來
 yes = [(".env", ""), (".env.local", ""), ("a/credentials.json", "{}"), ("my-secrets.yml", ""), ("server.pem", ""), ("id_rsa", ""), ("client_secret_123.json", ""),
        ("config.json", '{"db": {"password": "%s"}}'), ("config.json", '{"apiKey": "%s"}'), ("config.json", '{"password": "skyblueocean"}'), ("app.ini", "DB_PASSWORD = %s!"), ("a.yml", "api_key: %s"),
        ("a.yml", "url: postgres://bob:pw@db/x"), ("web.config", '<add key="ApiKey" value="%s" />'), ("web.config", '<c s="Server=x;Password=%s;" />'), ("a.xml", "<password>%s</password>"),
-       ("x.toml", 'k = "sk-abcdefghijklmnopqrstuvwx"'), ("a.json", '{"access_token":"ya29.%s"}'), ("a.json", '{"password": "12345678"}'), ("a.json", '{"secret_key": "a/b+c=%s"}')]
+       ("x.toml", 'k = "sk-abcdefghijklmnopqrstuvwx"'), ("a.json", '{"access_token":"ya29.%s"}'), ("a.json", '{"password": "12345678"}'), ("a.json", '{"secret_key": "a/b+c=%s"}'),
+       ("a.json", '{"api_key": "3f2b8c1e-77aa-4d0e-9b51-0c6de2f1a9b7"}'), ("a.json", '{"password": "admin"}'), ("a.yml", "password: 1234"), ("a.yml", "password: 'Pa$$w0rd'"), ("a.ini", "passphrase=ab[c]d,e"), ("a.json", '{"Authorization": "Basic%s"}'), ("a.json", '{"db_password": "a(b)c#1"}'),
+       (".npmrc", ""), ("帳號密碼.txt", ""), ("我的密碼.xlsx", ""), ("passwords.csv", "")]
 no = [("package.json", '{"dependencies": {"js-tokens": "^4.0.0 || ^5", "jsonwebtoken": "^9.0.2-beta.1"}}'), ("config.json", '{"max_tokens": 100000000, "token_url": "https://a.tw/oauth/token", "theme": "dark"}'),
       ("zh.json", '{"password": "密碼", "passwordHint": "至少八個字元並包含數字喔", "forgotPassword": "Forgot password?", "tokenExpired": "Unauthorized", "password_label": "Password"}'), ("en.json", '{"password": "Password"}'),
       ("tokens.json", '{"color": {"primary": "#ffcc00aa"}}'), (".env.example", "KEY=your_key_here"), ("config.json", '{"api_key": "your_api_key_here", "password": "", "secret": null}'), ("tokenizer_config.json", '{"tokenizer_class": "wordpiece-v1"}'),
-      ("a.yml", "password: ${DB_PASSWORD}"), ("a.py", "password = '%s'"), ("package-lock.json", '{"node_modules/jsonwebtoken": {"version": "9.0.2", "integrity": "sha512-abc123=="}}')]
+      ("a.yml", "password: ${DB_PASSWORD}"), ("a.yml", "password: $DB_PASSWORD"), ("a.yml", "password: {{ vault }}"), ("schema.json", '{"password": "string", "token_type": "Bearer", "secretName": "db-login-1", "save_password": true}'), ("a.yml", "max_tokens: 100000\ntoken_count: 5000"), ("ja.json", '{"password": "パスワード"}'), ("密碼規則說明.md", ""), ("tokens.css", ""), ("a.json", '{"max_tokens":1000}'), ("a.json", '{"save_password":true}'), ("w.yml", "id-token: write"), ("a.py", "password = '%s'"), ("package-lock.json", '{"node_modules/jsonwebtoken": {"version": "9.0.2", "integrity": "sha512-abc123=="}}')]
 for want, rows in ((True, yes), (False, no)):
     for n, t in rows: assert e._secret(n, t.replace("%s", KEY)) is want, (want, n, t)
 print("PASS which files")
