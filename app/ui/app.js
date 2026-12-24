@@ -659,12 +659,13 @@ function attHtml(f, i) {
 // 三個可以附加東西的地方：新問題（MAIN）、途中補充（S.say）、卡片（S.card：回答 AI 的問題、修正意見）
 const MAIN = { el: "attachList", get files() { return S.files; }, get folder() { return S.folder; }, set folder(v) { S.folder = v; } };
 const newSpot = (el) => ({ el, files: [], folder: "" });
+const asRef = (t) => t !== MAIN && !!(S.data?.folder || S.data?.code);   // 這場已經有專案：再加的資料夾只給 AI 參考
 S.say = newSpot("sayFiles"); S.card = newSpot("cardFiles");
 const renderAttach = () => renderSpot(MAIN);
 function renderSpot(t) {
   const el = $(t.el); if (!el || ![MAIN, S.say, S.card].includes(t)) return;   // 等待選檔時已經換到另一場
   const self = t === MAIN && isSelfFolder();
-  el.innerHTML = (t.folder ? `<div class="att folder${self ? " self" : ""}" title="${esc(t.folder)}"><div class="att-ic">${ic(self ? "code" : "folder")}</div><div class="att-meta"><b>${esc(self ? "App 本身的程式碼" : baseName(t.folder))}</b><small>${self ? "開發者模式：AI 會修改這個 App" : "專案資料夾"}</small></div><button type="button" class="att-x" data-rm="folder" title="移除" aria-label="移除">${ic("x")}</button></div>` : "") + t.files.map(attHtml).join("");
+  el.innerHTML = (t.folder ? `<div class="att folder${self ? " self" : ""}" title="${esc(t.folder)}"><div class="att-ic">${ic(self ? "code" : "folder")}</div><div class="att-meta"><b>${esc(self ? "App 本身的程式碼" : baseName(t.folder))}</b><small>${self ? "開發者模式：AI 會修改這個 App" : asRef(t) ? "參考資料夾：AI 只看不改" : "專案資料夾"}</small></div><button type="button" class="att-x" data-rm="folder" title="移除" aria-label="移除">${ic("x")}</button></div>` : "") + t.files.map(attHtml).join("");
   el.classList.toggle("hidden", !el.childElementCount);
   el.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => { if (b.dataset.rm === "folder") t.folder = ""; else t.files.splice(+b.dataset.rm, 1); renderSpot(t); }));
   if (t === MAIN) modeUI();   // 直接寫程式用的是同一個資料夾
@@ -677,7 +678,7 @@ function addFiles(list, t = MAIN) {
   }
   renderSpot(t);
 }
-const cardPlus = () => `<div class="attach-wrap"><button type="button" class="btn ghost" id="cardPlus">${ic("plus")}附加檔案</button></div>`;
+const cardPlus = () => `<div class="attach-wrap"><button type="button" class="btn ghost" id="cardPlus">${ic("plus")}附加檔案或資料夾</button></div>`;
 const sendable = (fs) => fs.map((f) => (f.path ? { name: f.name, path: f.path } : f.debate ? { name: f.name, debate: f.debate } : { name: f.name, content: f.content }));
 // 只有一份選單，按哪個「＋」就移到哪裡
 const menu = $("attachMenu"), oldList = $("oldList"); let menuBtn = $("plusBtn"), menuFor = MAIN;
@@ -685,7 +686,7 @@ const closeMenu = () => { menu.classList.add("hidden"); menuBtn.classList.remove
 function openMenu(b, t) {
   const again = b === menuBtn && !menu.classList.contains("hidden"); closeMenu(); if (again) return;
   menuBtn = b; menuFor = t; b.after(menu); oldList.classList.add("hidden");
-  menu.querySelector('[data-pick="folder"]').classList.toggle("hidden", t !== MAIN && !!(S.data?.folder || S.data?.code));   // 一場只能有一個資料夾
+  menu.querySelector('[data-pick="folder"] div').innerHTML = asRef(t) ? "<b>附加參考資料夾</b><small>AI 只會看，不會改裡面的檔案</small>" : "<b>附加專案資料夾</b><small>AI 會看整個專案，之後可以寫程式或做文件</small>";
   const r = b.getBoundingClientRect(), below = innerHeight - r.bottom; menu.classList.toggle("up", below < 440 && r.top > below);
   menu.classList.remove("hidden"); b.classList.add("open");
 }
@@ -1036,7 +1037,7 @@ function liveCodeCard(d) {
 function clarifyCard(d) {
   const q0 = d.q_from || 0, follow = q0 > 0, picked = S.answers.pick || {};
   const stuck = isStuck(d);
-  return `<div class="card surface"><h3>${stuck ? "AI 們討論不出結果，需要你決定" : follow ? "AI 們看完你的回答，還想再確認幾件事" : "AI 們想先問清楚幾件事"}</h3><p class="desc">${stuck ? "大家一直在爭同一個問題，沒有新的依據了。你決定之後，討論會照你的意思繼續。" : ""}回答越具體，答案越貼近你要的。建議選項<b>可以複選</b>，也可以在下面自己補充；不想回答的題目留空就好。AI 要你提供檔案時，按左下角的「附加檔案」，或直接拖進來。</p>
+  return `<div class="card surface"><h3>${stuck ? "AI 們討論不出結果，需要你決定" : follow ? "AI 們看完你的回答，還想再確認幾件事" : "AI 們想先問清楚幾件事"}</h3><p class="desc">${stuck ? "大家一直在爭同一個問題，沒有新的依據了。你決定之後，討論會照你的意思繼續。" : ""}回答越具體，答案越貼近你要的。建議選項<b>可以複選</b>，也可以在下面自己補充；不想回答的題目留空就好。AI 要你提供檔案時，按左下角的「附加檔案或資料夾」，或直接拖進來。</p>
     ${d.questions.slice(q0).map((q, k) => { const i = q0 + k, sel = picked[i] || [];
       return `<div class="qa"><div class="q">${k + 1}. ${esc(q.q)}${q.options?.length ? `<small class="multi-hint">可複選</small>` : ""}</div>
       ${q.options?.length ? `<div class="opts-row">${q.options.map((o) => `<button class="chip ${sel.includes(o) ? "sel" : ""}" data-q="${i}" data-opt="${esc(o)}" aria-pressed="${sel.includes(o)}">${esc(o)}</button>`).join("")}</div>` : ""}

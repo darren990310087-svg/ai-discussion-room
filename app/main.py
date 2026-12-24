@@ -437,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif act == "feedback":
                     if not body.get("text", "").strip():
                         raise ValueError("請輸入修正意見")
-                    engine.feedback(user, sid, body["text"], items=body.get("files"))
+                    engine.feedback(user, sid, body["text"], items=body.get("files"), folder=str(body.get("folder") or ""))
                 elif act == "extend":   # 到上限停下、還不滿意 → 替每個 AI 再加額度並繼續
                     engine.extend(user, sid, body.get("extra"), body.get("rounds"), body.get("auto"),
                                   body.get("total"), body.get("text"), body.get("files"), str(body.get("folder") or ""))
@@ -545,7 +545,7 @@ class PhoneHandler(Handler):
             body["device"] = self._mine()["set"]
         if len(p) == 5 and p[4] not in ("stop", "pause"):   # 改 App 自己的那幾場：手機只能看、暫停和停止
             d = engine.live(p[3]) or storage.load_debate(user["sub"], p[3]) or {}
-            if any(f and phone._own(f) for f in (d.get("folder"), (d.get("code") or {}).get("folder"))):
+            if any(f and phone._own(f) for f in (d.get("folder"), (d.get("code") or {}).get("folder"), *(r["path"] for r in d.get("refs") or []))):
                 raise ValueError("這場改的是 App 自己的程式，只能在電腦上操作")
         return body
 

@@ -185,6 +185,7 @@ _busy, _folders, _busy_lock = {}, {}, threading.Lock()   # sid -> 正在處理�
 _settling = {}   # sid -> (Session, Thread)：剛停下、正在背景補量最後用掉多少額度
 
 MAX_FILES = 10            # 一次最多附加幾個檔案
+MAX_REFS = 3              # 一場最多加幾個參考資料夾（只看不改）
 FILE_CAP = 200_000        # 每個檔案最多讀入的字元數
 FILES_PROMPT_CAP = 200_000  # 討論和寫程式時，放進 AI 提示的附加檔案總字數上限
 FILES_PEEK_CAP = 24_000    # 分析和追問階段只先給這麼多（省額度）
@@ -544,10 +545,16 @@ def _read_lines(p):
 _listed = {}   # folder -> (time, 檔案清單)
 
 
+REF = "參考資料夾-"   # 參考資料夾裡的檔案，名稱前面加這個和資料夾名稱，才不會跟專案的搞混
+
+
 def _text_files(folder):
+    """folder：一個資料夾，或 Session.where() 的 (專案, (名稱, 位置), …)。"""
     t, files = _listed.get(folder, (0, None))
     if files is None or time.time() - t > 2:   # 同一次發言會連續問好幾次，不用每次都掃整個資料夾
-        files = [(rel.replace("\\", "/"), p) for rel, p, text in _walk_text_files(folder) if text or rel.lower().endswith(convert.OFFICE)]
+        main, *refs = (folder,) if isinstance(folder, str) else folder
+        files = [(pre + rel.replace("\\", "/"), p) for pre, root in (("", main), *((f"{name}/", path) for name, path in refs))
+                 for rel, p, text in _walk_text_files(root) if text or rel.lower().endswith(convert.OFFICE)]
         _listed.clear()
         _listed[folder] = (time.time(), files)
     return files
@@ -556,7 +563,8 @@ def _text_files(folder):
 def _find_file(files, name):
     """檔名（可以只寫最後一段，但不能有兩個同名的）→ (完整的相對路徑, 每一行)；找不到就是 ("", [])。"""
     want = re.sub(r"^(\./)+", "", name.strip().replace("\\", "/")).lower()
-    found = [f for f in files if f[0].lower() == want] or [f for f in files if f[0].lower().endswith("/" + want)]
+    tail = [f for f in files if f[0].lower().endswith("/" + want)]
+    found = [f for f in files if f[0].lower() == want] or [f for f in tail if not f[0].startswith(REF)] or tail   # 只寫檔名時先當成專案的
     return (found[0][0], _lines(found[0][1])) if want and len(found) == 1 else ("", [])
 
 
@@ -1459,17 +1467,26 @@ class Session:
 
     def digest(self):
         """專案摘要。寫程式時檔案一直變，所以不放在背景裡（會讓快取失效），由 write_step 另外附上。"""
-        if self.data["folder"]:
-            if getattr(self, "_digest_for", None) != self.data["folder"]:
-                self._digest, self._digest_for = project_digest(self.data["folder"]), self.data["folder"]
-            d = self._digest
-            if d:
-                return f"# 專案資料（已壓縮）\n{d}"
-        return ""
+        where = self.where()
+        writing = self.data.get("stage") == "coding" and not (self.data.get("code") or {}).get("doc")
+        if getattr(self, "_digest_for", None) != (where, writing):
+            main = project_digest(where[0])
+            # shortcut: 寫程式的人打不開參考資料夾，只拿得到節錄（審查和討論時可以指定看哪一段）；節錄不夠用時，再讓寫的人也能先要求看檔案
+            how = "只有下面的節錄，沒列出來的不要猜" if writing else "要看裡面的檔案，檔名寫「{0}/檔名」"
+            self._digest = "\n\n".join([*([f"# 專案資料（已壓縮）\n{main}"] if main else []),
+                                        *(f"# {name}（使用者附加來參考的，不能改；{how.format(name)}）\n{project_digest(path, 16000 if writing else 6000)}" for name, path in where[1:]),
+                                        *(f"# {r['name']}\n現在找不到這個資料夾，讀不到內容。不要猜裡面有什麼。" for r in self.data.get("refs") or [] if not os.path.isdir(r["path"]))])
+            self._digest_for = where, writing
+        return self._digest
 
     # ---- 看專案檔案：App 依 AI 的要求讀出來給它，每個 AI 都能用，也碰不到專案以外的檔案 ----
+    def where(self):
+        """AI 能看的資料夾：(專案, (名稱, 位置), …)，後面的是使用者另外附加的參考資料夾。不存在的不算。"""
+        main = self.data["folder"]
+        return (main if main and os.path.isdir(main) else "", *((r["name"], r["path"]) for r in self.data.get("refs") or [] if os.path.isdir(r["path"])))
+
     def has_project(self):
-        return bool(self.data["folder"]) and os.path.isdir(self.data["folder"])
+        return any(self.where())
 
     def no_read(self, ai):
         """有專案時不看檔案、只審查別人說法的 AI。"""
@@ -1497,7 +1514,7 @@ class Session:
         cache = self.__dict__.setdefault("_reads", {})
         for x in self.data["reads"]:
             if x not in cache:
-                cache[x] = read_project(self.data["folder"], x)[1]
+                cache[x] = read_project(self.where(), x)[1]
         return "\n\n# 已經看過的程式碼（行號| 內容）\n" + "\n\n".join(f"### {x}\n{cache[x]}" for x in self.data["reads"])
 
     def carried(self, ai):
@@ -1514,7 +1531,7 @@ class Session:
             for part in unread_parts(x, keys):
                 if room < 500:
                     break
-                key, body = read_project(self.data["folder"], part, room)
+                key, body = read_project(self.where(), part, room)
                 if key:
                     keys.append(key)
                     text += f"\n\n### {key}\n{body}"
@@ -1570,7 +1587,7 @@ class Session:
             for x in want[:READ_ITEMS]:
                 if room < 500:
                     break
-                key, body = read_project(self.data["folder"], x, room)
+                key, body = read_project(self.where(), x, room)
                 parts = unread_parts(key, known + seen) if key else []
                 again = again and bool(key) and not parts
                 if not parts:
@@ -1578,7 +1595,7 @@ class Session:
                     text += f"\n\n### {key + '：上面已經有了' if key else body}"
                 for part in parts:   # 有一部分看過了：只給還沒看過的行
                     if part != key:
-                        part, body = read_project(self.data["folder"], part, max(room, 500))
+                        part, body = read_project(self.where(), part, max(room, 500))
                     seen.append(part)
                     room -= len(body)
                     text += f"\n\n### 你要看的 {part}{'' if part == key else f'（{key} 的其他行上面已經有了）'}\n{body}"
@@ -1589,7 +1606,7 @@ class Session:
     def gate(self, ai, text, seen):
         """資料閘道：核對這次發言附的依據，還有提到的程式位置是不是真的有人看過 → (查核結果, 要退回重查的)。"""
         body, j = split_json(text)
-        project = _text_files(self.data["folder"]) if self.has_project() else []
+        project = _text_files(self.where()) if self.has_project() else []
         files = {f["name"].lower(): f["content"].splitlines() for f in self.data.get("files") or [] if f.get("content")}
         # AI 內建的搜尋（Gemini 一律用自己的）App 看不到網頁內容；其他情況只認 App 查到的網頁
         pages = None if self.builtin_web() or ai == "gemini" else {
@@ -1601,7 +1618,7 @@ class Session:
         # 附加檔和專案也是使用者給的：AI 常把來源寫成「使用者」，原文是真的就不能說它編造
         looked = {*seen, *(x for m in self.debate_msgs() for x in m.get("reads") or [])}
         said = "\n".join([self.data["topic"], *map(str, self.data["answers"]), *self.notes(), *("\n".join(x) for n, x in files.items() if not n.startswith(convert.OLD)),
-                          *([self.digest(), self.read_context(), *(read_project(self.data["folder"], x)[1] for x in looked)] if project else [])])
+                          *([self.digest(), self.read_context(), *(read_project(self.where(), x)[1] for x in looked)] if project else [])])
         opened = websearch.open_pages(gate.urls(j.get("claims"))) if pages is None and self.data.get("web") and not self.stop_flag.is_set() else None   # 使用者關掉上網就不開
         claims = gate.check(j.get("claims"), said, pages, lines_of, opened, [(q["q"], a) for q, a in zip(self.data["questions"], self.data["answers"])])
         places = self.unseen(f"{body}\n{j.get('proposal') or ''}", seen, project, files)
@@ -1612,7 +1629,7 @@ class Session:
 
     def unseen(self, text, seen=(), project=None, files=None):
         """文字裡提到、但沒有人看過的程式位置（行號可能是編的）。"""
-        project = project if project is not None else _text_files(self.data["folder"]) if self.has_project() else []
+        project = project if project is not None else _text_files(self.where()) if self.has_project() else []
         looked, out = {*seen, *(x for m in self.debate_msgs() for x in m.get("reads") or [])}, []
         files = {f["name"].lower() for f in self.data.get("files") or []} if files is None else files
         for name, a, b in gate.cites(text) if project else []:
@@ -2802,6 +2819,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
                       + "你專心看邏輯、安全與是否符合需求（例如按鈕事件有沒有綁上、元素 id 是否對得上、畫面是否真的能操作）。"
                       + self.plan_text("寫的人沒有回報做完") + ("\n對照這份清單：漏做、只做一半、只有空殼的要退件。標「要使用者自己確認」的不用退件，除非寫檔案就能做好。" if c.get("plan") else "")
                       + "\n\n# 變更檔案\n" + "\n".join(f"- {x['status']} {x['path']}" for x in changed) + batch
+                      + ("\n\n# 可以對照的參考資料夾（檔名前面要加資料夾名稱）\n" + "\n".join(f"- {name}/" for name, _ in self.where()[1:]) if self.where()[1:] and not self.no_read(ai) else "")
                       + f"\n\n# Diff\n```diff\n{diff}\n```")
             seen, got, spent, room, steps = [], "", 0, READ_TURN, 0 if self.no_read(ai) else READ_STEPS
             for more in range(steps, -1, -1):   # 要先看程式就給它看，最後一次一定要給結論
@@ -2816,7 +2834,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
                 spent += r["in"] + r["out"]
                 if "approve" in j or not more:
                     break
-                more_got, room = self.fetch(c["folder"], j.get("read"), seen, room)
+                more_got, room = self.fetch(self.where(), j.get("read"), seen, room)
                 got += more_got
             if ai not in self.ais():   # 剛剛逾時或額度用完，退出了：由其他人審
                 continue
@@ -3078,7 +3096,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
                 if not steps or not isinstance(j.get("read"), list) or not j["read"] or len(j) > 1 or self.stop_flag.is_set():   # 內容已經寫了就直接用
                     break
                 steps -= 1
-                more, room = self.fetch(self.data["folder"], j["read"], seen, room)
+                more, room = self.fetch(self.where(), j["read"], seen, room)
                 got += more + ("" if steps else "\n\n（不能再看檔案了，現在就交出完整的內容。）")
             say = FILE_BLOCK.sub("", say).split("<<<FILE", 1)[0].strip()   # 沒寫完的檔案也不要顯示原始碼
             if redo and say.startswith("不用改") and not j:
@@ -3710,7 +3728,8 @@ def _file_list(files):
         + ("（有些字讀不出來，請確認內容是不是亂碼）" if "\ufffd" in (f.get("content") or "") else "") for f in files)
 
 
-def start(user, topic, folder, participants, opts):
+def start(user, topic, folder, participants, opts, refs=None):
+    """refs：重跑時沿用的參考資料夾。不從 opts 拿：那是畫面送來的，手機不能指定電腦上的位置。"""
     cfg = storage.with_device(storage.load_config(), opts.get("device"))
     parts = validate_participants(participants, 1 if opts.get("direct") else 2)   # 直接製作可以只用一個 AI，只是沒有人審查
     missing = [AI[p["ai"]]["name"] for p in parts if providers.configured(p["ai"], cfg) is False]   # None = 電腦忙、查不到：先跑，真的沒登入官方工具會說
@@ -3727,6 +3746,7 @@ def start(user, topic, folder, participants, opts):
     opts["rules"] = load_rules(folder, cfg[RULE_KEYS[kind]], kind)
     s = Session(user, topic, folder, parts, opts, cfg)
     s.data["rules_kind"] = kind
+    s.data["refs"] = refs or []
     s.save()
     if s.data["files"]:
         s.add(agent="system", kind="note", body=_file_list(s.data["files"]))
@@ -3758,7 +3778,7 @@ def rerun(user, sid):
     reread_attachments(d.get("files"))
     return start(user, d["topic"], d["folder"], d["participants"], {
         **{k: d.get(k) for k in ("clarify", "ask", "device", "web", "web_engine", "files", "endless", "drop_on_limit", "auto_extend", "token_budget", "direct", "draw_caps")}, "reload": True,
-        "max_rounds": d.get("rounds") or d["max_rounds"], "quota_mode": d["quota"]["mode"]})
+        "max_rounds": d.get("rounds") or d["max_rounds"], "quota_mode": d["quota"]["mode"]}, d.get("refs"))
 
 
 def refresh_rules(s, folder, kind):
@@ -3801,10 +3821,13 @@ def _load_more(user, d, items, folder=""):
     items, old = items if isinstance(items, list) else [], d.get("files") or []
     if len(old) + len(items) > MAX_FILES:
         raise ValueError(f"一場最多附加 {MAX_FILES} 個檔案，這場已經有 {len(old)} 個")
-    if folder and (d.get("folder") or d.get("code")):
-        raise ValueError("這場已經有資料夾了，不能再加另一個")
     if folder and not os.path.isdir(folder):
-        raise ValueError(f"找不到專案資料夾：{folder}")
+        raise ValueError(f"找不到資料夾：{folder}")
+    same, refs = (lambda p: os.path.normcase(os.path.realpath(p))), d.get("refs") or []
+    if folder and same(folder) in [same(p) for p in (d.get("folder"), (d.get("code") or {}).get("folder"), *(r["path"] for r in refs)) if p]:
+        raise ValueError("這場已經有這個資料夾了")
+    if folder and len(refs) >= MAX_REFS:
+        raise ValueError(f"一場最多加 {MAX_REFS} 個參考資料夾")
     files = load_attachments(items, user["sub"], old)
     bad = [f"{f['name']}（{f['skipped']}）" for f in files if f.get("skipped")]
     if bad:
@@ -3821,13 +3844,21 @@ def _put_more(s, files, folder=""):
     if files:
         s.data["files"] = [*(s.data.get("files") or []), *files]
         out.append(_file_list(files))
-    if folder:
+    base = os.path.basename(os.path.normpath(folder)) or folder
+    if folder and (s.data.get("code") or os.path.isdir(s.data.get("folder") or "")):   # 已經有專案，或已經在寫了：另外附加的只給 AI 看，不會改
+        refs = s.data.get("refs") or []
+        name = first = REF + re.sub(r"[^\w-]+", "_", base).strip("_")
+        while name in {r["name"] for r in refs}:   # 兩個資料夾同名
+            name = f"{first}_{len(refs) + 1}"
+        s.data["refs"] = [*refs, {"name": name, "path": folder}]
+        out.append(f"📁 附加參考資料夾：{base}（AI 只會看，不會改裡面的檔案）")
+    elif folder:
         s.data["folder"] = folder
         try:
             refresh_rules(s, folder, "talk")   # 專案自己的 CLAUDE.md 也要讀進來
         except RuntimeError:   # 同 say()：AI 那邊馬上會自己存檔
             pass
-        out.append(f"📁 附加專案資料夾：{os.path.basename(folder.rstrip(chr(92) + '/')) or folder}")
+        out.append(f"📁 附加專案資料夾：{base}")
     return "\n\n".join(out)
 
 
@@ -4130,13 +4161,13 @@ def extend(user, sid, extra, rounds=0, auto=None, total=None, text="", items=Non
 
 
 @_one_at_a_time
-def feedback(user, sid, text, fresh=True, items=None):
+def feedback(user, sid, text, fresh=True, items=None, folder=""):
     """fresh=False：接著原本的用量算，不重新給一份額度（RSI 的「一輪最多用多少」才會準）。"""
     s = _session(user, sid)
     c = s.data.get("code")
     if not c or s.data["stage"] != "code_done":
         raise ValueError("目前無法提出修正意見")
-    files = _load_more(user, s.data, items)
+    files = _load_more(user, s.data, items, folder)
     c["budget"] = min(c["budget"] + 60000, storage.HARD_MAX_CODE_BUDGET)  # 每次修正給一點額外額度
     c["review_rounds"] = max(1, min(c["review_rounds"], 2))
     c["new"] = bool(c.get("new") and s.plan_left())   # 新專案做完之後的修正，跟一般專案一樣只改要改的
@@ -4147,7 +4178,7 @@ def feedback(user, sid, text, fresh=True, items=None):
     s.refresh_attachments()
     for f in files:
         f["late"] = True   # 審查的人也要看得到
-    text = f"{text.strip()[:10000]}\n\n{_put_more(s, files)}".strip()
+    text = f"{text.strip()[:10000]}\n\n{_put_more(s, files, folder)}".strip()
     s.add(agent="user", kind="feedback", body=text)
     s.spawn(s.code_loop, f"使用者的修正意見（最優先）：\n{text}", fresh)
 
@@ -4156,6 +4187,14 @@ def _need_project(s, new=""):
     """討論用的專案資料夾不見了要說：不然 AI 看不到專案還是照樣討論。new：使用者這次重新附加的資料夾。"""
     if not new and s.data["folder"] and not os.path.isdir(s.data["folder"]):
         raise ValueError(f"找不到專案資料夾（可能被移動、改名或刪除）：{s.data['folder']}。請把它移回原位再試")
+    _lost_refs(s)
+
+
+def _lost_refs(s):
+    """參考資料夾不見了：不用停下來，但要說，不然使用者以為 AI 有看到。"""
+    gone = [r["path"] for r in s.data.get("refs") or [] if not os.path.isdir(r["path"])]
+    if gone:
+        s.add(agent="system", kind="note", body=f"⚠️ 找不到參考資料夾（可能被移動、改名或刪除）：{'、'.join(gone)}。這次 AI 看不到裡面的內容；移回原位後，下次繼續就看得到。")
 
 
 def _need_folder(s):
@@ -4166,6 +4205,7 @@ def _need_folder(s):
         raise ValueError(f"找不到專案資料夾（可能被移動、改名或刪除）：{c['folder']}。"
                          "請把它移回原位，或按「📁 重新選擇資料夾」指到它現在的位置。")
     _claim(s.data["id"], c["folder"])
+    _lost_refs(s)
 
 
 def _continue_task(s, why):
@@ -4466,6 +4506,7 @@ def portable(d):
     d = json.loads(json.dumps(d, allow_nan=False))   # NaN 網頁讀不懂：混進一筆，整個歷史清單都會打不開
     d["folder"] = ""
     d.pop("kept", None)
+    d.pop("refs", None)   # 匯入的檔案也走這裡：別人不能指定要讀這台電腦的哪個資料夾
     d["files"] = [{k: v for k, v in f.items() if k not in ("path", "in_folder")} for f in d.get("files") or []]
     if d.get("code") or d.get("stage") in ("coding", "code_done"):
         d["code"], d["stage"] = None, "done"
