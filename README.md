@@ -3,6 +3,8 @@
 <p align="center">讓 Claude、ChatGPT、Gemini、Grok、Mistral、GitHub Copilot 一起討論你的問題，<br>互相挑錯，談攏了再給你答案。</p>
 <p align="center"><a href="../../releases/latest"><b>下載 1.0 版</b></a>　Windows 10／11（64 位元）</p>
 
+> **全 AI 編寫聲明**：這個專案的程式碼、畫面、圖示和說明文件，全部由 AI 編寫。作者負責提出需求、決定方向和試用。程式可能還有沒發現的錯誤，請自行評估後再使用。
+
 ![主畫面](docs/home.png)
 
 ## 這是什麼
@@ -93,4 +95,4 @@
 
 ---
 
-<sub>這是個人專案，跟 Anthropic、OpenAI、Google、xAI、Mistral AI、GitHub 沒有合作關係。各產品名稱和標誌屬於各自的公司。</sub>
+<sub>這是個人專案，跟 Anthropic、OpenAI、Google、xAI、Mistral AI、GitHub 沒有合作關係。各產品名稱和標誌屬於各自的公司。手機版掃 QR 碼使用 [ZXing](https://github.com/zxing/zxing)（Apache License 2.0）。</sub>
