@@ -530,7 +530,7 @@ function jobPicks(box, kinds, on) {
 // 要做幾頁：留空由 AI 決定。主畫面和討論完的卡片共用（S.dir.pages）
 const pageInputs = (kinds) => [["pptx", "簡報幾張", "張（含封面）", 2], ["docx", "Word 幾頁", "頁（大約）", 1]].filter(([k]) => kinds.includes(k)).map(([k, t, u, min]) =>
   `<label class="og-num pg-num">${t} <input type="number" data-pages="${k}" min="${min}" max="60" placeholder="AI 決定" title="${min}～60，留空由 AI 決定" value="${S.dir.pages[k] || ""}"> ${u}</label>`).join("");
-const bindPages = () => document.querySelectorAll("[data-pages]").forEach((el) => (el.onchange = () => (el.value = S.dir.pages[el.dataset.pages] = el.value ? Math.min(60, Math.max(+el.min, Math.round(+el.value))) : "")));
+const bindPages = () => document.querySelectorAll("[data-pages]").forEach((el) => (el.onchange = () => (el.value = S.dir.pages[el.dataset.pages] = +el.value ? Math.min(60, Math.max(+el.min, Math.round(+el.value))) : "")));
 function modeUI() {
   const m = getRadio("mode"), M = MODES[m], D = S.dir, on = Object.keys(AIS).filter((a) => S.sel[a].on), box = $("directOpts");
   document.body.classList.toggle("direct", baseMode() !== "talk"); box.classList.toggle("hidden", m === "talk" || m === "draw");
@@ -783,6 +783,7 @@ $("topic").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.ctrlK
 
 // =============== 進行中畫面 ===============
 async function openSession(id) {
+  if (S.data?.id !== id) S.data = null;   // 新的還沒讀到：上面的按鈕先不能按，不然會照上一場的狀態動到這一場
   S.current = id; S.answers = {}; S.card = newSpot("cardFiles"); S.sig = ""; S.lastErr = ""; S.tickAt = 0; clearInterval(S.poll);
   $("composer").classList.add("hidden"); $("arena").classList.remove("hidden"); $("feed").innerHTML = "";
   loadHistory();
@@ -826,18 +827,19 @@ async function tick() {
   } finally { S.ticking = false; }
 }
 $("rerunBtn").onclick = async () => {
+  if (!S.data) return;
   if (!confirm("全部重跑？\n\n會用同樣的題目、AI 和設定，從頭再來一次，並重新讀取附加檔。\n會重新使用額度；這一場會留在歷史紀錄。" + (S.data?.direct?.kind === "code" ? "\n\nAI 會直接修改資料夾裡目前的檔案。" : ""))) return;
   $("rerunBtn").disabled = true;
   try { openSession((await api(`/api/debate/${S.current}/rerun`, {})).id); loadHistory(); } catch (e) { toast(e.message, true); }
   $("rerunBtn").disabled = false;
 };
 $("pauseBtn").onclick = async () => {
-  const on = !S.data?.paused; if (!S.current) return;
+  if (!S.current || !S.data) return; const on = !S.data.paused;
   try { await api(`/api/debate/${S.current}/pause`, { on }); toast(waiting(S.data) ? (on ? "已暫停：可以先回答，按「繼續」後 AI 才會開始" : "已取消暫停：送出回答後 AI 就會開始") : on ? "目前的 AI 做完這一步就會暫停" : "繼續執行"); } catch (e) { toast(e.message, true); }
   S.sig = ""; S.tickAt = 0; tick();
 };
 $("stopBtn").onclick = async () => {
-  if (!S.current) return;
+  if (!S.current || !S.data) return;
   const coding = S.data?.stage === "coding", doc = !!S.data?.code?.doc, rsi = shortTopic(S.data?.topic || "") !== S.data?.topic;
   if (rsi && !confirm("停止整個 RSI？\n\n這一場是 RSI 開的，停下來之後後面幾輪也不會跑。已經通過的改進會留著。")) return;
   if (coding && !rsi && !confirm(doc ? "停止製作？\n\n正在跑的 AI 會立刻被結束，做好的部分會保留，之後可以按「繼續製作」。" : "停止寫程式？\n\n正在跑的 AI 會立刻被結束，已經改好的檔案會保留。\n之後可以在 App 外修改檔案，再按「重新讀取檔案」→「繼續寫程式」。")) return;

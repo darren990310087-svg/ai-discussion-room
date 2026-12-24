@@ -48,6 +48,20 @@ s.measure(); assert q["used"]["claude"] == used, q
 left["claude"] -= 3; s.measure(); assert q["used"]["claude"] == used + 3, q
 print("PASS 途中重置")
 
+# 4b 同時跑兩場、用同一個帳號：帳號一共掉 12%，花了 3/4 tokens 的那場算 9%，另一場算 3%，不會兩場都記 12%
+def two():
+    out = []
+    for _ in range(2):
+        x = engine.Session(user, "q", "", [{"ai": "claude", "cap_pct": 50}, {"ai": "gpt", "cap_pct": 50}], {"quota_mode": "percent"}, storage.load_config()); x.init_quota(); out.append(x)
+    return out
+def spend(x, n, drop):
+    left["claude"] -= drop; x.data["usage"]["claude"]["in"] += n; engine._burn["claude"] = engine._burn.get("claude", 0) + n; x.measure(0)
+left.update(claude=80, gpt=90); a, b = two(); U = lambda x: x.data["quota"]["used"]["claude"]
+spend(a, 300, 4); spend(b, 100, 4); spend(a, 300, 4); spend(b, 100, 0); a.measure(0)
+assert (U(a), U(b)) == (9, 3) and a.data["quota"]["now"]["claude"] == 68 and a.data["quota"]["start"]["claude"] == 77, (a.data["quota"], b.data["quota"])
+left["claude"] -= 10; a.measure(0, rebase=True); assert U(a) == 9; spend(a, 50, 2); assert U(a) == 11, a.data["quota"]   # 停著時別人用掉的不算，接著只算自己的
+print("PASS 同時跑兩場會分攤")
+
 # 5 真的到上限還是會擋，而且失敗時不會把加的額度存進去
 i, d = go(cap=2, rounds=5); caps = d["quota"]["caps"]
 try: engine.extend(user, i, {"gpt": {"pct": 5}}, 1); raise SystemExit("FAIL 沒擋")

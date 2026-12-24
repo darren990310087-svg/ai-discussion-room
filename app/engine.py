@@ -178,10 +178,12 @@ STYLE_KEYS = ("bg", "text", "accent", "six", "corner", "strip", "cover")
 STYLE_BACK = re.compile(r"(請|幫我|我要|我想|想|就|都|照|使?用|維持|保持|選|改回|換回|恢復|回到|改成|套用|app|原本|原來|的|成)*預設", re.I)
 DECK_STYLE = "\n【簡報的風格】App 有預設風格（深紫底、米白字、六種顏色、封面是 App 的標誌）。使用者自己沒有說要換，就不要替他決定顏色或底色，也不要因此反對別人或退件。問風格時，第一個選項寫「用 App 預設風格」。\n"
 DOC_WAIT = 900   # 寫文案、排版、做表格一次最多等幾秒（畫圖用 IMAGE_WAIT）
+DOC_WORDS = 8000   # 填了 Word 頁數時，一次最多寫幾個字：再多會被截斷，整份不能用
 DOC_PAGES, DOC_IMAGES = 12, 6   # 內容一次最多寫幾頁、圖一次最多畫幾張：再多會寫不完被截斷，分幾次做
 
 _running = {}   # sid -> Session
 _busy, _folders, _busy_lock = {}, {}, threading.Lock()   # sid -> 正在處理它的執行緒；sid -> 正在寫程式的資料夾
+_burn = {}   # 每個 AI 從 App 打開到現在，全部的場次一共花了多少 tokens（同時跑好幾場時，用來分攤額度）
 _settling = {}   # sid -> (Session, Thread)：剛停下、正在背景補量最後用掉多少額度
 
 MAX_FILES = 10            # 一次最多附加幾個檔案
@@ -727,9 +729,9 @@ def _read_raw(p):
         return f.read()
 
 
-def diff_against(folder: str, snap: dict, cap: int = 16000):
+def diff_against(folder: str, snap: dict, cap: int = 16000, skip=()):
     parts, changed = diff_files(folder, snap)
-    text = "\n".join(t for _, t in parts)
+    text = "\n".join(t for rel, t in parts if rel not in skip)
     if len(text) > cap:
         text = text[:cap] + f"\n…（diff 過長，已截斷，共 {len(text)} 字元）"
     return text, changed
@@ -1752,6 +1754,8 @@ class Session:
             until[ai] = 0
             done.set()
         u = self.data["usage"][ai]
+        with storage._lock:   # 先記全部的、再記這場的：反過來的話，剛好這時候量，這場會算超過
+            _burn[ai] = _burn.get(ai, 0) + r["in"] + r["out"]
         u["in"] += r["in"]; u["out"] += r["out"]; u["cost"] = round(u["cost"] + r["cost"], 6)
         if "thread" in kw:
             kw["thread"]["n"] = kw["thread"].get("n", 0) + 1
@@ -2399,7 +2403,14 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             if left is not None:
                 q["start"][ai] = q["now"][ai] = left
                 q["used"][ai] = 0
+                self.share_from(ai)
         self.save()
+
+    def share_from(self, ai):
+        """從現在開始分攤 ai 的額度：帳號掉的 % 是大家一起用的，這場只算自己花的那一份。"""
+        q = self.data["quota"]
+        self.__dict__.setdefault("_share", {})[ai] = {"used": q["used"].get(ai, 0), "drop": 0, "mine": self.ai_tokens(ai), "all": _burn.get(ai, 0),
+                                                      "at": (q["start"][ai], q["used"].get(ai, 0))}
 
     def measure(self, max_age=30, rebase=False):
         """查在場的 AI 現在剩幾 %，更新這場用掉多少（同時查，不用一個等一個；查不到的沿用上次）。
@@ -2411,9 +2422,21 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 q.setdefault("miss", {}).setdefault(ai, storage.now())   # 從什麼時候開始查不到
                 continue
             q.get("miss", {}).pop(ai, None)
-            base = round(now + q["used"].get(ai, 0), 1)
-            start = q["start"][ai] = base if rebase else max(q["start"][ai], base)   # 途中重置：剩餘變多，已用的不歸零
-            q["now"][ai], q["used"][ai] = now, round(start - now, 1)
+            used, s = q["used"].get(ai, 0), self.__dict__.setdefault("_share", {}).get(ai)
+            drop = 0 if rebase else max(0, q["start"][ai] - used - now)   # 途中重置：剩餘變多，已用的不歸零
+            keep = s and not rebase and s["at"] == (q["start"][ai], used)
+            if keep:   # shortcut: 別場還在等 AI 回答時，那一次的用量還沒記到，會先多算在這場，等它答完就補正；常常因此太早到上限時，再把進行中的也估進去
+                s["drop"] += drop
+                every = _burn.get(ai, 0) - s["all"]
+                used = s["used"] + s["drop"] * ((self.ai_tokens(ai) - s["mine"]) / every if every else 1)
+            else:
+                used += drop
+            q["now"][ai], q["used"][ai] = now, round(used, 1)
+            q["start"][ai] = round(now + q["used"][ai], 1)
+            if keep:
+                s["at"] = q["start"][ai], q["used"][ai]
+            else:
+                self.share_from(ai)
 
     def settle(self):
         """停下後補量一次：最後一次發言和整理結論用掉的，也要算進這場。"""
@@ -2617,19 +2640,40 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             self.write_step("\n".join([unwritten_ask(n) for n in files] + (["接著做「要做的項目」裡還沒做的。其實已經做好的，看過檔案確認後，把編號寫進 done。"] if left else [])))
             stuck = 0 if len(self.plan_left()) < len(left) or len(c.get("unwritten") or []) < len(files) else stuck + 1
 
+    def whole_files(self, text):
+        """不是 Claude 寫的時候打不開檔案，又要整份重新輸出 → 改過的、還有 text 提到的檔案，附上完整內容（放得下的才附）。→ (內容, 已經看得到全文的檔案)"""
+        c = self.data["code"]
+        mine, text = [x["path"].replace("\\", "/") for x in c.get("changed") or []], text.replace("\\", "/").lower()
+        named = lambda rel: re.search(rf"(?<![a-z0-9_.-]){re.escape(rel.rpartition('/')[2].lower())}(?![a-z0-9_-])", text)   # 不用 \w：中文字也算 \w，「修正app.js的錯」會認不出來
+        out, seen, room = [], set(), REVIEW_DIFF
+        for rel, p in sorted(_text_files(c["folder"]), key=lambda f: f[0] not in mine):
+            if rel.lower().endswith(convert.OFFICE) or not (rel in mine or named(rel)):
+                continue
+            body = "\n".join(_lines(p))
+            if not body or body == HIDDEN or len(body) > room:
+                continue
+            seen.add(os.path.normpath(rel))
+            if f"```\n{body}\n```" not in self.digest():   # 小檔案的摘要就是全文，不用再附一次
+                room -= len(body)
+                out.append(f"### {rel}\n```\n{body}\n```")
+        return "\n\n# 這些檔案現在的完整內容（要改就照這份改，不要憑印象重寫）\n" + "\n".join(out) if out else "", seen
+
     def write_step(self, instructions):
         c = self.data["code"]
         w, folder = c["writer"], c["folder"]
         self.guard_files()
         self._digest_for = None   # 檔案可能已改變，重新產生摘要
+        _listed.clear()   # 上一步剛寫好的新檔案也要列得出來
         plan, left = c.get("plan") or [], self.plan_left()
         self.set_phase(f"{self.label(w)} 正在寫程式…{f'（項目做好 {len(plan) - len(left)}／{len(plan)}）' if plan else ''}", w)
-        diff, _ = diff_against(folder, self.load_snap(), cap=REVIEW_DIFF if plan and w != "claude" else 8000)   # 其他 AI 不能自己開檔案：前幾批寫了什麼要給它看
         instructions = "\n\n".join(filter(None, (instructions, "\n".join(c.get("skipped") or []), self.new_notes(take=True))))
+        full, seen = ("", ()) if w == "claude" else self.whole_files(f"{instructions}\n{self.answer_for_ai()}\n{self.plan_text()}")
+        new = {x["path"] for x in c.get("changed") or [] if x["status"] == "新增"}
+        diff, _ = diff_against(folder, self.load_snap(), cap=REVIEW_DIFF if plan and w != "claude" else 8000, skip=new & set(seen))   # 新檔案附了全文，差異就不用再送一次
         # 題目和附加檔放系統提示：每次修正都一樣，走快取就不用整份重算；會變的（專案摘要、diff、任務）放後面
         fixed = "\n" + self.background() + providers.TASK_MARK
         common = (self.digest() + f"\n\n# 大家討論出的最終答案\n{self.answer_for_ai()}"
-                  + (f"\n\n# 目前已做的變更（diff）\n```diff\n{diff}\n```" if diff else "")
+                  + full + (f"\n\n# 目前已做的變更（diff）\n```diff\n{diff}\n```" if diff else "")
                   + self.plan_text() + f"\n\n# 這次的任務\n{instructions}"
                   + (f"\n這次先做第 {'、'.join(map(str, left[:CODE_ITEMS]))} 項，每一項都完整做好，不要每項只做一半。{'做得完就接著往後做。' if left[CODE_ITEMS:] else ''}" if left else ""))
         only = "這是新專案，把該有的內容和功能完整做出來，整體風格要一致。" if c.get("new") else "只做與任務相關的最小必要變更，保持原有風格。"
@@ -3041,16 +3085,16 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         # 排版和圖片只需要文案寫好的內容，不用再讀一次附加檔（最花額度的部分）
         sys = self.base_system(ai, "\n" + self.background(include_digest=job in ("copy", "sheet")) + providers.TASK_MARK + DOC_ASK[job] % {
             "kinds": kinds, "fonts": "、".join(office.FONTS), "icons": "、".join(office.ICONS), "funcs": " ".join(sorted(sheets.FUNCS)),
-            "most": office.MAX_PAGES, "images": office.MAX_IMAGES, "batch": DOC_PAGES, "shapes": "、".join(office.SHAPES)})
+            "most": office.MAX_PAGES, "images": office.MAX_IMAGES, "batch": self.doc_batch(), "shapes": "、".join(office.SHAPES)})
         talk = self.doc_talk()
         prompt = f"# 大家討論出的最終答案\n{self.answer_for_ai()}"
         prompt += f"\n\n# 前面的人交接的話\n{talk}" if talk else ""
         now, seen, part = [], None, ""   # 這次要做的頁、要給它看的頁、說明這次的範圍
         named = {int(n) for n in re.findall(r"第\s*(\d+)\s*頁", todo)}
         if job == "copy":
-            now = (doc.get("todo") or [])[:DOC_PAGES]
+            now = (doc.get("todo") or [])[:self.doc_batch()]
             part = (f"內容分幾次寫，大綱已經定好了。這次只寫第 {'、'.join(map(str, now))} 頁（標題見「目前的內容」），不要寫 plan。" if now else
-                    f"這份內容由你和另一個 AI 一起寫：plan 由你定出全部的頁，pages 只寫前面一半（最多 {DOC_PAGES} 頁），其餘由另一個人接著寫。" if half and not redo else "")
+                    f"這份內容由你和另一個 AI 一起寫：plan 由你定出全部的頁，pages 只寫前面一半（最多 {self.doc_batch()} 頁），其餘由另一個人接著寫。" if half and not redo else "")
         elif job == "layout":
             now = self.doc_unlaid() or list(range(1, len(doc["deck"]["pages"]) + 1))
             if not redo and len(now) < len(doc["deck"]["pages"]) and (doc["fix"].get(job) or DOC_START) != DOC_START and not tried:   # 有新的頁，也有修正意見：一次全部看過
@@ -3368,14 +3412,24 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         """使用者在畫面上填的頁數。之後的補充或修正意見提到增減頁數，就以那句話為準，這裡不再管。"""
         c = self.data["code"]
         said = "\n".join(m["body"] for m in self.data["messages"][c.get("from", 0):] if m["kind"] in ("say", "feedback"))
-        return {} if re.search(r"[加增刪減少多縮拆併][^，。\n]{0,8}[頁張]|(?<![第\d])(?<!第 )\d+ ?[頁張]|(?<![第一二兩三四五六七八九十])[一二兩三四五六七八九十]+ ?[頁張]|縮短|加長|精簡", said) else c["doc"].get("count") or {}
+        return {} if re.search(r"[加增刪減少多縮拆併][^，。\n]{0,8}[頁張]|(?<![第\d])(?<!第 )\d+ ?[頁張]|(?<![第一二兩三四五六七八九十])[一二兩三四五六七八九十]+ ?[頁張]|頁數|張數|篇幅|字數|太長|太短|[長短]一?點|縮短|加長|精簡|濃縮|簡短|詳細", said) else c["doc"].get("count") or {}
+
+    def doc_words(self):
+        """填了 Word 頁數時，全部的 text 要寫幾個字；沒填是 0。一起做簡報時有條列和圖，佔掉的位置比較多。"""
+        return self.doc_count().get("docx", 0) * (600 if "pptx" in self.data["code"]["doc"]["kinds"] else 800)
+
+    def doc_batch(self):
+        """內容一次寫幾頁：Word 每頁字多時要少寫幾頁，不然會被截斷。"""
+        pages = self.doc_count().get("pptx", 1) - 1 or len((self.data["code"]["doc"]["deck"] or {}).get("pages") or [])
+        return max(1, min(DOC_PAGES, DOC_WORDS * pages // self.doc_words())) if pages and self.doc_words() else DOC_PAGES
 
     def doc_asked(self):
         """填的頁數寫給文案和審稿的人看的樣子。"""
         n, m = [self.doc_count().get(k) for k in ("pptx", "docx")]
         out = [f"簡報剛好 {n} 張：封面由 App 加，所以 plan 要剛好 {n - 1} 頁"] if n else []
-        each = 600 if "pptx" in self.data["code"]["doc"]["kinds"] else 800   # 一起做簡報時有條列和圖，佔掉的位置比較多
-        out += [f"Word 大約 {m} 頁：全部的 text 加起來大約 {m * each} 字" + (f"，平均每頁的 text 大約 {m * each // (n - 1)} 字（這個字數優先於前面說的 100~250 字）" if n else "，每一頁的 text 最多 3000 字")] if m else []
+        out += [f"Word 大約 {m} 頁：全部的 text 加起來大約 {self.doc_words()} 字" + (f"，平均每頁的 text 大約 {self.doc_words() // (n - 1)} 字（這個字數優先於前面說的 100~250 字）" if n else "，每一頁的 text 最多 3000 字")] if m else []
+        out += [f"簡報張數要配合 Word：{-(-m // 3) + 1}～{min(office.MAX_PAGES, m * 3 + 1)} 張（含封面），字才放得下"] if m and not n and "pptx" in self.data["code"]["doc"]["kinds"] else []
+        out += [f"一次輸出的 text 加起來最多大約 {DOC_WORDS} 字，再多會被截斷：第一次先定好全部的 plan，pages 寫到哪一頁算哪一頁，其餘的 App 會再請你接著寫，不要因此寫短"] if self.doc_words() > DOC_WORDS else []
         return "\n\n# 使用者指定要做幾頁（跟題目或結論裡寫的不一樣時，以這裡為準）\n- " + "\n- ".join(out) if out else ""
 
     def doc_miscount(self):
@@ -4001,7 +4055,7 @@ def start_doc(user, sid, kinds, roles, caps=None, rounds=1, pages=None):
     if not kinds:
         raise ValueError("請至少選一種：簡報、Word 或 Excel")
     pages = pages if isinstance(pages, dict) else {}
-    count = {k: int(_num(pages[k], 2 if k == "pptx" else 1, office.MAX_PAGES, 0)) for k in ("pptx", "docx") if k in kinds and pages.get(k)}
+    count = {k: n for k in ("pptx", "docx") if k in kinds and pages.get(k) for n in [int(_num(pages[k], 2 if k == "pptx" else 1, office.MAX_PAGES, 0))] if n}
     if len(count) == 2:   # 兩份用同一份內容：每張投影片的講稿就是 Word 的一段，差太多一定做不到
         low, high = -(-(count["pptx"] - 1) // 3), min(office.MAX_PAGES, (count["pptx"] - 1) * 3)
         if not low <= count["docx"] <= high:

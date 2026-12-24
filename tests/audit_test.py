@@ -108,6 +108,20 @@ def tokens_stay_tokens():
     assert [h[0] for h in s.over_all(c, True, known=True)] == ["gpt"]
 
 
+def writer_sees_whole_files():
+    """不是 Claude 寫的時候：自己寫過的大檔案、任務提到的舊檔案，修正時要看得到全文，不能只給函式清單讓它猜。"""
+    big = lambda tag: "\n".join(f"function {tag}{i}() {{ return {i}; }}  // {'x' * 60}" for i in range(200))
+    d = project(**{"old.js": big("old"), "other.js": big("other"), ".env": "KEY=secret-old\n"}); s = session(d); os.makedirs(os.path.join(d, "static"))
+    seen = []; r = {"text": "好\n" + B("static/app.js", big("app")), "in": 1, "out": 1}
+    def ccall(ai, sys, prompt, **k): seen.append(prompt); return r
+    with mock.patch.object(s, "ccall", ccall): s.write_step("做"); s.write_step("修正old.js的錯，還有 .env；跟 my-other.js、other.jsx 無關")
+    a, b = seen; assert "function old199" not in a and "return 199; }  // x" not in a, len(a)
+    assert big("app") in b and big("old") in b and "function other5()" not in b and "secret-old" not in b and "+function app5()" not in b and b.count("function app150()") == 1, len(b)
+    s.data["code"]["writer"] = "claude"
+    with mock.patch.object(s, "ccall", ccall): s.write_step("修正 old.js")
+    assert "完整內容（要改" not in seen[2]
+
+
 def reviewer_can_leave():
     d = project(**{"a.py": "1\n"}); s = session(d); s.data["participants"].append({"ai": "gemini"}); s.data["code"]["status"] = "error"; s.data["error"] = "沒登入"; s.save()
     with mock.patch.object(e.Session, "spawn", lambda *a: None), mock.patch.object(p, "configured", lambda *a: True):
