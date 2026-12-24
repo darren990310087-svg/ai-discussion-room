@@ -505,12 +505,12 @@ $("optAutoMax").oninput = $("optAutoMax").onchange = () => { const v = +$("optAu
 const MODES = {
   talk: { name: "先討論", rules: "只用在討論。寫程式、做文件各有自己的規則，切換上面的模式就能設定。", ai: "至少選 2 個，可以各自指定身份（只在討論時用）", flow: ["你提問", "AI 分析", "問你細節", "AI 討論", "給出答案", "一起寫程式"], hint: "想要一張圖也直接說，AI 會自己判斷，討論完就畫", ph: "例如：幫我的專案加上使用者登入功能，應該怎麼設計？（可以按左邊的加號，或直接把檔案拖進來）" },
   code: { name: "寫程式", rules: "只用在寫程式和審查，討論完再寫程式也會用這一份。", ai: "至少選 1 個；選 2 個以上，其他 AI 才會幫忙審查", flow: ["你說要做什麼", "一個 AI 寫", "自動檢查語法", "其他 AI 審查", "修到好"], hint: "適合小程式，或已經討論過、要重做的", ph: "寫清楚：要做什麼、一定要有哪些功能、用什麼語言、怎樣算完成。\n例如：用一個 HTML 檔做記帳小工具，可以新增、刪除、按月份看總額，資料存在瀏覽器裡。" },
-  doc: { name: "做文件", rules: "只用在做簡報、Word、Excel，討論完再做文件也會用這一份。", ai: "至少選 1 個；選 2 個以上，其他 AI 才會幫忙審稿", flow: ["你說要做什麼", "AI 分工製作", "其他 AI 審稿", "改好存檔"], hint: "內容已經有了，或主題很明確時用", ph: "寫清楚：主題、給誰看、要幾頁（最多 60 頁）、一定要有哪些內容。可以附上資料或以前的討論。\n例如：把附加的會議紀錄做成 8 頁簡報，給主管看，重點放在進度和需要決定的事。" },
+  doc: { name: "做文件", rules: "只用在做簡報、Word、Excel，討論完再做文件也會用這一份。", ai: "至少選 1 個；選 2 個以上，其他 AI 才會幫忙審稿", flow: ["你說要做什麼", "AI 分工製作", "其他 AI 審稿", "改好存檔"], hint: "內容已經有了，或主題很明確時用", ph: "寫清楚：主題、給誰看、一定要有哪些內容。要幾頁在下面填。可以附上資料或以前的討論。\n例如：把附加的會議紀錄做成簡報，給主管看，重點放在進度和需要決定的事。" },
   draw: { name: "直接繪圖", base: "doc", rules: "畫圖跟做文件用同一份規則。", ai: "選幾個就畫幾張；選 2 個以上會投票選最好的，選愈多用的額度愈多", flow: ["你描述要的圖", "每個 AI 各畫一張", "不看是誰畫的，投票", "平手就給你選", "你說哪裡要改"], hint: "AI 畫的是插畫，不是照片", ph: "寫清楚：畫什麼、什麼風格和顏色、要不要有字、橫的還是直的。\n例如：一隻橘貓坐在窗邊看雨，橫的，柔和的水彩色調，不要有字。" },
 };
 const baseMode = () => MODES[getRadio("mode")].base || getRadio("mode");   // 規則和額度沿用哪一種
 const isDraw = () => getRadio("mode") === "draw";
-S.dir = { kinds: { pptx: true }, roles: {}, rounds: { code: 2, doc: 1 } };
+S.dir = { kinds: { pptx: true }, pages: {}, roles: {}, rounds: { code: 2, doc: 1 } };
 const DOC_KINDS = { pptx: "簡報（PPT）", docx: "Word", xlsx: "Excel" };
 const kindsOn = () => Object.keys(DOC_KINDS).filter((k) => S.dir.kinds[k]);
 const jobsOf = (kinds) => Object.keys(DOC_JOBS).filter((j) => (j === "sheet" ? kinds.includes("xlsx") : j === "layout" ? kinds.includes("pptx") : kinds.some((k) => k !== "xlsx")));
@@ -527,6 +527,10 @@ function jobPicks(box, kinds, on) {
     roles[el.dataset.job] = [...new Set(cur.filter(Boolean))]; jobPicks(box, kinds, on);
   }));
 }
+// 要做幾頁：留空由 AI 決定。主畫面和討論完的卡片共用（S.dir.pages）
+const pageInputs = (kinds) => [["pptx", "簡報幾張", "張（含封面）", 2], ["docx", "Word 幾頁", "頁（大約）", 1]].filter(([k]) => kinds.includes(k)).map(([k, t, u, min]) =>
+  `<label class="og-num pg-num">${t} <input type="number" data-pages="${k}" min="${min}" max="60" placeholder="AI 決定" title="${min}～60，留空由 AI 決定" value="${S.dir.pages[k] || ""}"> ${u}</label>`).join("");
+const bindPages = () => document.querySelectorAll("[data-pages]").forEach((el) => (el.onchange = () => (el.value = S.dir.pages[el.dataset.pages] = el.value ? Math.min(60, Math.max(+el.min, Math.round(+el.value))) : "")));
 function modeUI() {
   const m = getRadio("mode"), M = MODES[m], D = S.dir, on = Object.keys(AIS).filter((a) => S.sel[a].on), box = $("directOpts");
   document.body.classList.toggle("direct", baseMode() !== "talk"); box.classList.toggle("hidden", m === "talk" || m === "draw");
@@ -537,7 +541,8 @@ function modeUI() {
   const rounds = on.length < 2 ? "" : `<label class="og-num">${m === "code" ? "審查" : "審稿"}最多 <input type="number" id="dirRounds" min="1" max="4" value="${D.rounds[m]}"> 輪</label>`;
   box.innerHTML = `<span class="og-label">${M.name}</span>` + (m === "code"
     ? `<button class="btn ghost tiny" id="dirFolder" type="button">${ic("folder")}${S.folder ? "更換" : "選擇"}資料夾</button><span class="og-hint">${esc(S.folder || "還沒選（可以選空資料夾）")}</span>${on.length ? pick("writer", "誰來寫", (D.writer = on.includes(D.writer) ? D.writer : on.includes("claude") ? "claude" : on[0])) : ""}${rounds}`
-    : Object.entries(DOC_KINDS).map(([k, t]) => `<label class="switch"><input type="checkbox" data-kind-on="${k}" ${D.kinds[k] ? "checked" : ""}><span></span>${t}</label>`).join("") + rounds + `<div class="picks" id="dirPicks"></div>`);
+    : Object.entries(DOC_KINDS).map(([k, t]) => `<label class="switch"><input type="checkbox" data-kind-on="${k}" ${D.kinds[k] ? "checked" : ""}><span></span>${t}</label>`).join("") + pageInputs(kindsOn()) + rounds + `<div class="picks" id="dirPicks"></div>`);
+  bindPages();
   if (m === "doc" && on.length) jobPicks($("dirPicks"), kindsOn(), on);
   box.querySelectorAll("[data-who]").forEach((el) => (el.onchange = () => (D.writer = el.value)));
   box.querySelectorAll("[data-kind-on]").forEach((el) => (el.onchange = () => { D.kinds[el.dataset.kindOn] = el.checked; modeUI(); }));
@@ -555,7 +560,7 @@ function directOpts(ais) {
   if (kind === "code" && !confirm(`不討論，直接開始寫。AI 會修改這個資料夾中的檔案：\n${S.folder}\n\n（會先自動備份，可一鍵還原）確定開始？`)) return null;
   const caps = makeCaps(ais);
   if (kind === "draw") return { kind: "doc", kinds: ["draw"], rounds: 1, caps };
-  return { kind, writer: D.writer, kinds: kindsOn(), roles: D.roles, rounds: D.rounds[kind], caps };
+  return { kind, writer: D.writer, kinds: kindsOn(), roles: D.roles, rounds: D.rounds[kind], pages: D.pages, caps };
 }
 // 在「開始」按鈕下方直接說明為什麼還不能開始
 function updateStartHint() {
@@ -1166,6 +1171,7 @@ function codeStartCard(d) {
 function docStartCard(d) {
   return `<div class="card surface"><h3>要把結論做成簡報、Word 或 Excel 嗎？</h3><p class="desc">AI 們分工製作：簡報先寫文案、再排版和畫圖；Word 是一般文件，只寫文案和畫圖；Excel 由做表格的人負責，會用公式計算。最後互相審稿、該誰改就誰改。成品都可以直接編輯。</p>
     <div class="row doc-kinds"><label class="switch"><input type="checkbox" data-keep="pptx" data-dkind="pptx" checked><span></span>簡報（PPT）</label><label class="switch"><input type="checkbox" data-keep="docx" data-dkind="docx" checked><span></span>Word</label><label class="switch"><input type="checkbox" data-keep="xlsx" data-dkind="xlsx"><span></span>Excel</label></div>
+    <div class="row doc-kinds" id="docPages"></div>
     <p class="desc">分工：每份工作最多選兩個 AI 分著做（Excel 表格只能一個），不選就自動分配。</p><div class="picks" id="docPicks"></div>
     <div class="code-form"><label>審稿最多幾輪 <input id="docRounds" data-keep="docRounds" type="number" min="1" max="4" value="1"></label></div>
     <b>做文件上限</b><p class="desc">每個 AI 這次最多能用掉多少額度，到了就停。跟討論、寫程式分開算，已照主畫面設定填好，可以改。</p>
@@ -1284,11 +1290,11 @@ function bindCards(d) {
       try { await go(true); } catch (e2) { toast(e2.message, true); }
     }
   });
-  const picks = () => jobPicks($("docPicks"), [...document.querySelectorAll("[data-dkind]:checked")].map((x) => x.dataset.dkind), d.participants.map((p) => p.ai));   // 討論時退出的也能選：做文件的額度另外算
+  const picks = () => { const k = [...document.querySelectorAll("[data-dkind]:checked")].map((x) => x.dataset.dkind); $("docPages").innerHTML = pageInputs(k); bindPages(); jobPicks($("docPicks"), k, d.participants.map((p) => p.ai)); };   // 討論時退出的也能選：做文件的額度另外算
   if ($("docPicks")) { picks(); document.querySelectorAll("[data-dkind]").forEach((el) => (el.onchange = picks)); }
   on("docStartBtn", async () => {
     const kinds = [...document.querySelectorAll("[data-dkind]:checked")].map((x) => x.dataset.dkind); if (!kinds.length) return toast("請至少選一種：簡報、Word 或 Excel", true);
-    const body = { kinds, rounds: +$("docRounds").value, roles: S.dir.roles, caps: capValues("dcap") };
+    const body = { kinds, rounds: +$("docRounds").value, roles: S.dir.roles, pages: S.dir.pages, caps: capValues("dcap") };
     $("docStartBtn").disabled = true;
     try { await api(`/api/debate/${id}/doc`, body); S.sig = ""; S.tickAt = 0; tick(); } catch (e) { toast(e.message, true); if ($("docStartBtn")) $("docStartBtn").disabled = false; }
   });

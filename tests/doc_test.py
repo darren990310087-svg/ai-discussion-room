@@ -180,6 +180,21 @@ try:
     # 只有一個 AI：直接做得完，不自己審自己，也不能說「審查通過」
     calls.clear(); i = engine.start(U, "一個人做", "", [{"ai": "gpt"}], {"direct": {"kind": "doc", "kinds": ["pptx"], "roles": {}, "rounds": 1}}); d = wait(i)
     assert d["code"]["status"] == "solo" and order() == [("copy", "gpt"), ("layout", "gpt"), ("image", "gpt")] and "只有一個 AI" in d["phase"], (order(), d["error"], d["phase"])
+    # 填了要做幾頁：第一次就寫錯張數，排版前就退回；一直不對會列出來；修正意見說要加頁，就不再照填的
+    P = lambda n, words=200: J("寫", {"title": "頁數", "plan": [f"題{k}" for k in range(1, n + 1)], "pages": [{"n": k, "title": f"題{k}", "points": [f"重點{k}"], "text": "字" * words, "image": ""} for k in range(1, n + 1)]})
+    mode["copy"] = lambda k, p: P(5 if k == 1 else 7); i = new(("claude", "gpt")); d = make(i, {"copy": ["claude"], "layout": ["claude"]}, kinds=["pptx"], pages={"pptx": "8", "docx": 3}); doc = d["code"]["doc"]
+    assert doc["count"] == {"pptx": 8} and [o[0] for o in order()][:3] == ["copy", "copy", "layout"] and "plan 要剛好 7 頁" in calls[0][3] and "這次是 5 頁" in calls[1][3] and len(doc["deck"]["pages"]) == 7 and d["code"]["status"] == "approved" and "剛好 8 張" in calls[-1][3] and any("簡報 8 張（含封面）" in m["body"] for m in d["messages"]), (order(), doc["count"], d["error"])
+    mode["copy"] = lambda k, p: P(8); calls.clear(); engine.feedback(U, i, "最後加一頁問答"); d = wait(i); assert len(d["code"]["doc"]["deck"]["pages"]) == 8 and "指定要做幾頁" not in calls[0][3] and not any("還有問題" in m["body"] for m in d["messages"]), (order(), d["error"])
+    mode["copy"] = lambda k, p: P(5); d = make(new(("claude", "gpt")), {"copy": ["claude"]}, kinds=["pptx"], pages={"pptx": 8}); assert any("還有問題沒改好" in m["body"] and "現在是 6 張" in m["body"] for m in d["messages"]) and d["code"]["doc"]["files"], d["error"]
+    mode["copy"] = lambda k, p: P(6, 1550 if "Word 要大約 10 頁，現在" in p else 200); d = make(new(("claude", "gpt")), {"copy": ["claude"]}, kinds=["docx"], pages={"docx": 10}); assert "大約 8000 字" in calls[0][3] and [o[0] for o in order()].count("copy") == 2 and d["code"]["status"] == "fixed" and not any("還有問題" in m["body"] for m in d["messages"]), (order(), [m["body"][:200] for m in d["messages"]][-3:])
+    s = engine._session(U, i); s.data["messages"] = []; s.data["code"].update({"from": 0}); s.data["code"]["doc"]["count"] = {"pptx": 8}
+    for text, on in (("第 3 頁換成藍色", 1), ("第12頁文字太多", 1), ("第十二頁改標題", 1), ("改成 12 頁", 0), ("只要十頁", 0), ("刪掉第 3 頁", 0), ("整份縮短", 0)): s.data["messages"] = [{"kind": "feedback", "body": text}]; assert bool(s.doc_count()) == bool(on), text
+    for pages in ({"pptx": 20, "docx": 2}, {"pptx": 3, "docx": 30}):
+        try: engine.start_doc(U, new(), ["pptx", "docx"], {}, pages=pages); assert 0
+        except ValueError as x: assert "Word 要填" in str(x)
+    mode.clear(); i = engine.start(U, "直接", "", [{"ai": "gpt"}, {"ai": "claude"}], {"direct": {"kind": "doc", "kinds": ["pptx"], "roles": {}, "rounds": 1, "pages": {"pptx": 3}}}); assert wait(i)["code"]["doc"]["count"] == {"pptx": 3}; j = engine.rerun(U, i); assert wait(j)["code"]["doc"]["count"] == {"pptx": 3}
+    for bad in ("x", ["pptx"], {"pptx": "abc"}, {"pptx": {}}, {"pptx": -5}, {"pptx": 999}, None): d = make(new(("claude", "gpt")), {"copy": []}, kinds=["pptx"], pages=bad); assert d["code"]["doc"]["count"].get("pptx", 0) in (0, 2, 60), (bad, d["code"]["doc"]["count"])
+    mode.clear()
     try: engine.start(U, "x", "", [{"ai": "gpt"}], {}); assert 0
     except ValueError: pass
     print("PASS")

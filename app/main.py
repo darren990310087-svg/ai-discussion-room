@@ -421,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
                                         body.get("review_rounds"), body.get("budget"), body.get("caps"),
                                         body.get("total"), bool(body.get("reload")))
                 elif act == "doc":   # 把結論做成簡報 / Word
-                    engine.start_doc(user, sid, body.get("kinds"), body.get("roles"), body.get("caps"), body.get("rounds"))
+                    engine.start_doc(user, sid, body.get("kinds"), body.get("roles"), body.get("caps"), body.get("rounds"), body.get("pages"))
                 elif act == "pick":   # 投票一直平手：使用者自己選一張
                     engine.pick_draw(user, sid, body.get("n"))
                 elif act == "open":   # 打開做好的檔案，或它所在的資料夾

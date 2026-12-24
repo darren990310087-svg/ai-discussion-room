@@ -1237,6 +1237,21 @@ def _drawing(n, size, descr, bg):
             "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>")
 
 
+def word_pages(deck, images, font="正黑體"):
+    """docx() 做出來大約幾頁。照同一份樣式把每一段的高度加起來（單位：點），用真的 Word 對過。改了樣式這裡也要改。"""
+    tall = 2.16 if font == "正黑體" else 1.63   # Word 裡一行的高度是字級的幾倍
+    para = lambda s, size=11, gap=7, wide=451: -(-_lines_em(s) * size // wide) * size * tall + gap
+    high = para(deck["title"], 26, 6) + (para(deck["subtitle"], 14, 18) if deck["subtitle"] else 0)
+    for i, page in enumerate(deck["pages"]):
+        high += (para(page["title"], 16, 26) if page["title"] else 0) + sum(para(s.strip()) for s in page["text"].split("\n") if s.strip())
+        rows = _cells(page["points"])
+        high += sum(max(para(c, wide=451 / len(r) - 11) for c in r) for r in rows) if rows else sum(para(s, gap=4, wide=415) for s in page["points"])
+        size = _png_size(images.get(i))
+        if size:
+            high += min(432 / size[0], 324 / size[1]) * size[1] + 17 + (para(page["image"], 9) if page["image"] else 0)
+    return max(1, high * 1.08 / 698)   # 分頁時頁尾會空一點
+
+
 def docx(path, deck, design, images):
     font = FONTS[design["font"]]
     color = _HEADING if design["accent"] == _MARK else design["accent"]   # 使用者指定過顏色才用指定的

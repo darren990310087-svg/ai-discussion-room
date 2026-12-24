@@ -1145,7 +1145,7 @@ class Session:
             "clarify": bool(opts.get("clarify", True)),
             "ask": bool(opts.get("ask", True)),   # 討論卡住時停下來問使用者；RSI 自動跑、沒有人在，不問
             # 直接製作：跳過討論，馬上寫程式或做文件（記住選了什麼，全部重跑時照用）
-            "direct": {k: go.get(k) for k in ("kind", "writer", "kinds", "roles", "rounds", "caps")} if go else None,
+            "direct": {k: go.get(k) for k in ("kind", "writer", "kinds", "roles", "rounds", "caps", "pages")} if go else None,
             # 使用者要的是不是一張圖，由 AI 判斷（None = 還沒判斷）：是的話，討論完自動每人畫一張，再投票。RSI 不判斷
             "draw": None if opts.get("ask", True) and not go else False,
             "draw_caps": opts.get("draw_caps") if isinstance(opts.get("draw_caps"), dict) else None,   # 畫圖和投票的額度
@@ -3077,7 +3077,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
             prompt += "\n\n# 要畫的圖\n" + "\n".join(f"- 第 {i} 頁：{d}（寬 1200、高 {office.image_high(at[i - 1]) if i <= len(at) else 850}）{'（還沒畫）' if i in now else ''}" for at in [(doc["design"] or {}).get("pages") or []] for i, d in want.items())
             prompt += "".join(f"\n\n## 第 {i} 頁目前的圖\n{x}" for i, x in self.doc_svgs().items() if i in want)
         part += "" if "pptx" in doc["kinds"] else "\n" + PLAIN_ASK_DOC.get(job, "")
-        prompt += f"\n\n# 這次的任務\n{todo}\n{part}".rstrip()
+        prompt += (self.doc_asked() if job == "copy" else "") + f"\n\n# 這次的任務\n{todo}\n{part}".rstrip()
         if redo:
             prompt += "\n已經做過一次了：只改跟你的工作有關的地方，其他維持原樣" + {
                 "image": "，不用改的圖不要輸出。",
@@ -3105,6 +3105,9 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
                 break
             try:
                 if job == "copy":
+                    n, wrote = self.doc_count().get("pptx"), len(next((j[k] for k in ("plan", "pages") if isinstance(j.get(k), list) and j[k]), []))
+                    if n and wrote and wrote != n - 1 and not (last or redo or now):   # 現在就改最省：等排版和圖都做完才發現，全部要重來
+                        raise ValueError(f"簡報要 {n} 張（含封面），plan 要剛好 {n - 1} 頁，這次是 {wrote} 頁")
                     self.doc_write(j)
                 elif job == "sheet":
                     doc["sheets"] = sheets.clean(j)
@@ -3361,9 +3364,38 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         """App 自己量得出來的問題：投影片放不下、缺圖。"""
         return [] if not self.data["code"]["doc"]["deck"] else [x for x in office.check(*self.doc_parts()) if "圖" in x or "pptx" in self.data["code"]["doc"]["kinds"]]
 
+    def doc_count(self):
+        """使用者在畫面上填的頁數。之後的補充或修正意見提到增減頁數，就以那句話為準，這裡不再管。"""
+        c = self.data["code"]
+        said = "\n".join(m["body"] for m in self.data["messages"][c.get("from", 0):] if m["kind"] in ("say", "feedback"))
+        return {} if re.search(r"[加增刪減少多縮拆併][^，。\n]{0,8}[頁張]|(?<![第\d])(?<!第 )\d+ ?[頁張]|(?<![第一二兩三四五六七八九十])[一二兩三四五六七八九十]+ ?[頁張]|縮短|加長|精簡", said) else c["doc"].get("count") or {}
+
+    def doc_asked(self):
+        """填的頁數寫給文案和審稿的人看的樣子。"""
+        n, m = [self.doc_count().get(k) for k in ("pptx", "docx")]
+        out = [f"簡報剛好 {n} 張：封面由 App 加，所以 plan 要剛好 {n - 1} 頁"] if n else []
+        each = 600 if "pptx" in self.data["code"]["doc"]["kinds"] else 800   # 一起做簡報時有條列和圖，佔掉的位置比較多
+        out += [f"Word 大約 {m} 頁：全部的 text 加起來大約 {m * each} 字" + (f"，平均每頁的 text 大約 {m * each // (n - 1)} 字（這個字數優先於前面說的 100~250 字）" if n else "，每一頁的 text 最多 3000 字")] if m else []
+        return "\n\n# 使用者指定要做幾頁（跟題目或結論裡寫的不一樣時，以這裡為準）\n- " + "\n- ".join(out) if out else ""
+
+    def doc_miscount(self):
+        """做出來的頁數跟填的不一樣：簡報要剛好；Word 是估的，差兩成以內（至少一頁）都算對。"""
+        doc, want, out = self.data["code"]["doc"], self.doc_count(), []
+        if not want or not doc["deck"] or doc.get("todo"):
+            return out
+        have, n, m = len(doc["deck"]["pages"]) + 1, want.get("pptx"), want.get("docx")
+        if n and have != n:
+            out.append(f"簡報要 {n} 張（含封面），現在是 {have} 張：重寫 plan，讓它剛好 {n - 1} 頁，{'補上還沒講到的內容' if have < n else '合併或刪掉次要的'}")
+        if m:
+            deck, design, images = self.doc_parts()
+            now = office.word_pages(deck, images, design["font"])
+            if abs(now - m) > max(1, m * .2):
+                out.append(f"Word 要大約 {m} 頁，現在大約 {now:.0f} 頁：{'每一頁的 text 寫詳細一點' if now < m else '把 text 寫短一點'}，全部加起來{'多' if now < m else '少'}大約 {abs(now - m) * 900:.0f} 字")
+        return out
+
     def doc_dull(self):
-        """空著沒填的，還有前後頁講同一件事的：App 自己找得出來，不用靠審稿的人發現。"""
-        out, old = [], []
+        """頁數不對、空著沒填的，還有前後頁講同一件事的：App 自己找得出來，不用靠審稿的人發現。"""
+        out, old = self.doc_miscount(), []
         for i, p in enumerate((self.data["code"]["doc"]["deck"] or {"pages": []})["pages"], 1):
             mine = [x for x in p["points"] if "：" in x and "｜" not in x and len(x) > 9]
             empty = [m[0] for x in (p["title"], p.get("lead", ""), *p["points"], p["text"]) for m in [re.search(".{0,15}(待補|待提供).{0,15}", x)] if m]
@@ -3411,6 +3443,7 @@ who 寫該由誰改：""" + "、".join(DOC_JOBS[j][0] for j in self.doc_jobs()) 
                                + (f"\n\n# 成品內容\n{self.doc_view()}\n\n# 排版（風格）\n{self.doc_look(False)}\n\n# 圖片\n{pics or '（沒有圖）'}" if deck else "")
                                + f"\n\n# 負責的人的說明\n{self.doc_talk(1200)}"
                                + (f"\n\n# Excel 的內容（第 1 列是欄位名稱，rows 的第一筆是第 2 列；公式由 Excel 打開時計算）\n{json.dumps(self.data['code']['doc']['sheets'], ensure_ascii=False)}" if self.data["code"]["doc"].get("sheets") else "")
+                               + (f"{asked}\n頁數由 App 量，不用你算。" if (asked := self.doc_asked()) else "")
                                + (("\n\n# App 已經量到的問題（會自動請人改，不用再提）\n- " + "\n- ".join(probs)) if probs else ""), max_tokens=3000, wait=self.patience(ai))
             except providers.ProviderError as x:
                 if not self.let_go(ai, x):
@@ -3762,7 +3795,7 @@ def start(user, topic, folder, participants, opts, refs=None):
         if go["kind"] == "code":
             start_coding(user, sid, folder, go["writer"], go["rounds"], None, go["caps"], reload=bool(opts.get("reload")))
         else:
-            start_doc(user, sid, go["kinds"], go["roles"], go["caps"], go["rounds"])
+            start_doc(user, sid, go["kinds"], go["roles"], go["caps"], go["rounds"], go.get("pages"))
     except Exception:   # 沒有真的開始：不要在紀錄裡留下空的一筆
         storage.delete_debate(user["sub"], sid)
         raise
@@ -3959,19 +3992,25 @@ def assign_jobs(roles, jobs, s):
 
 
 @_one_at_a_time
-def start_doc(user, sid, kinds, roles, caps=None, rounds=1):
-    """把結論做成簡報 / Word / Excel。roles：{copy, layout, image, sheet} 各由哪個 AI 負責；沒有工作的人審稿。"""
+def start_doc(user, sid, kinds, roles, caps=None, rounds=1, pages=None):
+    """把結論做成簡報 / Word / Excel。pages：要做幾頁 {"pptx": 含封面幾張, "docx": 大約幾頁}，沒填就由 AI 決定。roles：{copy, layout, image, sheet} 各由哪個 AI 負責；沒有工作的人審稿。"""
     s = _session(user, sid)
     if s.data["stage"] != "done" or not s.data.get("final"):
         raise ValueError("要先有最終答案才能做成文件")
     kinds = ["draw"] if kinds == ["draw"] else [k for k in ("pptx", "docx", "xlsx") if isinstance(kinds, list) and k in kinds]
     if not kinds:
         raise ValueError("請至少選一種：簡報、Word 或 Excel")
-    _open_doc(s, kinds, roles, caps, rounds)
+    pages = pages if isinstance(pages, dict) else {}
+    count = {k: int(_num(pages[k], 2 if k == "pptx" else 1, office.MAX_PAGES, 0)) for k in ("pptx", "docx") if k in kinds and pages.get(k)}
+    if len(count) == 2:   # 兩份用同一份內容：每張投影片的講稿就是 Word 的一段，差太多一定做不到
+        low, high = -(-(count["pptx"] - 1) // 3), min(office.MAX_PAGES, (count["pptx"] - 1) * 3)
+        if not low <= count["docx"] <= high:
+            raise ValueError(f"簡報 {count['pptx']} 張時，Word 要填 {low}～{high} 頁（兩份用同一份內容，頁數差太多做不出來）。也可以留空讓 AI 決定，或分兩次做")
+    _open_doc(s, kinds, roles, caps, rounds, count)
     s.spawn(s.code_loop, DOC_START)
 
 
-def _open_doc(s, kinds, roles, caps=None, rounds=1):
+def _open_doc(s, kinds, roles, caps=None, rounds=1, count=None):
     """分好工、開好資料夾，還沒開始做。"""
     sid, draw = s.data["id"], kinds == ["draw"]
     roles, caps = ({"image": s.all_ais()}, caps or s.data.get("draw_caps")) if draw else (assign_jobs(roles, jobs_for(kinds), s), caps)   # 畫圖：每個人都畫
@@ -3984,13 +4023,14 @@ def _open_doc(s, kinds, roles, caps=None, rounds=1):
     s.data["code"] = {"writer": next(iter(roles.values()))[0], "folder": folder, "status": "running", "changed": [], "used": 0, "budget": tok, "total": {}, "from": len(s.data["messages"]),
                       "review_rounds": int(_num(rounds, 1, storage.HARD_MAX_REVIEW, 1)),
                       "caps": make_caps(mode, [{"ai": a} for a in s.all_ais()], caps or {}, s.cfg.get("code_quota_pct") or 10, tok),
-                      "doc": {"kinds": kinds, "roles": roles, "deck": None, "design": None, "sheets": None, "todo": [], "fix": {}, "images": {}, "files": [], "made": {},
+                      "doc": {"kinds": kinds, "roles": roles, "count": count or {}, "deck": None, "design": None, "sheets": None, "todo": [], "fix": {}, "images": {}, "files": [], "made": {},
                               **({"draw": {"pics": [], "need": [], "todo": "", "votes": [], "run": [], "win": None}} if draw else {})}}
     if draw:
         who = "、".join(s.name(a) for a in s.ais())
         s.add(agent="system", kind="note", body="開始畫圖：" + (f"{who} 各畫一張，畫好後不看是誰畫的，投票選最好的" if len(s.ais()) > 1 else f"由 {who} 畫") + f"。圖會存在 {folder}。")
         return
-    s.add(agent="system", kind="note", body="開始製作文件：" + "，".join(f"{'、'.join(s.name(a) for a in v)} 負責{DOC_JOBS[j][0]}" for j, v in roles.items())
+    size = "、".join(f"簡報 {n} 張（含封面）" if k == "pptx" else f"Word 約 {n} 頁" for k, n in (count or {}).items())
+    s.add(agent="system", kind="note", body="開始製作文件：" + (f"{size}。" if size else "") + "，".join(f"{'、'.join(s.name(a) for a in v)} 負責{DOC_JOBS[j][0]}" for j, v in roles.items())
           + f"，{'其他人審稿' if len(s.ais()) > 1 else '沒有別的 AI 審稿'}。檔案會存在 {folder}。")
 
 

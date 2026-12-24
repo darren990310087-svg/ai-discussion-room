@@ -247,7 +247,7 @@ label>input,label>select{margin-top:4px}
 .opt-group .switch{font-size:13px}
 .og-label{white-space:nowrap;min-width:40px;color:var(--mute)}
 .og-num{display:flex;align-items:center;gap:8px;color:var(--text);white-space:nowrap}
-.og-num>input{width:56px;min-height:28px;margin:0;padding:0 8px;text-align:right}
+.og-num>input{width:56px;min-height:28px;margin:0;padding:0 8px;text-align:right} .pg-num>input{width:80px} #docPages{margin:12px 0}
 .og-hint{color:var(--mute);font-size:12px}
 .launch-foot{position:sticky;bottom:-24px;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:-8px;padding:12px 0 16px;background:url(grain.svg) var(--bg)}
 .prefs-note{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mute)}
