@@ -14,7 +14,8 @@ s.unarchive("a", "d02"); rows = s.archive_old("a"); assert rows[0]["id"] == "d02
 got = s.load_debate("a", "d02"); got.pop("kept"); assert got == made[2]; print("PASS unarchive goes to the top and stays")
 
 for n, k in ((20, {"status": "running"}), (21, {"status": "waiting"}), (22, {"stage": "coding"}), (23, {})): put(n, **{**k, "created": -n})
-assert not {"d20", "d21", "d22", "d23"} & set(ids(s.archive_old("a", {"d23"}), True)) and "d23" in ids(s.archive_old("a"), True); print("PASS records in use are left alone")
+left = ids(s.archive_old("a", {"d23"}), False); assert {"d20", "d21", "d22", "d23"} <= set(left) and len(left) == 10 and left[0] == "d02", left   # 最舊的 4 筆不能封存：改封存別的，清單還是 10 筆
+put(24, created=-30); assert ids(s.archive_old("a"), True)[-1] == "d24" and len(ids(s.list_debates("a"), False)) == 10; print("PASS records in use are left alone, still ten")
 open(os.path.join(D, "bad.json"), "w").write("{壞"); os.utime(os.path.join(D, "bad.json"), (1, 1)); s.archive_old("a"); assert "bad.json" in files()
 open(os.path.join(D, "bad2.arc"), "wb").write(b"\x00\xff"); assert any(r["id"] == "bad2" and "讀不到" in r["topic"] for r in s.list_debates("a"))
 try: s.load_debate("a", "bad2"); raise SystemExit("FAIL")

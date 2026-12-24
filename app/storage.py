@@ -316,7 +316,7 @@ def local_user() -> dict:
 
 
 # ---------- 辯論紀錄 ----------
-KEEP = 10   # 清單前幾筆不封存；第 11 筆起壓縮成 .arc（第一行是清單要用的欄位，後面是壓縮過的整份紀錄）
+KEEP = 10   # 清單留幾筆不封存；多的從最舊的開始壓縮成 .arc（第一行是清單要用的欄位，後面是壓縮過的整份紀錄）
 
 
 def user_dir(sub: str) -> str:
@@ -425,9 +425,12 @@ def list_debates(sub: str) -> list:
 
 
 def archive_old(sub: str, busy=()) -> list:
-    """把清單第 11 筆起封存，回傳清單。正在跑、等使用者回答、寫到一半的不封存；讀不到的壞檔也不動。"""
+    """清單只留 10 筆，多的從最舊的開始封存，回傳清單。正在跑、等使用者回答、寫到一半的不封存（改封存下一筆，總數還是 10）；讀不到的壞檔也不動。"""
     rows = list_debates(sub)
-    for row in rows[KEEP:]:
+    more = sum(not r["archived"] for r in rows) - KEEP
+    for row in rows[:0:-1]:   # 最新的一筆一定留著
+        if more <= 0:
+            break
         if row["archived"] or row["id"] in busy or row["status"] in ("running", "waiting"):
             continue
         base = os.path.join(user_dir(sub), row["id"])
@@ -444,6 +447,7 @@ def archive_old(sub: str, busy=()) -> list:
                 _retry(lambda: os.replace(base + ".arc.tmp", base + ".arc"))
                 _drop(base + ".json")
             row["archived"] = True
+            more -= 1
         except (OSError, ValueError, KeyError, TypeError, AttributeError):   # 這次封存不了就維持原樣，下次再試
             pass
     return rows
