@@ -1,0 +1,14 @@
+# 做得出來的東西和安裝檔不存，只存原始碼
+.venv/
+build/
+dist/
+release/
+window/target/
+__pycache__/
+*.lnk
+# 金鑰和密碼本來就不該在這個資料夾，萬一放進來也不要存
+.env*
+*.pem
+*.key
+*.jks
+*.keystore

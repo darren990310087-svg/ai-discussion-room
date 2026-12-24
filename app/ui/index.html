@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>AI協作討論室</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon-256.png" sizes="256x256" type="image/png"><link rel="icon" href="icon-96.png" sizes="96x96" type="image/png"><link rel="icon" href="icon-48.png" sizes="48x48" type="image/png"><link rel="icon" href="icon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=81">
+</head>
+<body>
+<div id="bootSplash"><img src="icon.svg" alt=""><b>AI協作討論室</b><span>啟動中…</span></div>
+
+<!-- ===================== 主畫面 ===================== -->
+<section id="mainView" class="hidden">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><img class="brand-mark" src="icon.svg" alt=""><div><b>AI協作討論室</b></div></div>
+    <button class="btn primary wide" id="newBtn"><i data-ic="plus"></i>新的問題</button>
+    <button class="btn ghost wide" id="importBtn" title="匯入從另一台電腦下載的討論檔（可多選）"><i data-ic="file"></i>匯入討論</button>
+    <div class="side-title">歷史紀錄（按右鍵下載）</div>
+    <div id="history" class="history"></div>
+    <div class="me" id="me"></div>
+  </aside>
+
+  <main class="stage">
+    <div class="top-bar"><button class="icon-btn" id="navBtn" type="button" aria-label="打開歷史紀錄" aria-expanded="false"><i data-ic="menu"></i></button><b>AI協作討論室</b><button class="btn ghost tiny phone-only" id="reBtn" type="button"><i data-ic="refresh"></i>重新讀取</button></div>
+    <!-- 新問題 -->
+    <div id="composer" class="composer">
+      <div class="hero">
+        <h2>你想解決什麼問題？</h2>
+        <div class="flow" id="flow"></div>
+      </div>
+        <div class="mode-row"><div class="seg" id="modeSeg"><label><input type="radio" name="mode" value="talk" checked><span>先討論</span></label><label><input type="radio" name="mode" value="code"><span>直接寫程式</span></label><label><input type="radio" name="mode" value="doc"><span>直接做文件</span></label><label><input type="radio" name="mode" value="draw"><span>直接繪圖</span></label></div><small id="modeHint"></small></div>
+        <!-- 像 Discord：附件卡片在上、＋ 按鈕在輸入框左邊、可直接拖曳檔案進來 -->
+        <div class="compose-box" id="composeBox">
+          <div class="attach-list hidden" id="attachList"></div>
+          <div class="compose-row">
+            <div class="attach-wrap">
+              <button class="plus-btn" id="plusBtn" title="附加檔案或資料夾" aria-label="附加檔案或資料夾"><i data-ic="plus"></i></button>
+              <div class="attach-menu hidden" id="attachMenu">
+                <button type="button" data-pick="files"><i class="am-ic" data-ic="file"></i><div><b>上傳檔案</b><small>文字、程式碼、Word、Excel、PowerPoint（可多選）</small></div></button>
+                <button type="button" data-pick="folder"><i class="am-ic" data-ic="folder"></i><div><b>附加專案資料夾</b><small>AI 會看整個專案，之後可以寫程式或做文件</small></div></button>
+                <button type="button" data-pick="debate"><i class="am-ic" data-ic="rules"></i><div><b>以前的討論</b><small>只給 AI 看重點和結論，不多花額度整理</small></div></button>
+                <div class="am-old hidden" id="oldList"></div>
+              </div>
+            </div>
+            <textarea id="topic" rows="3" placeholder="例如：幫我的專案加上使用者登入功能，應該怎麼設計？（可以按左邊的加號，或直接把檔案拖進來）"></textarea>
+          </div>
+          <div class="drop-hint"><b>放開以附加檔案</b><small>支援文字、程式碼、Word、Excel、PowerPoint</small></div>
+        </div>
+
+        <div class="surface opt-group hidden" id="directOpts"></div>
+
+        <!-- 常駐規則檔：設定一次，之後每次提問都會自動套用 -->
+        <div class="rules-box surface">
+          <div class="rb-head">
+            <i class="rb-ic" data-ic="rules"></i>
+            <div class="rb-meta">
+              <b>規則 <button id="rulesCount" class="rb-name set" type="button" aria-controls="rulesList" aria-expanded="false"></button></b>
+              <small><span id="rulesFor"></span>每次都會重新讀取，專案資料夾裡的 CLAUDE.md 也會一起套用。</small>
+            </div>
+            <button class="btn ghost tiny" id="rulesPick" type="button">加入檔案</button>
+          </div>
+          <div class="rb-list hidden" id="rulesList"></div>
+          <small class="rb-warn hidden" id="rulesWarn"></small>
+        </div>
+
+        <div>
+        <div class="sec-title">參與的 AI <small id="aiHint"></small></div>
+        <div class="ai-cards" id="aiCards"></div>
+        </div>
+        <div class="surface">
+          <div class="opt-group" data-talk>
+            <span class="og-label">流程</span>
+            <label class="switch"><input type="checkbox" id="optClarify" checked><span></span>先問清楚我的需求</label>
+            <label class="og-num" id="roundsWrap">討論最多 <input type="number" id="optRounds" min="1" max="8"> 輪</label>
+            <label class="switch" title="不限輪數：達成共識後還會繼續互相挑毛病、精進答案；只有按停止、或 AI 額度到上限時才會停"><input type="checkbox" id="optEndless"><span></span>無限討論</label>
+            <span id="endlessHint" class="og-hint hidden">只有按停止、或 AI 額度到上限才會停</span>
+          </div>
+          <div class="opt-group">
+            <span class="og-label">額度</span>
+            <div class="seg mini" title="用什麼當上限（每個 AI 在卡片上各自分配）"><label><input type="radio" name="qMode" value="percent"><span>% 額度</span></label><label><input type="radio" name="qMode" value="tokens"><span>Token</span></label></div>
+            <label class="switch" data-talk title="討論時某個 AI 額度到上限：讓它先退出，其他 AI 繼續討論，也讀得到它說過的觀點。關掉的話，任何一個 AI 到上限就整場停下。（有開「自動續加」時會先續加）"><input type="checkbox" id="optDrop" checked><span></span>額度到了先退出，其他 AI 繼續</label>
+            <label class="switch" title="某個 AI 用到上限時，自動再幫它加一份額度繼續（額度只剩 2% 時一定會停）"><input type="checkbox" id="optAuto"><span></span>到上限自動續加</label>
+            <span id="autoWrap" class="og-num hidden">每次 <span class="num-pill"><input type="number" id="optAutoAmt" min="1" step="1"><i id="optAutoUnit">%</i></span> 最多 <span class="num-pill"><input type="number" id="optAutoMax" min="1" max="20"><i>次</i></span></span>
+          </div>
+          <div class="opt-group" data-talk>
+            <span class="og-label">上網</span>
+            <label class="switch" title="讓 AI 在分析和討論時能上網查最新資料（寫程式和做文件時不上網）"><input type="checkbox" id="optWeb"><span></span>允許 AI 查資料</label>
+            <div class="seg mini" id="webEngSeg"><label title="Claude、ChatGPT 用自己內建的網路搜尋；Gemini 本來就會用 Google 搜尋；GitHub Copilot 只能打開它知道的網址，不能搜尋"><input type="radio" name="webEng" value="builtin"><span>AI 內建搜尋</span></label><label id="webEgoLbl"><input type="radio" name="webEng" value="ego"><span>ego 瀏覽器</span></label></div>
+            <span class="og-hint" id="webHint"></span>
+          </div>
+        </div>
+        <div class="launch-foot">
+          <div class="prefs-note"><span id="prefsState" title="參與的 AI、身份、討論和寫程式的上限、流程、額度與上網的選擇都會記在這台電腦，下次開 App 自動套用">會記住這些選擇</span><button class="link-btn" id="prefsReset" type="button">恢復預設</button></div>
+          <button class="btn primary big" id="startBtn">開始</button>
+        </div>
+        <div class="start-hint hidden" id="startHint"></div>
+    </div>
+
+    <!-- 進行中 -->
+    <div id="arena" class="arena hidden">
+      <header class="arena-head surface">
+        <div class="topic-line" id="arenaTopic"></div>
+        <div class="stepper" id="stepper"></div>
+        <div class="head-row">
+          <div class="crew" id="crew"></div>
+          <div class="meter"><span id="meterLabel">共識度</span><div class="meter-track"><div class="meter-fill" id="meterFill"></div></div></div>
+          <div class="phase" id="phase">—</div>
+        </div>
+      </header>
+      <div class="budget">
+        <span id="budgetName">Token 用量</span>
+        <div class="bar"><div class="bar-fill" id="budgetFill"></div></div>
+        <span id="budgetText">0 / 0</span>
+        <button class="btn ghost tiny" id="rerunBtn" title="用同樣的題目、AI 和設定從頭再跑一次，附加檔會重新讀取；這一場會留在歷史紀錄">全部重跑</button><button class="btn ghost tiny hidden" id="pauseBtn" title="目前的 AI 做完手上這一步就停下來等，不花額度；按繼續會從原地接著跑">暫停</button><button class="btn danger tiny" id="stopBtn">停止</button>
+      </div>
+      <div id="feed" class="feed"></div>
+      <form id="sayBar" class="say-bar hidden"><div class="attach-list hidden" id="sayFiles"></div><div class="attach-wrap"><button type="button" class="plus-btn" id="sayPlus" title="附加檔案或資料夾" aria-label="附加檔案或資料夾"><i data-ic="plus"></i></button></div><input id="sayText" maxlength="5000" autocomplete="off" aria-label="補充給 AI 的話" placeholder="想到什麼隨時補充，下一個發言的 AI 就會看到"><button class="btn primary">補充</button></form>
+    </div>
+  </main>
+</section>
+
+<!-- ===================== 設定 ===================== -->
+<div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="設定" tabindex="-1">
+  <div class="modal-card surface">
+    <h3>設定</h3>
+    <div class="grid3 prov">
+      <div class="pcard">
+        <h4><span class="avatar claude sm" data-logo="claude"></span> Claude</h4>
+        <small class="hint">用 Anthropic 官方的 Claude Code，登入你的 Claude 帳號就能用，算在你的方案額度裡。寫程式時由它直接改檔案。</small>
+        <div class="status-line" id="st_claude"></div>
+        <div class="row pc-only"><button class="btn primary tiny" data-login="claude"></button></div>
+        <label class="pc-only">claude.exe 路徑 <input id="sClaudePath" placeholder="自動偵測"></label>
+        <div class="row"><button class="btn ghost tiny" data-test="claude">測試</button></div>
+        <small class="test-msg" id="t_claude"></small>
+      </div>
+      <div class="pcard">
+        <h4><span class="avatar gpt sm" data-logo="gpt"></span> ChatGPT</h4>
+        <div class="seg pc-only"><label><input type="radio" name="gptAuth" value="cli"><span>帳號登入</span></label><label><input type="radio" name="gptAuth" value="key"><span>API Key</span></label></div>
+        <div id="gptCli">
+          <small class="hint">用 OpenAI 官方的 Codex，登入你的 ChatGPT 帳號就能用，算在你的方案額度裡。只負責回答，寫程式時由 App 寫入檔案。</small>
+          <div class="status-line" id="st_gpt"></div>
+          <div class="row pc-only"><button class="btn primary tiny" data-login="gpt"></button></div>
+        </div>
+        <div id="gptKey" class="pc-only">
+          <small class="hint">OpenAI API（照用量付費）</small>
+          <label>API Key <input id="sGptKey" type="password"></label>
+          <label>模型 <input id="sGptModel"></label>
+          <label>API 網址 <input id="sGptUrl"></label>
+          <button class="btn ghost tiny" data-open="https://platform.openai.com/api-keys">取得 Key</button>
+        </div>
+        <div class="row"><button class="btn ghost tiny" data-test="gpt">測試</button></div>
+        <small class="test-msg" id="t_gpt"></small>
+      </div>
+      <div class="pcard">
+        <h4><span class="avatar gemini sm" data-logo="gemini"></span> Gemini</h4>
+        <div class="seg pc-only"><label><input type="radio" name="gemAuth" value="cli"><span>帳號登入</span></label><label><input type="radio" name="gemAuth" value="key"><span>API Key</span></label></div>
+        <div id="gemCli">
+          <small class="hint">用 Google 官方的 Antigravity CLI（agy），登入你的 Google 帳號就能用，算在你的方案額度裡。只負責回答，寫程式時由 App 寫入檔案。</small>
+          <div class="status-line" id="st_gemini"></div>
+          <div class="row pc-only"><button class="btn primary tiny" data-login="gemini"></button></div>
+        </div>
+        <div id="gemKey" class="pc-only">
+          <small class="hint">Google AI Studio API key</small>
+          <label>API Key <input id="sGeminiKey" type="password"></label>
+          <label>模型 <input id="sGeminiModel"></label>
+          <label>API 網址 <input id="sGeminiUrl"></label>
+          <button class="btn ghost tiny" data-open="https://aistudio.google.com/apikey">取得 Key</button>
+        </div>
+        <div class="row"><button class="btn ghost tiny" data-test="gemini">測試</button></div>
+        <small class="test-msg" id="t_gemini"></small>
+      </div>
+      <div class="pcard">
+        <h4><span class="avatar copilot sm" data-logo="copilot"></span> GitHub Copilot</h4>
+        <small class="hint">用 GitHub 官方的 Copilot CLI，登入你的 GitHub 帳號就能用，算在你的方案額度裡。只負責回答，寫程式時由 App 寫入檔案。個人方案預設會拿對話訓練模型，不想要的話，到 GitHub 的 Copilot 設定 → Privacy 關掉。</small>
+        <div class="status-line" id="st_copilot"></div>
+        <div class="row pc-only"><button class="btn primary tiny" data-login="copilot"></button></div>
+        <div class="row"><button class="btn ghost tiny" data-test="copilot">測試</button></div>
+        <small class="test-msg" id="t_copilot"></small>
+      </div>
+      <div class="pcard">
+        <h4><span class="avatar grok sm" data-logo="grok"></span> Grok <span class="shaky" title="常常回得很慢或逾時，討論到一半可能會退出">不穩定</span></h4>
+        <small class="hint">用 xAI 官方的 Grok Build（grok），登入你的 Grok 帳號就能用，算在你的方案額度裡。只負責回答，寫程式時由 App 寫入檔案。</small>
+        <div class="status-line" id="st_grok"></div>
+        <div class="row pc-only"><button class="btn primary tiny" data-login="grok"></button></div>
+        <div class="row"><button class="btn ghost tiny" data-test="grok">測試</button></div>
+        <small class="test-msg" id="t_grok"></small>
+      </div>
+      <div class="pcard">
+        <h4><span class="avatar mistral sm" data-logo="mistral"></span> Mistral <span class="shaky" title="常常回得很慢或逾時，討論到一半可能會退出">不穩定</span></h4>
+        <small class="hint">用 Mistral 官方的 Vibe，登入你的 Mistral 帳號就能用，算在你的方案額度裡。只負責回答，寫程式時由 App 寫入檔案。免費方案預設會拿對話訓練模型，不想要的話，到 Mistral 後台的 Vibe → Privacy 關掉。</small>
+        <div class="status-line" id="st_mistral"></div>
+        <div class="row pc-only"><button class="btn primary tiny" data-login="mistral"></button></div>
+        <div class="row"><button class="btn ghost tiny" data-test="mistral">測試</button></div>
+        <small class="test-msg" id="t_mistral"></small>
+      </div>
+    </div>
+    <h4>寫程式 <small>每個 AI 的寫程式、文件上限，在主畫面的 AI 卡片上分開設定</small></h4>
+    <div class="grid3">
+      <label>程式審查最多輪數 <input id="sReview" type="number" min="1" max="4"></label>
+    </div>
+    <h4>討論 <small>模型、額度和輪數，在開新問題的畫面調整</small></h4>
+    <div class="grid3">
+      <label>每次發言大約幾個字 <input id="sWords" type="number" min="60" max="2000"></label>
+    </div>
+    <h4>流程</h4>
+    <label class="check"><input type="checkbox" id="sTools"> Claude 在分析階段可讀取專案檔案（只讀）</label>
+    <label class="check"><input type="checkbox" id="sSynth"> 結束時整理最終答案（有 Claude 就用你選的 Claude 模型）</label>
+    <h4 class="phone-only">這支手機</h4>
+    <div class="dev-box phone-only"><p id="phoneVer"></p><button class="btn ghost tiny" type="button" id="phoneUpdate">更新手機版</button></div>
+    <div class="dev-box phone-only"><button class="btn ghost tiny" type="button" id="phoneOptions">打開時驗證本人</button> <button class="btn ghost tiny" type="button" id="phoneUnpair">解除綁定，換一台電腦</button></div>
+    <h4 class="pc-only">手機連線 <small>在外面也能用手機看討論、提問、回答，也能叫 AI 寫程式和做文件</small></h4>
+    <div class="dev-box pc-only" id="phoneBox">
+      <label class="switch"><input type="checkbox" id="phoneOn"><span></span>允許手機連線</label>
+      <div class="phone-row"><small class="dim">手機要 Android 11 以上。掃 QR 碼就能下載 App，也可以自己把安裝檔傳過去。</small><button class="btn ghost tiny" type="button" id="phoneApk">找出手機版安裝檔</button></div>
+      <div id="phoneOut" aria-live="polite"></div>
+    </div>
+    <h4 class="pc-only">開發者模式</h4>
+    <div class="dev-box pc-only">
+      <div id="devLocked" class="row"><input id="devPwd" type="password" placeholder="輸入開發者密碼" autocomplete="off"><button class="btn ghost tiny" id="devUnlock" type="button">開啟</button><small class="dim">開啟後可以讓 AI 們修改這個 App 自己的程式碼（只在這次開 App 期間有效）</small></div>
+      <div id="devOn" class="hidden">
+        <div class="row"><b class="ok-t">開發者模式已開啟</b><button class="btn ghost tiny" id="devLock" type="button">關閉</button></div>
+        <small class="dim" id="devSrc"></small>
+        <div class="row dev-row"><b>RSI 反覆自我改進</b><button class="btn ghost tiny" id="devRebuild" type="button">重新打包並重開</button></div>
+          <small class="dim">AI 們照你選的討論，一輪修一項：改 App 的程式、互相審查、跑全部自動測試，沒通過就作廢。讓 AI 自己找時，沒有意義的改進不會動手寫，連續兩輪都沒有就提早停。過程只改副本，按「安裝並重開」才會動到這個 App，可以只挑幾項裝。模型和討論時的身份，跟主畫面選的一樣。</small>
+          <label class="rsi-src">要處理的討論 <select id="rsiSource"></select></label>
+          <textarea id="rsiFocus" rows="2" maxlength="2000" placeholder="補充說明：最在意什麼、哪些不要動（可以不填）"></textarea>
+          <div id="rsiCaps"></div>
+          <div class="row dev-row"><label>最多跑 <input id="rsiRounds" type="number" min="1" max="10" value="3"> 輪</label><span><button class="btn ghost tiny" id="rsiCheck" type="button" title="只對照現在的程式，列出哪些修好了、哪些還沒，不改程式">只清點</button> <button class="btn primary tiny" id="rsiStart" type="button">開始 RSI</button><button class="btn ghost tiny hidden" id="rsiPause" type="button">暫停</button> <button class="btn danger tiny hidden" id="rsiStop" type="button">停止</button></span></div>
+          <label class="switch" title="關掉：留在原本的畫面，進度看下面這裡，或從左邊的歷史紀錄打開。執行到一半打開：馬上切過去"><input type="checkbox" id="rsiJump"><span></span>執行時自動切到討論畫面</label>
+        <label class="switch" title="每一輪只討論要改什麼、怎麼改，不動手寫程式，也不跑自動測試。之後關掉這個開關再跑 RSI，會優先考慮討論過的"><input type="checkbox" id="rsiTalk"><span></span>跳過寫程式，只討論</label>
+        <div id="rsiOut"></div>
+      </div>
+    </div>
+    <div class="row end">
+      <button class="btn ghost" id="closeSettings">取消</button>
+      <button class="btn primary" id="saveSettings">儲存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 查看規則檔 ===================== -->
+<div id="rulesModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="規則檔" tabindex="-1">
+  <div class="modal-card surface">
+    <h3 id="rvName">規則檔</h3>
+    <p class="hint" id="rvPath"></p>
+    <pre class="rv-text" id="rvText"></pre>
+    <div class="row end"><button class="btn ghost" id="rvClose" type="button">關閉</button></div>
+  </div>
+</div>
+
+<!-- ===================== 登入視窗 ===================== -->
+<div id="loginModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="登入" tabindex="-1">
+  <div class="modal-card surface login-card">
+    <div class="login-head"><span class="avatar sm" id="loginLogo"></span><h3 id="loginTitle">登入</h3><span class="login-state" id="loginState">準備中…</span></div>
+    <p class="hint" id="loginHint"></p>
+    <div class="login-urls" id="loginUrls"></div>
+    <pre class="login-log" id="loginLog"></pre>
+    <div class="row login-input"><input id="loginInput" placeholder="如果登入程式要你輸入東西（例如貼上授權碼），在這裡輸入後按 Enter" autocomplete="off"><button class="btn ghost tiny" id="loginSend" type="button">送出</button></div>
+    <div class="row end">
+      <button class="btn ghost tiny hidden" id="loginDevice" type="button">改用代碼登入</button>
+      <button class="btn ghost tiny hidden" id="loginTerm" type="button">改用終端機視窗</button>
+      <button class="btn ghost" id="loginClose" type="button">關閉</button>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="phoneFiles" class="hidden" multiple aria-label="選擇手機裡的檔案">
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="app.js?v=99"></script>
+</body>
+</html>

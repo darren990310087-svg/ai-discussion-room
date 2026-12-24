@@ -1,0 +1,19 @@
+[package]
+name = "aidiscuss-window"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+wry = "0.58"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_HiDpi", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

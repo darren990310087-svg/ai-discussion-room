@@ -1,0 +1,47 @@
+# AI 工作途中替 AI 加額度：退出的會回來、一定說到話才結束；沒退出的不會到上限停下
+import sys, os, time, json, tempfile
+sys.path.insert(0, r"C:\ciaude\AI討論\app")
+import engine as e, providers as p, storage
+p.configured = lambda *a: True; U = {"sub": "topup", "email": "", "name": "T", "picture": ""}
+LEFT, calls, hook, got = {}, [], {}, []
+p.quota_left = lambda ai, *a, **k: LEFT.get(ai)
+def fake(ai, system, prompt, cfg, **k):
+    kind = "sum" if "會議書記" in system else "code" if "實際修改專案程式碼" in system else "review" if "程式碼審查" in system else "talk"
+    calls.append((kind, ai)); n = sum(c[0] == kind for c in calls)
+    if ai in LEFT: LEFT[ai] -= COST.get(ai, 0)
+    if (kind, n) in hook:
+        try: e.add_quota(U, next(iter(e._running)), *hook[kind, n])
+        except ValueError as x: got.append(str(x))
+    return {"text": {"sum": "【答案】結論", "code": f"<<<FILE a.py>>>\nx = {n}\n<<<END>>>\n好", "review": '```json\n{"approve": %s, "issues": ["改"]}\n```' % ("true" if n > 2 else "false"),
+                     "talk": '論點\n```json\n{"stance":"%s","proposal":"%s","claims":[]}\n```' % (STANCE[0], "同一個答案" if STANCE[0] == "agree" else os.urandom(20).hex())}[kind], "in": 100, "out": 100, "cost": 0}
+p.call = fake; STANCE, COST = ["agree"], {}
+def wait(i):
+    end = time.time() + 30
+    while i in e._running or i in e._settling: assert time.time() < end; time.sleep(.01)
+    d = storage.load_debate("topup", i); assert not d["error"], d["error"]; return d
+def go(left, cost, h, rounds=4, mode="percent", cap=10, stance="agree", drop=True, ais=("claude", "gpt", "gemini")):
+    LEFT.clear(); LEFT.update(left); COST.clear(); COST.update(cost); hook.clear(); hook.update(h); calls.clear(); got.clear(); STANCE[0] = stance
+    return wait(e.start(U, "題目", "", [{"ai": a, "cap_pct": cap, "cap_tok": 100000 if mode == "percent" else cap} for a in ais], {"clarify": False, "max_rounds": rounds, "quota_mode": mode, "drop_on_limit": drop, "ask": False}))
+says = lambda d, ai: [m["round"] for m in d["messages"] if m["kind"] == "debate" and m["agent"] == ai]
+notes = lambda d: " ".join(m["body"] for m in d["messages"] if m["kind"] == "note")
+FULL = {"claude": 90, "gpt": 90, "gemini": 90}
+
+d = go(FULL, {"gemini": 11}, {}, stance="disagree"); assert says(d, "gemini") == [1] and "gemini" in d["left"]   # 不加：用到 10% 上限就退出
+d = go(FULL, {"gemini": 11}, {("talk", 4): ("gemini", 50, 0)}, stance="disagree"); assert says(d, "gemini") == [1, 2, 3, 4] and not d["left"] and "加額度：+50%" in notes(d) and not got, (says(d, "gemini"), got, notes(d))
+d = go(FULL, {"gemini": 11}, {("talk", 4): ("gemini", 50, 0)}); assert says(d, "gemini")[1:] and d["status"] == "consensus", says(d, "gemini")   # 其他人都同意了，也要等它說到話
+d = go(FULL, {"gemini": 11}, {("talk", 7): ("gemini", 50, 0)}, 3, stance="disagree"); assert says(d, "gemini") == [1, 4] and d["max_rounds"] == 4, (says(d, "gemini"), d["max_rounds"]); print("PASS comes back and always gets to speak")   # 最後一輪才加：多給一輪
+
+d = go({**FULL, "gemini": 13}, {"gemini": 11}, {("talk", 4): ("gemini", 50, 0)}, stance="disagree"); assert says(d, "gemini") == [1] and "只剩 2%" in got[0]; print("PASS account nearly empty: refused, with the reason")
+d = go(FULL, {"claude": 4}, {("talk", 2): ("claude", 40, 0)}, 5, stance="disagree", drop=False); assert d["status"] == "limit" and says(d, "claude") == [1, 2, 3, 4, 5] and not d.get("limit_reason"), d.get("limit_reason")   # 還沒退出就先加：不會停
+d = go({}, {}, {("talk", 2): ("gpt", 0, 50000)}, 3, "tokens", 2000, "disagree", ais=("claude", "gpt")); assert d["quota"]["caps"]["gpt"]["tok"] == 52000 and d["quota"]["caps"]["claude"]["tok"] == 2000
+d = go({"claude": 90, "gpt": 90}, {"gpt": 11}, {("talk", 4): ("gemini", 5, 0)}); assert got and "查不到" in got[0] or says(d, "gemini"), got
+for a in (("nobody", 5, 0), ("gpt", 0, 0), ("gpt", "x", None)):
+    go(FULL, {}, {("talk", 2): a}); assert "大於 0" in got[0], got
+try: e.add_quota(U, d["id"], "gpt", 5, 0); assert 0
+except ValueError as x: assert "繼續討論" in str(x)
+print("PASS bad input and finished talks refused")
+
+P = tempfile.mkdtemp(); open(os.path.join(P, "a.py"), "w").write("x = 0\n"); i = go(FULL, {}, {})["id"]
+def code(h): calls.clear(); got.clear(); hook.clear(); hook.update(h); e.start_coding(U, i, P, "gpt", 4, 100000, {a: {"pct": 10} for a in FULL}, {"pct": 12}); return wait(i)
+COST.update(gemini=11); d = code({("code", 2): ("gemini", 60, 0)}); r = [a for k, a in calls if k == "review"]
+assert r.count("gemini") == 2 and d["code"]["total"]["pct"] == 72 and d["code"]["status"] == "approved" and "下一次審查會一起看" in notes(d), (r, d["code"]["total"], d["code"]["status"], got); print("PASS coding: back for the next review, total raised too")
