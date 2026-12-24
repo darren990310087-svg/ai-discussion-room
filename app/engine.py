@@ -1183,7 +1183,8 @@ class Session:
         s = cls.__new__(cls)
         s.user, s.cfg, s.data = user, cfg, data
         s.stop_flag = threading.Event()
-        data["paused"] = False   # 上次結束時正好按著暫停：留著的話，下一次叫 AI 會永遠等下去（RSI 就卡住過）
+        # 上次結束時正好按著暫停：留著的話，下一次叫 AI 會永遠等下去（RSI 就卡住過）。等使用者回答時按的才留著：回答完，按繼續才開始跑
+        data["paused"] = bool(data.get("paused")) and data.get("stage") == "awaiting_user"
         for a in AI:
             data["usage"].setdefault(a, {"in": 0, "out": 0, "cost": 0.0})
         if not isinstance(data.get("quota"), dict):   # 加入額度功能之前的舊紀錄：補上 Token 上限，續做時才不會出錯
@@ -3618,8 +3619,7 @@ who 寫該由誰改：""" + "、".join(DOC_JOBS[j][0] for j in self.doc_jobs()) 
     # ---- 執行包裝 ----
     def _guard(self, fn, *a):
         if self.data.get("ran"):
-            self.data["ran"] = [self.data["ran"][0], storage.now()]
-        self.data["paused"] = False
+            self.data["ran"] = [self.data["ran"][0], 0 if self.data.get("paused") else storage.now()]
         _running[self.data["id"]] = self
         try:
             try:
@@ -4007,12 +4007,12 @@ def pick_draw(user, sid, n):
 
 
 def doc_file(user, sid, name=""):
-    """要打開的檔案（只能是 App 做出來的那幾個）；沒給檔名就是資料夾。"""
+    """要打開的檔案（只能是 App 做出來的文件和圖）；沒給檔名就是資料夾，寫程式的也可以。"""
     c = ((live(sid) or storage.load_debate(user["sub"], sid) or {}).get("code") or {})
-    if not c.get("doc") or (name and name not in c["doc"]["files"]):
+    if not c.get("folder") or (name and name not in (c.get("doc") or {}).get("files", [])):
         raise ValueError("找不到這個檔案")
     p = os.path.join(c["folder"], name) if name else c["folder"]
-    if not os.path.exists(p):
+    if not (os.path.isfile(p) if name else os.path.isdir(p)):   # 沒給檔名時只開資料夾，不會去執行檔案
         raise ValueError(f"檔案不見了（可能被移動、改名或刪除）：{p}")
     return p
 
@@ -4386,17 +4386,39 @@ def revert(user, sid):
           + (f"\n- 這些檔案太大，當時沒有備份內容：{'、'.join(big)}" if big else ""))
 
 
-def stop(sid):
+def stop(sid, user=None):
+    """user：有給的話，正在等使用者回答的也能停。"""
     s = _running.get(sid)
     if s:
         s.stop_flag.set()
         if s.data.get("paused"):
             pause(sid, False)
+    elif user:
+        _while_waiting(user, sid, lambda d: _cut_off(d, "已停止"))
 
 
-def pause(sid, on):
+@_one_at_a_time
+def _while_waiting(user, sid, change):
+    """正在等使用者回答的討論（沒有 AI 在跑）：停止或暫停。"""
+    s = _session(user, sid)
+    if s.data["stage"] != "awaiting_user":
+        raise ValueError("AI 已經停下來了，不用再按")
+    change(s.data)
+    s.save()
+
+
+def _cut_off(d, phase):
+    """討論到一半停下：用最後的提案當作目前的進度，之後可以繼續討論。"""
+    props = [m for m in d["messages"] if m.get("kind") == "debate"]
+    d["final"] = {"kind": "stopped", "text": (props[-1].get("plain") or props[-1]["proposal"]) if props else "（討論被中斷）", "unresolved": ""}
+    d["stage"], d["status"], d["phase"], d["paused"] = "done", "stopped", phase, False
+
+
+def pause(sid, on, user=None):
     """暫停：正在工作的 AI 做完手上這一步就在原地等；繼續就從原地接著跑。暫停時關掉 App，就跟按了停止一樣，之後還能繼續。"""
     s = _running.get(sid)
+    if not s and user:   # 等使用者回答時按的：先記著，回答完等他按繼續才開始跑
+        return _while_waiting(user, sid, lambda d: d.update(paused=bool(on)))
     if not s or on and s.stop_flag.is_set():
         raise ValueError("AI 已經停下來了，不用暫停")
     d, now = s.data, storage.now()
@@ -4475,9 +4497,8 @@ def heal(user, d):
         return d
     changed = False
     if d.get("stage") in ("analysis", "debate") and d.get("status") == "running":
-        props = [m for m in d["messages"] if m.get("kind") == "debate"]
-        d["final"] = {"kind": "stopped", "text": (props[-1].get("plain") or props[-1]["proposal"]) if props else "（討論被中斷）", "unresolved": ""}
-        d["stage"], d["status"], d["phase"], changed = "done", "stopped", "已中斷", True
+        _cut_off(d, "已中斷")
+        changed = True
     elif d.get("stage") == "coding":
         d["stage"], d["phase"], changed = "code_done", "已中斷", True
         d["code"]["status"] = "stopped"

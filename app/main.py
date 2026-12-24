@@ -396,9 +396,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"id": engine.rerun(user, sid)})
                 if act == "stop":
                     st = rsi.status()
-                    rsi.stop() if st["on"] and st["sid"] == sid else engine.stop(sid)   # RSI 的討論：停的是整個 RSI，不是只停這一場又接著寫程式
+                    rsi.stop() if st["on"] and st["sid"] == sid else engine.stop(sid, user)   # RSI 的討論：停的是整個 RSI，不是只停這一場又接著寫程式
                 elif act == "pause":   # 暫停或繼續；RSI 的討論：整個 RSI 一起
-                    rsi.pause(body.get("on")) if rsi.using(sid=sid) else engine.pause(sid, body.get("on"))
+                    rsi.pause(body.get("on")) if rsi.using(sid=sid) else engine.pause(sid, body.get("on"), user)
                 elif act == "export":   # 下載一場討論
                     return self._send(200, engine.export(user, sid))
                 elif act == "quota":   # 按「繼續」前核對用的最新額度

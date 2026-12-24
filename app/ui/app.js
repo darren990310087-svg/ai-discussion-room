@@ -787,6 +787,7 @@ async function openSession(id) {
 }
 const mmss = (s) => `${s < 3600 ? Math.floor(s / 60) : `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}`}:${String(s % 60).padStart(2, "0")}`;
 // 已經多久、這一步最多再等多久。AI 看檔案或補答案時會分好幾步，每一步重新倒數
+const waiting = (d) => !d.running && d.stage === "awaiting_user" && d.status !== "error";   // 等使用者回答：一樣可以暫停和停止
 function drawClock(d) {
   const now = Date.now() / 1000, secs = d.running && d.phase_at ? Math.max(0, Math.round(now - d.phase_at)) : 0;
   const rest = (d.phase_ai || "").split(",").map((k) => [AIS[k]?.name || k, Math.round((d.until?.[k] || 0) - now), d.step_max?.[k] ? `（共 ${mmss(d.step_max[k])}）` : ""]).filter(([, s]) => s > 0);
@@ -794,7 +795,7 @@ function drawClock(d) {
   const one = rest.every((x) => x[2] === rest[0][2]);   // 總時間都一樣：最後寫一次就好
   const left = !rest.length ? "" : `，這一步最多再等 ${one && same ? mmss(Math.max(...all)) : rest.map(([n, s, t]) => `${n} ${mmss(s)}${one ? "" : t}`).join("、")}${one ? rest[0][2] : ""}`;
   const ran = d.ran ? Math.round(d.ran[0] + (d.running && d.ran[1] ? now - d.ran[1] : 0)) : 0;
-  $("phase").textContent = (d.running && d.paused ? (rest.length ? `準備暫停，等目前的 AI 做完${left}` : "已暫停，現在不會用到額度。按「繼續」會從這裡接著跑") : d.running ? d.phase + (secs ? `　已經 ${mmss(secs)}${left}` : "") : d.stage === "awaiting_user" && d.status !== "error" ? "等你回答" : d.phase) + (ran ? `　整個案子${d.running ? "已" : "共"}執行 ${mmss(ran)}` : "");
+  $("phase").textContent = (d.running && d.paused ? (rest.length ? `準備暫停，等目前的 AI 做完${left}` : "已暫停，現在不會用到額度。按「繼續」會從這裡接著跑") : d.running ? d.phase + (secs ? `　已經 ${mmss(secs)}${left}` : "") : waiting(d) ? (d.paused ? "已暫停。可以先回答，按「繼續」後 AI 才會開始" : "等你回答") : d.phase) + (ran ? `　整個案子${d.running ? "已" : "共"}執行 ${mmss(ran)}` : "");
   S.clock = secs ? mmss(secs) : ""; const live = $("liveCode"); if (live) live.querySelector(".lc-clock").textContent = S.clock;
 }
 setInterval(() => { if (S.data?.running && S.data.id === S.current && !S.offline && !document.hidden) drawClock(S.data); }, 1000);
@@ -827,7 +828,7 @@ $("rerunBtn").onclick = async () => {
 };
 $("pauseBtn").onclick = async () => {
   const on = !S.data?.paused; if (!S.current) return;
-  try { await api(`/api/debate/${S.current}/pause`, { on }); toast(on ? "目前的 AI 做完這一步就會暫停" : "繼續執行"); } catch (e) { toast(e.message, true); }
+  try { await api(`/api/debate/${S.current}/pause`, { on }); toast(waiting(S.data) ? (on ? "已暫停：可以先回答，按「繼續」後 AI 才會開始" : "已取消暫停：送出回答後 AI 就會開始") : on ? "目前的 AI 做完這一步就會暫停" : "繼續執行"); } catch (e) { toast(e.message, true); }
   S.sig = ""; S.tickAt = 0; tick();
 };
 $("stopBtn").onclick = async () => {
@@ -835,8 +836,10 @@ $("stopBtn").onclick = async () => {
   const coding = S.data?.stage === "coding", doc = !!S.data?.code?.doc, rsi = shortTopic(S.data?.topic || "") !== S.data?.topic;
   if (rsi && !confirm("停止整個 RSI？\n\n這一場是 RSI 開的，停下來之後後面幾輪也不會跑。已經通過的改進會留著。")) return;
   if (coding && !rsi && !confirm(doc ? "停止製作？\n\n正在跑的 AI 會立刻被結束，做好的部分會保留，之後可以按「繼續製作」。" : "停止寫程式？\n\n正在跑的 AI 會立刻被結束，已經改好的檔案會保留。\n之後可以在 App 外修改檔案，再按「重新讀取檔案」→「繼續寫程式」。")) return;
+  const idle = waiting(S.data); if (idle && !confirm("停止這場討論？\n\n這些問題就不用回答了，已經打的回答不會保留。\n之後還可以按「繼續討論」。")) return;
   try { await api(`/api/debate/${S.current}/stop`, {}); } catch (e) { return toast("停止失敗：" + e.message, true); }
-  toast(rsi ? "正在停止 RSI…" : coding ? "正在停止…" : "會在目前這位 AI 說完後停止");
+  S.sig = ""; S.tickAt = 0; tick(); if (idle) loadHistory();
+  toast(rsi ? "正在停止 RSI…" : idle ? "已停止" : coding ? "正在停止…" : "會在目前這位 AI 說完後停止");
 };
 
 $("sayBar").onsubmit = async (e) => {
@@ -978,7 +981,7 @@ function render(d) {
     budgetBar(Math.min(100, (used / cap) * 100));
     $("budgetText").textContent = `${fmt(used)} / ${fmt(cap)}`;
   }
-  $("stopBtn").classList.toggle("hidden", !d.running); $("pauseBtn").classList.toggle("hidden", !d.running); $("pauseBtn").textContent = d.paused ? "繼續" : "暫停"; $("rerunBtn").classList.toggle("hidden", d.running);
+  const live = d.running || waiting(d); $("stopBtn").classList.toggle("hidden", !live); $("pauseBtn").classList.toggle("hidden", !live); $("pauseBtn").textContent = d.paused ? "繼續" : "暫停"; $("rerunBtn").classList.toggle("hidden", live);
   const bar = $("sayBar"); if (bar.dataset.id !== d.id) { bar.dataset.id = d.id; $("sayText").value = ""; S.say = newSpot("sayFiles"); renderSpot(S.say); }
   bar.classList.toggle("hidden", !d.running && !$("sayText").value && !S.say.files.length && !S.say.folder);   // 打到一半剛好結束：留著，字才不會不見
   $("stopBtn").textContent = d.stage !== "coding" ? "停止" : d.code?.doc ? "停止製作" : "停止寫程式";
@@ -1221,6 +1224,7 @@ function codeDoneCard(d) {
   const c = d.code, t = { approved: c.unseen?.length ? "審查通過（有檔案沒看完）" : "審查通過", solo: "寫好了（只有一個 AI，沒有別人審查）", limit: d.limit_reason ? "額度到上限，先停在這裡" : c.no_end ? "審查沒有結論" : "已達審查上限", stopped: "已停止", paused: "已暫停：檔案有變動", error: "發生錯誤" }[c.status] || "完成";
   const syn = c.syntax || [];
   return `<div class="card surface"><h3>${t}</h3><p class="desc">專案：${esc(c.folder)}　·　變更 ${c.changed.length} 個檔案　·　用了 ${fmt(c.used)} tokens</p>
+    <div class="row doc-files"><button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button></div>
     ${planBox(c, c.status !== "approved")}
     ${resumeBox(c)}
     ${syn.length ? `<div class="warnbox">自動語法檢查還有 <b>${syn.length}</b> 個錯誤沒修好，檔案可能打不開或按了沒反應：${syn.slice(0, 3).map((e) => `<br><code>${esc(e.path)}</code> 第 ${esc(e.line)} 行：${esc(e.msg)}`).join("")}<br>可以在下面送出「修正語法錯誤」讓 AI 再修一次。</div>` : ""}

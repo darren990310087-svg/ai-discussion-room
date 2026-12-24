@@ -69,3 +69,14 @@ os.rename(R2, R2 + "x"); calls.clear(); e.feedback(U, i, "再改"); d = wait(i);
 e.feedback(U, i, "x", folder=put(os.path.join(T, "三"), "c.md", "c")); wait(i); no(lambda: e.feedback(U, i, "x", folder=T), "最多加 3 個")
 assert "refs" not in e.portable(storage.load_debate("attachtest", i)); j = e.rerun(U, i); d = wait(j); assert len(d["refs"]) == 3 and d["folder"] == F
 d = wait(e.start(U, "題目", "", [{"ai": "claude"}, {"ai": "gpt"}], {"clarify": False, "max_rounds": 1, "refs": [{"name": "x", "path": R1}]})); assert d["refs"] == []; print("PASS missing, limit, rerun, export, no path from the page")
+
+# 6 等使用者回答時也能暫停和停止
+i = ask(); no(lambda: e.pause(i, True), "已經停下來"); e.pause(i, True, U); d = storage.load_debate("attachtest", i); assert d["paused"] and d["stage"] == "awaiting_user"
+e.answer(U, i, ["甲", "乙"]); time.sleep(1); assert not calls and e._running[i].data["paused"] and e._running[i].data["ran"][1] == 0; e.pause(i, False, U); d = wait(i); assert d["stage"] == "done" and of("talk") and not d["paused"] and d["ran"][0] < 5, d["ran"]
+i = ask(); e.pause(i, True, U); e.pause(i, False, U); e.answer(U, i, ["甲", "乙"]); wait(i); assert of("talk")
+i = ask(); e.pause(i, True, U); e.stop(i, U); d = storage.load_debate("attachtest", i); assert (d["stage"], d["status"], d["paused"]) == ("done", "stopped", False) and not calls and i not in e._busy; no(lambda: e.answer(U, i, ["甲"]), "目前不需要"); no(lambda: e.stop(i, U), "已經停下來")
+e.extend(U, i, {}, 1); d = wait(i); assert d["stage"] == "done" and {c[1] for c in calls if c[0] == "talk"} == {"claude", "gpt"}; print("PASS pause and stop while waiting for the user")
+
+# 7 寫程式做完：可以打開專案資料夾，但不能指定檔案，也不會去執行檔案
+P = tempfile.mkdtemp(); f = os.path.join(P, "a.exe"); open(f, "w").close(); d["code"] = {"folder": P}; storage.save_debate("attachtest", d); assert e.doc_file(U, i) == P
+no(lambda: e.doc_file(U, i, "a.exe"), "找不到"); d["code"]["folder"] = f; storage.save_debate("attachtest", d); no(lambda: e.doc_file(U, i), "不見了"); print("PASS open the code folder")
