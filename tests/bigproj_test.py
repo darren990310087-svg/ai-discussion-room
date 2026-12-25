@@ -31,7 +31,7 @@ asked = lambda q: [int(x) for x in re.findall(r"\d+", re.search(r"這次先做�
 # 1. 結論裡的清單：各種寫法都讀得到，後面的「仍有分歧」不能被吃掉
 for t in ("甲\n【要做的項目】\n- 首頁\n- 登入頁\n\n仍有分歧：乙", "甲\n## 【要做的項目】：\n1. 首頁\n2、登入頁\n**仍有分歧：**乙", "甲\n**【要做的項目】**\n\n* 首頁\n* 登入頁\n仍有分歧：乙"):
     a, b = e.split_items(t); assert b == ["首頁", "登入頁"] and a.startswith("甲") and "仍有分歧：" in a and "首頁" not in a, (a, b)
-assert e.split_items("沒有清單\n- 一般的條列") == ("沒有清單\n- 一般的條列", []) and len(e.split_items("【要做的項目】\n" + "- 頁\n" * 99)[1]) == e.MAX_ITEMS; print("PASS list in the conclusion")
+assert e.split_items("沒有清單\n- 一般的條列") == ("沒有清單\n- 一般的條列", []) and len(e.split_items("【要做的項目】\n" + "- 頁\n" * 299)[1]) == e.MAX_ITEMS; print("PASS list in the conclusion")
 
 # 2. 12 項的網站：分批寫到全部做完才審，新專案不要求最小修改
 items = [f"第{k}頁：完整內容" for k in range(1, 13)]

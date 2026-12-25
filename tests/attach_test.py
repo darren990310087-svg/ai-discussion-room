@@ -46,7 +46,7 @@ e.start_coding(U, i, F, "gpt", 1, 100000); wait(i); calls.clear()
 e.feedback(U, i, "照附件改", items=[{"name": "a.py", "content": "參考寫法 = 987"}]); d = wait(i)
 assert of("code") and of("review") and all("參考寫法 = 987" in c for c in of("code") + of("review")) and any(m["kind"] == "feedback" and "📎" in m["body"] for m in d["messages"]); calls.clear(); e.feedback(U, i, "再改一次"); wait(i); assert of("code") and all("參考寫法 = 987" in c for c in of("code") + of("review")), "第二次提意見時，附的檔案被資料夾裡的同名檔案換掉了"
 print("PASS feedback with a file")
-no(lambda: e.feedback(U, i, "x", items=[{"name": f"{n}.txt", "content": "a"} for n in range(10)]), "最多附加 10 個")
+no(lambda: e.feedback(U, i, "x", items=[{"name": f"{n}.txt", "content": "a"} for n in range(e.MAX_FILES)]), f"最多附加 {e.MAX_FILES} 個")
 
 # 4 停下來之後按「繼續討論」：可以順便補充和附檔案，每個 AI 都要看過
 i = wait(e.start(U, "題目", "", [{"ai": "claude"}, {"ai": "gpt"}], {"clarify": False, "max_rounds": 3}))["id"]; calls.clear()

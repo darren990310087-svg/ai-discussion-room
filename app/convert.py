@@ -331,7 +331,16 @@ def _number(v, kind, y1904):
     return v if re.fullmatch(r"-?\d+", v) else f"{x:.15g}"
 
 
-def _xlsx(z):
+def sheet_text(raw, enough=30_000_000):
+    """Excel 檔的全部儲存格（to_text 只讀前面 ENOUGH 個字）。"""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            return _CTRL.sub("", _xlsx(z, enough)) if "xl/workbook.xml" in z.namelist() else ""
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, IndexError, TypeError, AttributeError, OverflowError, NotImplementedError, RuntimeError, OSError, EOFError, zipfile.zlib.error) as e:
+        raise ValueError(f"讀不出內容：{type(e).__name__}") from None
+
+
+def _xlsx(z, enough=ENOUGH):
     names, main = z.namelist(), "xl/workbook.xml"
     shared = [_inline(si) for si in _xml(z, "xl/sharedStrings.xml") if _tag(si) == "si"] if "xl/sharedStrings.xml" in names else []
     book, rels, kinds, out, size = _xml(z, main), _rels(z, main), _kinds(z), [], 0
@@ -347,7 +356,7 @@ def _xlsx(z):
                     continue
                 cells, wide = {}, 0
                 for k, c in enumerate(x for x in row if _tag(x) == "c"):
-                    if size + wide > ENOUGH:   # 很小的檔案也能讓每一格都指到同一段很長的文字，整列讀完會吃光記憶體
+                    if size + wide > enough:   # 很小的檔案也能讓每一格都指到同一段很長的文字，整列讀完會吃光記憶體
                         break
                     letters = re.match(r"[A-Z]*", c.get("r", ""))[0]
                     col = sum((ord(a) - 64) * 26 ** i for i, a in enumerate(reversed(letters))) if letters else k + 1
@@ -372,6 +381,6 @@ def _xlsx(z):
                     out.append(line)
                     size += len(line)
                 row.clear()
-                if size > ENOUGH:
+                if size > enough:
                     return "\n".join(out)
     return "\n".join(out)

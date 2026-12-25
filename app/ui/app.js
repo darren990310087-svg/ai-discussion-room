@@ -660,7 +660,7 @@ async function pickFolder() {
 
 // ---- 附件（Discord 式）----
 S.files = [];
-const MAX_FILES = 10, MAX_DROP = 2 * 1024 * 1024;
+const MAX_FILES = 30, MAX_DROP = 2 * 1024 * 1024;
 const fsize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? (n / 1024).toFixed(1) + " KB" : n + " B");
 const baseName = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 function attHtml(f, i) {
@@ -1073,14 +1073,14 @@ function signRow(d) {
   if (!Object.keys(last).length) return "";
   return `<div class="sign" aria-label="每個 AI 的立場">${d.participants.map((p) => {
     const m = last[p.ai], yes = m?.stance === "agree", out = isOut(d, p.ai);
-    const say = !m ? "沒有發言" : yes ? "同意" : d.final.kind === "consensus" && !out ? "提出這個結論" : "有不同意見";
+    const say = !m ? "沒有發言" : yes ? "同意" : d.final.kind === "consensus" && !out ? "提出這個結論" : d.final.alone ? "只有它答完" : "有不同意見";
     return `<div class="${!m ? "" : yes || say === "提出這個結論" ? "yes" : "no"}${out ? " out" : ""}"><span class="avatar sm ${p.ai}">${(AIS[p.ai] || LEGACY[p.ai] || { L: "?" }).L}</span><span>${esc((AIS[p.ai] || LEGACY[p.ai] || { name: p.ai }).name)}<small>${out ? "已退出，" : ""}${say}</small></span></div>`;
   }).join("")}</div>`;
 }
 function finalCard(d) {
   const f = d.final, titles = { consensus: d.participants.some((p) => isOut(d, p.ai)) ? "結論：留下的 AI 都同意" : "結論：全員同意", limit: "結論：到上限時整理", deadlock: "結論：意見沒有再變動，提前整理", stopped: "結論：停止時的進度" };
   const used = Object.values(d.usage).reduce((a, u) => a + u.in + u.out, 0), cost = d.usage.claude?.cost || 0;
-  return `<div class="final surface ${f.kind}"><h3>${titles[f.kind] || "結論"}</h3><div class="md">${md(f.text || "（無）")}</div>
+  return `<div class="final surface ${f.kind}"><h3>${titles[f.kind] || "結論"}</h3>${f.alone ? `<div class="unres"><b>只有一個 AI 回答，沒有互相核對。</b>其他 AI 沒有答完。重要的內容請自己再確認，或按下面的「繼續討論」再試一次。</div>` : ""}<div class="md">${md(f.text || "（無）")}</div>
     ${f.unresolved ? `<div class="unres"><b>仍有分歧</b><div class="md">${md(f.unresolved)}</div></div>` : ""}
     ${f.unsure?.length ? `<div class="unres"><b>App 查核：這些說法沒有依據，請不要直接採用</b>${claimList(f.unsure)}</div>` : ""}
     ${f.checked === 0 && !f.unsure?.length ? `<div class="hint small">App 查核：這個結論沒有附上 App 能核對的資料，重要的內容請自己再確認。</div>` : ""}

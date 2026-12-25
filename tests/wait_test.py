@@ -51,6 +51,10 @@ e.WAIT = 90; s = session(); assert s.patience("gpt") == 90 and s.patience("grok"
 def wait_for(topic, stage="debate", ai="gpt"): s = session(); s.data.update(topic=topic, stage=stage); return s.patience(ai) * 2
 assert all(wait_for(x) == 300 for x in ("20頁報告pptx期末使用", "把這個檔案做成PPT", "用word做一份說明", "寫一篇文案", "幫我改Word文檔", "make slides"))
 assert all(wait_for(x) == 180 for x in ("password 忘記了怎麼辦", "這段程式有沒有錯", "2+2 等於多少")) and wait_for("做簡報", "analysis") == 180 and wait_for("做簡報", ai="grok") == 360; print("PASS long text gets 5 minutes")
+# 一次問很多題也是 5 分鐘；題數不夠、同一行又有編號又有問號，不能多算
+many = lambda n, f="{}. 甲是多少？": "請回答\n" + "\n".join(f.format(i) for i in range(1, n + 1))
+assert all(wait_for(x) == 300 for x in (many(8), many(20, "第{}題 甲乙哪個大"), many(9, "（{}）說明甲"), many(8, "甲{}是什麼？"), many(8).replace("\n", "\r\n"))), "many"
+assert all(wait_for(x) == 180 for x in (many(7), many(9, "{}.5 公斤"), many(9, "20{} 年"))); print("PASS many questions get 5 minutes")
 
 # 4 Gemini 邊寫邊交：看得懂結果；時間到或斷線時，寫好的部分拿得回來（2026-12-24 真的發生過：20 頁寫到第 17 頁，整份丟掉）
 import json, subprocess, types

@@ -64,7 +64,7 @@ real = p.call; got = []
 def pick(ai, system, prompt, cfg, **k):   # 讀不了、太多：整個不送，討論照常
     s = next(iter(e._running))
     if not got:
-        got.append(1); no(lambda: e.say(U, s, "看這個", [{"path": os.path.join(T, "沒有.txt")}, {"path": A}]), "沒有.txt"); no(lambda: e.say(U, s, "x", [{"name": f"{n}.txt", "content": "a"} for n in range(11)]), "最多附加 10 個")
+        got.append(1); no(lambda: e.say(U, s, "看這個", [{"path": os.path.join(T, "沒有.txt")}, {"path": A}]), "沒有.txt"); no(lambda: e.say(U, s, "x", [{"name": f"{n}.txt", "content": "a"} for n in range(31)]), "最多附加 30 個")
     return real(ai, system, prompt, cfg, **k)
 p.call = pick; d = go(); assert d["status"] == "consensus" and not d["files"] and not any(m["kind"] == "say" for m in d["messages"]); got.clear(); print("PASS bad files send nothing")
 def late(ai, system, prompt, cfg, **k):

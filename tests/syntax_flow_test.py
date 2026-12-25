@@ -63,6 +63,7 @@ check("never-fixed: status limit with syntax left", d["code"]["status"] == "limi
 # 3) 檢查器壞掉不能擋住流程
 log.clear(); mode["fix"] = True
 real = engine.syntaxcheck.check
+engine.sitecheck.check = lambda *a, **k: ([], [], [])   # 這裡只看語法檢查壞掉；開網站檢查會抓到同一個錯
 engine.syntaxcheck.check = lambda f, p, missed=None: (_ for _ in ()).throw(RuntimeError("boom"))
 folder3 = tempfile.mkdtemp()
 sid3 = engine.start(user, "做一個按鈕頁", folder3, [{"ai": "gpt"}, {"ai": "gemini"}], {"clarify": True})

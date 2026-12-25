@@ -42,11 +42,17 @@ i = new(A3); d = wait(i); a = d["ran"][0]; assert .9 < a < 10, a; time.sleep(1.5
 assert 1 < d["ran"][0] - a <= time.time() - t + .1, (a, d["ran"]); print("PASS whole running time")
 # 2 合併失敗 → 原本清單去重
 merged[0] = False; d = wait(new(A3)); assert [q["q"] for q in d["questions"]] == ["問claude", "共同", "問gpt", "問gemini"]; merged[0] = True; print("PASS merge fallback")
-# 3 太慢：三個就退出繼續；兩個就報錯、等比較久，重試只補沒講完的
+# 3 太慢：三個就退出繼續；只剩一個答完也照樣給答案並標明；沒有人答完才報錯。其他錯誤重試只補沒講完的
 slow = providers.SlowError("逾時"); fail[("open", "gemini")] = slow; d = wait(new(A3, clarify=False)); assert list(d["left"]) == ["gemini"] and "等了 3 分鐘還沒答完" in d["left"]["gemini"] and d["status"] == "consensus"
 assert {t for ph, a, p, t in log if ph == "open"} == {180} and {t for ph, a, p, t in log if ph == "debate"} == {360}
 fail[("debate", "claude")] = slow; d = wait(new(A3, clarify=False)); assert list(d["left"]) == ["claude"] and d["stage"] == "done"
-fail[("open", "claude")] = slow; j = new(["claude", "gpt"], clarify=False); d = wait(j); assert d["status"] == "error" and d["error_ai"] == "claude" and of(d, "debate") == ["gpt"] and not d["left"]
+for late, who in ((("claude",), ["claude", "gpt"]), (("claude", "gpt"), A3), (("gpt", "gemini"), A3)):   # 答完的人排在前面、後面都要行
+    fail.update({("open", a): slow for a in late}); d = wait(new(who, clarify=False)); ok = [a for a in who if a not in late]
+    assert d["stage"] == "done" and d["status"] == "limit" and of(d, "debate") == ok and list(d["left"]) == list(late) and d["final"]["alone"] and d["final"]["text"] and not d["error"], (late, d["status"], d["error"], d["left"])
+    assert len(late) == 1 or all("等了 3 分鐘" in w for w in d["left"].values()), d["left"]
+fail.update({("open", a): slow for a in A3}); d = wait(new(A3, clarify=False)); assert d["status"] == "error" and not of(d, "debate"); fail.clear()
+assert not wait(new(A3, clarify=False))["final"]["alone"]; print("PASS one answer is still an answer")
+fail[("open", "claude")] = providers.ProviderError("壞了"); j = new(["claude", "gpt"], clarify=False); d = wait(j); assert d["status"] == "error" and d["error_ai"] == "claude" and of(d, "debate") == ["gpt"] and not d["left"]
 log.clear(); engine.retry(U, j); d = wait(j); assert [a for ph, a, *_ in log if ph == "open"] == ["claude"] and d["stage"] == "done"; print("PASS slow")
 # 4 分析出錯後手動退出：剩下的人都分析過了，直接往下走
 fail[("analysis", "gpt")] = providers.ProviderError("壞了"); i = new(A3); d = wait(i); assert d["status"] == "error" and of(d, "analysis") == ["claude", "gemini"]

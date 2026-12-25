@@ -60,7 +60,8 @@ left.update(claude=90, gpt=90, gemini=90); fail[("debate", "gpt")] = 1; d = wait
 fail[("analysis", "claude")] = 1; m = new(clarify=True); d = wait(m); assert d["stage"] == "awaiting_user" and list(d["left"]) == ["claude"] and "先判斷問題難度" in [x for x in log if x[1] == "gpt"][0][2]
 fail[("analysis", "gemini")] = 1; m = new(clarify=True); d = wait(m); assert d["stage"] == "awaiting_user" and [q["q"] for q in d["questions"]] == ["問題claude", "問題gpt"]
 d = None; m2 = new(clarify=True); wait(m2); fail[("followup", "gemini")] = 1; engine.answer(U, m2, ["甲"]); d = wait(m2); assert ("followup", "gpt") in calls and "gemini" in d["left"] and d["followups"] == 1 and d["stage"] == "done"
-fail[("debate", "claude")] = 1; d = wait(new(["claude", "gpt"])); assert d["status"] == "error" and not d["left"]   # 兩個 AI、還沒人說話：當錯誤，可重試
+fail[("debate", "claude")] = 1; d = wait(new(["claude", "gpt"])); assert d["status"] == "limit" and list(d["left"]) == ["claude"] and d["final"]["alone"]   # 排在後面的 ChatGPT 有答完：照樣給答案，標明沒有互相核對
+fail[("debate", "claude")] = fail[("debate", "gpt")] = 1; d = wait(new(["claude", "gpt"])); assert d["status"] == "error" and not d["left"]   # 兩個都沒答：當錯誤，可重試
 print("PASS account exhausted")
 # 6 自動續加優先於退出；無限討論到剩一個才停
 left.update(claude=90, gpt=90, gemini=90); use.update(gemini=6); d = wait(new(auto_extend={"on": True, "pct": 50, "max": 1})); assert not d["left"]
