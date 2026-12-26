@@ -2769,7 +2769,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         said = [m["body"] for m in self.data["messages"] if m["kind"] in ("feedback", "say")]
         if c.get("data_for") != len(said):
             tables, texts = self.given()
-            if any(len(r) >= 20 for _, _, r in tables) or NEED_DATA.search("\n".join([self.data["topic"], self.data["final"]["text"], *said])):
+            if any(len(r) >= 20 for _, _, r in tables) or NEED_DATA.search("\n".join([self.data["topic"], self.data["final"]["text"], *self.old_talks(), *said])):
                 try:
                     self.plan_data(tables, texts, said)
                 except providers.SlowError as e:   # 只是判斷要不要先準備資料，太慢就先寫程式
@@ -2818,6 +2818,10 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             tables += [(f["name"] if len(got) == 1 else f"{f['name']}／{t}", t, r) for t, r in got]
         return tables, texts
 
+    def old_talks(self):
+        """附加的「以前的討論」的重點：要做什麼可能只寫在裡面。"""
+        return [f["content"] for f in self.data.get("files") or [] if f.get("content") and f["name"].startswith(convert.OLD)]
+
     def plan_data(self, tables, texts, said):
         c = self.data["code"]
         ai, model = self.cheap_ai()
@@ -2833,7 +2837,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 
 # 最終答案
 {self.data['final']['text'][:6000]}
-""" + ("\n# 使用者後來的意見\n- " + "\n- ".join(x[:1000] for x in said[-5:]) if said else "") + f"""
+""" + "".join(f"\n# 附加的以前的討論\n{x[:10000]}\n" for x in self.old_talks()[:3]) + ("\n# 使用者後來的意見\n- " + "\n- ".join(x[:1000] for x in said[-5:]) if said else "") + f"""
 
 # 使用者附加的檔案
 {files or '（沒有）'}
@@ -2861,6 +2865,8 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         if not have:
             c["data_site"] = j.get("site") is not False
         c["data"] = [*have, *new][:bulk.MAX_SETS]
+        if j.get("recheck") is True and not c["data"]:
+            self.add(agent="system", kind="note", body="⚠️ 你說資料要重新查證，但 App 沒有判斷出要查哪幾種，所以沒有先上網收集。可以按「停止」，在修正意見寫清楚要查什麼，例如：上網查所有武器的類型和效果。")
         if new:
             self.add(agent="system", kind="note", body="📚 寫程式之前，App 會先準備這些資料：\n" + "\n".join(
                 f"- {x['title']}：" + {"web": f"上網查，每一筆查 {len(x['fields'])} 個欄位" + (f"（「{x['file']}」只用來列名稱，內容全部重新查）" if x["file"] else ""), "text": f"從「{x['file']}」整理", "table": f"直接用「{x['file']}」全部的列"}[x["from"]] for x in new)
@@ -3335,7 +3341,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 # 最終答案
 {self.data['final']['text'][:4000]}
 
-# 畫面（目前資料夾裡的圖片，每一張都用 Read 打開；左邊是電腦，右邊是手機，只有最上面一個畫面的高度）
+# 畫面（目前資料夾裡的圖片，每一張都用 Read 打開；左邊是電腦，右邊是手機，只有最上面一個畫面的高度；中間和下面的灰色是拍照的空白，不是網站的一部分）
 """ + "\n".join(f"- {n}.png：{p}" for n, p in shots) + ("\n\n# App 按按鈕時沒看到反應的（可能本來就這樣，由你判斷）\n- " + "\n- ".join(site[1]) if site[1] else "") + """
 
 只提真的要修的（最多 5 點）：文字重疊或被切掉、看不清楚、版面跑掉、一大片空白、圖沒出來、手機上不能用、跟使用者要的不一樣。喜好問題不要提，圖片以下看不到的部分不要猜。沒有就核准。

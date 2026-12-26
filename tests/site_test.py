@@ -24,6 +24,8 @@ got, maybe, missed = s.check(bad, todo, shots); text = "\n".join(got)
 for want in ("boom is not defined", "none.html，沒有這個網頁", "左右超出", "讀不到 no.png", "用 fetch 或 XMLHttpRequest 讀 data.json"): assert want in text, (want, got)
 assert not missed and not any(x.startswith("b.html") for x in got) and [x.split("「")[1].split("」")[0] for x in maybe] == ["沒反應"] and os.path.getsize(os.path.join(shots, "1.png")) > 1000 and not hits, (missed, maybe, hits); print("PASS finds real problems, stays in its box")
 assert s.check(good, ["index.html"], shots) == ([], [], []), s.check(good, ["index.html"], shots); print("PASS good site is quiet")
+many = site("many", index_html=HEAD + "<h1>很多檔案的網站</h1>" + "".join(f'<script src="a{k}.js"></script>' for k in range(40)), b_html=HEAD + "<h1>第二頁的內容</h1>" + "".join(f'<script src="a{k}.js"></script>' for k in range(40)), **{f"a{k}_js": f"window.a{k}=1" for k in range(40)})
+for _ in range(3): assert s.check(many, ["index.html", "b.html"], shots)[0] == []   # 同時讀很多檔案，不能誤報讀不到
 tiny = site("tiny", index_html=HEAD + "<h1>1</h1>", b_html=HEAD); assert s.check(tiny, ["b.html", "index.html"], shots)[0] == ["b.html：畫面是空白的"]   # 字很少不是空白
 assert len(s._static('<script type="module" src="/a.js"></script><a href="//cdn.com/x">')) == 2
 # 流程：有問題先修；畫面由 Claude 看過才算通過；App 自己的程式不檢查
@@ -52,6 +54,8 @@ providers.call = costly; d = run(("gemini", "gpt"), "gpt"); assert [c[0] for c i
 probs[:] = []; calls.clear(); d = run(("gemini", "gpt"), "gpt"); assert [c[0] for c in calls] == ["write", "review"] and d["code"]["status"] == "approved" and not d.get("limit_reason"), (calls, d["code"]["status"]); print("PASS reviewed even when writer is out")
 # 按鈕會捲動畫面：拍到的圖不能變成一片空白
 real(site("jump", index_html=HEAD + "<h1>會捲動的網站內容</h1>" + "<p>一段文字</p>" * 20 + '<button onclick="document.querySelector(`h1`).scrollIntoView();this.textContent=1">捲</button>'), ["index.html"], shots); assert os.path.getsize(os.path.join(shots, "1.png")) > 9000, os.path.getsize(os.path.join(shots, "1.png"))
+# 視窗要裝得下整個網頁，固定在底部的選單才拍得到；#/ 開頭的是同一頁切換畫面，不是壞掉的連結
+got, maybe, _ = real(site("tall", index_html=HEAD + "<h1>底部有選單的網站</h1><a href='#/home'>首頁</a><a href='#none'>不見</a><script>console.error('高度'+(parent.innerHeight>=innerHeight))</script>"), ["index.html"], shots); assert "高度true" in str(got) and "「不見」" in str(maybe) and "「首頁」" not in str(maybe), (got, maybe)
 # 只有放到網路上才讀的檔案不是錯；一定會讀的還是要抓
 G = 'if(/^http/.test(location.protocol)){const s=document.createElement("script");s.src="data.js";document.head.append(s);fetch("up.json").catch(()=>{})}'
 g = site("guard", index_html=HEAD + "<h1>內容正常的網站</h1><script src='a.js'></script><img src='no.png'>", a_js=G); got, maybe, _ = real(g, ["index.html"], shots)

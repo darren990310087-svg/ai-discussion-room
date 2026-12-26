@@ -42,7 +42,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 addEventListener("load",async()=>{await wait(900);const d=document,b=d.body;
 if(F!=="arena-click"){
  if(b&&!b.innerText.trim()&&!d.querySelector("img,canvas,svg,video,input,button"))bad("畫面是空白的");
- for(const a of d.querySelectorAll("a[href]")){const u=new URL(a.href,location.href);if(u.origin===location.origin&&(a.getAttribute("href")||"").trim()!=="#")send("link",JSON.stringify([u.pathname,decodeURIComponent(u.hash.slice(1)),u.pathname===location.pathname&&!!u.hash.slice(1)&&!d.getElementById(decodeURIComponent(u.hash.slice(1)))&&!d.getElementsByName(decodeURIComponent(u.hash.slice(1))).length,label(a)]))}
+ for(const a of d.querySelectorAll("a[href]")){const u=new URL(a.href,location.href);if(u.origin===location.origin&&(a.getAttribute("href")||"").trim()!=="#")send("link",JSON.stringify([u.pathname,decodeURIComponent(u.hash.slice(1)),u.pathname===location.pathname&&!!u.hash.slice(1)&&!/^#[/!]/.test(u.hash)&&!d.getElementById(decodeURIComponent(u.hash.slice(1)))&&!d.getElementsByName(decodeURIComponent(u.hash.slice(1))).length,label(a)]))}
  const w=d.documentElement.clientWidth,over=d.scrollingElement.scrollWidth-w;
  if(F==="arena-phone"&&over>4&&getComputedStyle(d.documentElement).overflowX!=="hidden"&&(!b||getComputedStyle(b).overflowX!=="hidden")){
   const x=[...d.querySelectorAll("body *")].filter(e=>{const r=e.getBoundingClientRect();return r.width&&r.right>w+4}).pop();
@@ -105,7 +105,7 @@ def _server(root):
                 return self._give(_PROBE, "text/javascript; charset=utf-8")
             if u.path == "/__arena":
                 page = "/" + urllib.parse.parse_qs(u.query).get("p", [""])[0]
-                return self._give(_WRAP % {"w": WIDE, "h": TALL, "p": PHONE, "x": WIDE + 20, "y": TALL + 50, "u": json.dumps(urllib.parse.quote(page)).replace("<", "\\u003c")}, "text/html; charset=utf-8")
+                return self._give(_WRAP % {"w": WIDE, "h": TALL, "p": PHONE, "x": WIDE + 20, "y": TALL + 400, "u": json.dumps(urllib.parse.quote(page)).replace("<", "\\u003c")}, "text/html; charset=utf-8")
             full = os.path.realpath(self.translate_path(self.path))
             if not full.startswith(os.path.join(root, "")) and full != root or any(p.startswith(".") for p in os.path.relpath(full, root).split(os.sep) if p != "."):
                 return self.send_error(404)
@@ -119,7 +119,10 @@ def _server(root):
                 return self.send_error(404)
             return super().do_GET()
 
-    s = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    class S(ThreadingHTTPServer):
+        request_queue_size = 128   # 預設只能排 5 個：檔案多的網站同時讀會隨機被拒絕，誤報成「讀不到」
+
+    s = S(("127.0.0.1", 0), H)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     return s
 
@@ -129,9 +132,10 @@ def _open(exe, port, page, shot):
     work = tempfile.mkdtemp(prefix="site_")
     try:
         rules = ",".join([f"MAP {HOST} 127.0.0.1:{port}", *(f"MAP {x} ~NOTFOUND" for x in LOCAL)])
+        # 視窗要比網頁高：瀏覽器的外框會佔掉約 150，不夠高時固定在底部的選單不會出現在圖裡
         args = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-sync",
                 "--hide-scrollbars", "--mute-audio", "--no-proxy-server", "--deny-permission-prompts", f"--host-resolver-rules={rules}", f"--user-data-dir={os.path.join(work, 'profile')}",
-                f"--window-size={WIDE + 20 + PHONE},{TALL}", "--virtual-time-budget=9000", f"--screenshot={shot}", "--dump-dom", f"http://{HOST}/__arena?p={urllib.parse.quote(page.replace(os.sep, '/'))}"]
+                f"--window-size={WIDE + 20 + PHONE},{TALL + 200}", "--virtual-time-budget=9000", f"--screenshot={shot}", "--dump-dom", f"http://{HOST}/__arena?p={urllib.parse.quote(page.replace(os.sep, '/'))}"]
         try:
             out = subprocess.run(args, capture_output=True, timeout=SECS, creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL).stdout or b""
         except (subprocess.TimeoutExpired, OSError):

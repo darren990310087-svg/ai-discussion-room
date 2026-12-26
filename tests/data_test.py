@@ -150,10 +150,11 @@ def re_do(ai, system, prompt, cfg, **k):
     calls.append(("seed", ai, k.get("web"), prompt, system)); return {"text": J({"armor": [n for n in ("頭盔", "靴子") if n in prompt] + ["編的"]}), "in": 1, "out": 1, "cost": 0}
 providers.call = re_do; U = {**U, "sub": "t"}; was_plan = e.Session.plan_data
 def told(s, *a): s.data.update(questions=[{"q": "資料從哪來？"}, {"q": "空的？"}], answers=["原檔可以當線索，但每一項都要重新查證", ""]); return was_plan(s, *a)
-e.Session.plan_data = told; d = wait(go(F7, files=e.load_attachments([{"path": note}], "t"))); e.Session.plan_data = was_plan
-ask = next(x[3] for x in calls if x[0] == "plan"); assert "每一項都要重新查證" in ask and "空的？" not in ask
+e.Session.plan_data = told; d = wait(go(F7, reuse=False, files=e.load_attachments([{"path": note}, {"debate": i3}], "t"))); e.Session.plan_data = was_plan
+ask = next(x[3] for x in calls if x[0] == "plan"); assert "每一項都要重新查證" in ask and "空的？" not in ask and "# 附加的以前的討論\n（這是 " in ask
 [st] = d["code"]["data"]; assert not d["error"] and st["from"] == "web" and st["file"] == "" and st["names"][:2] == ["頭盔", "靴子"] and "編的" not in st["names"], (d["error"], st)
 assert sum(x[0] == "seed" for x in calls) == 2 and not any(x[0] == "text" for x in calls) and not any("999" in x[3] or "888" in x[3] for x in calls if x[0] in ("fill", "again", "official", "audit"))
 got = {x["name"]: x for x in data("armor", F7)["rows"]}; assert got["頭盔"]["def"] == "50" and "999" not in json.dumps(got) and "888" not in json.dumps(got) and any("內容全部重新查" in x["body"] for x in d["messages"]), got
+F8 = os.path.join(T, "p8"); os.mkdir(F8); plan["sets"] = []; d = wait(go(F8, files=[])); assert any("沒有先上網收集" in x["body"] for x in d["messages"])   # 不能默默跳過
 print("PASS attached file rechecked")
 print("ALL OK")

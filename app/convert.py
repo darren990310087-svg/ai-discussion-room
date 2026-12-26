@@ -77,7 +77,7 @@ def key_points(d):
     qa = [f"- {s(q.get('q'), 120)}：{s(a, 200)}" for q, a in zip(d.get("questions") or [], d.get("answers") or []) if isinstance(q, dict) and s(a, 9)]
     if qa:
         out.append("## 使用者當時的回答\n" + "\n".join(qa[:8]))
-    out.append(f"## 結論\n{s(f['text'], 2500)}" + ("…（太長，只留前面）" if len(f["text"].strip()) > 2500 else ""))
+    out.append(f"## 結論\n{s(f['text'], 8000)}" + ("…（太長，只留前面）" if len(f["text"].strip()) > 8000 else ""))
     if s(f.get("unresolved"), 9):
         out.append(f"## 還沒解決的\n{s(f['unresolved'], 500)}")
     bad = [f"- {s(c.get('text'), 100)}" for c in f.get("unsure") or [] if isinstance(c, dict)]
