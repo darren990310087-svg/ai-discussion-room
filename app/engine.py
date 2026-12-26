@@ -219,7 +219,7 @@ READ_TURN_SMALL = 12_000    # 其他 AI 沒有快取，每次都要整份重算�
 CACHED = ("claude", "gpt")
 REVIEW_DIFF = 60_000         # 審查時一批最多幾個字的差異，超過就分批，全部看完才算通過
 REVIEWERS = 2               # 分批審查時，每一批由幾個人看（輪流）。只有一批時每個人都看
-MAX_PAGES, SITE_PAGES, PAGE_REST = 120, 40, 15   # 整頁讀網路資料：最多幾頁、同一個網站最多幾頁、全部連不上時等幾秒再試
+MAX_PAGES, SITE_PAGES, PAGE_REST = 120, 40, 15   # 整頁讀網路資料：最多幾頁、同一個網站最多幾頁（資料筆數更多時，跟著筆數增加）、全部連不上時等幾秒再試
 IDLE_READS = 8   # 整頁讀：連續給 AI 看幾份都沒有查到更多，就不再往下讀，剩下的一個一個查
 PREP = .5   # 收集資料的額度：讀網頁以前最多用到幾成
 COLLECT, COLLECT_WRITER, WRITE = .5, .3, .85   # 寫程式的額度：收集資料最多用到幾成（寫的人要留多一點）、寫到幾成就先交給別人審查
@@ -2989,17 +2989,37 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 ```""") for ai in on])
             urls = [gate.url_of(str(u).strip()[:300]) for j in got for u in ((j or {}).get("pages") if isinstance((j or {}).get("pages"), list) else [])]
             urls += [e[1] for st in sets for x in st["rows"].values() for ev in x.values() for e in ev]   # 以前查到過東西的網頁
-            p = c["pages"] = {"todo": [u for u in dict.fromkeys(urls) if u], "seen": [], "bad": {}}
+            p = c["pages"] = {"todo": [u for u in dict.fromkeys(urls) if u], "seen": [], "bad": {}, "later": []}
             self.save()
+        total = lambda: sum(len(st["names"]) for st in sets)
+        need = lambda: {k for st in sets for n in bulk.doubts(st, st["names"]) for k in [bulk.tail(n)[1], *map(bulk.key, bulk.aka(st, n))] if k}
+        def follow(url, src, wanted):
+            """網頁上的連結排進去：寫到「還有疑問的名稱」的先讀，其他的等這些都讀完才輪到。"""
+            for where, got in zip(("todo", "later"), bulk.links(src, url, wanted)):
+                have = p["seen"] + p["todo"] + (p["later"] if where == "later" else [])
+                room = max(SITE_PAGES, total()) - sum(bulk.host(y) == bulk.host(url) for y in have)
+                p[where] += [x for x in got if x not in have and x not in p["bad"]][:max(0, room)]
+        if "later" not in p:   # 以前的紀錄沒有分先後：App 自己再打開讀過的網頁重排一次，不花 AI 額度
+            self.set_phase("重新安排要讀的網頁…")
+            p["todo"], p["later"] = [], p["todo"]
+            wanted = need()
+            for u, page in websearch.open_pages(p["seen"]).items():
+                if page:
+                    follow(u, page[1], wanted)
+            p["idle"] = 0
         def score():
             """→ (有幾個名稱, 有幾格可以用、幾格確認, 還有沒有疑問)"""
             cells = [bulk.grade(st)[0] for st in sets]
             best = [got[0][1] for x in cells for fs in x.values() for got in fs.values()]
-            return sum(len(st["names"]) for st in sets), sum((v >= bulk.HINT) + (v >= bulk.PASS) for v in best), any(not st["names"] or bulk.doubts(st, st["names"], x) for st, x in zip(sets, cells))
+            return total(), sum((v >= bulk.HINT) + (v >= bulk.PASS) for v in best), any(not st["names"] or bulk.doubts(st, st["names"], x) for st, x in zip(sets, cells))
         old, fixed = score(), all(st.get("fixed") for st in sets)
         # 夠了就停：每一格都確認了（名稱不固定的，還要連續幾份都沒有新名稱），或一直沒有查到更多
         enough = lambda: p.get("idle", 0) >= (IDLE_READS if old[2] else 0 if fixed else IDLE_READS // 2)
-        while p["todo"] and not enough() and len(p["seen"]) < MAX_PAGES and not self.stop_flag.is_set() and (on := self.spare()):
+        while (p["todo"] or p["later"]) and not enough() and len(p["seen"]) < max(MAX_PAGES, 2 * total()) and not self.stop_flag.is_set() and (on := self.spare()):
+            if not p["todo"]:
+                p["later"] = [u for u in p["later"] if u not in p["seen"]]
+                p["todo"], p["later"] = p["later"][:8], p["later"][8:]
+                continue
             read = [bulk.host(u) for u in p["seen"]]
             p["todo"].sort(key=lambda u: read.count(bulk.host(u)) // 8)   # 不同的網站輪流讀：才比得出誰寫錯
             now, p["todo"] = p["todo"][:8], p["todo"][8:]
@@ -3013,8 +3033,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             if len(lost) == len(now):
                 self.stop_flag.wait(PAGE_REST)
                 continue
-            wanted = {bulk.key(m) for st in sets for n in st["names"] for m in bulk.aka(st, n)} | {bulk.tail(n)[1] for st in sets for n in st["names"]} - {""}
-            jobs = []
+            jobs, wanted = [], need()
             for u in now:
                 if not pages.get(u):
                     continue
@@ -3023,9 +3042,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 if u in p["seen"][:-1]:   # 轉址過去是讀過的
                     continue
                 p["seen"][-1] = u
-                for x in bulk.links(src, u, wanted):
-                    if x not in p["seen"] and x not in p["todo"] and x not in p["bad"] and sum(bulk.host(y) == bulk.host(x) for y in p["seen"] + p["todo"]) < SITE_PAGES:
-                        p["todo"].append(x)
+                follow(u, src, wanted)
                 for i in range(0, min(len(text), bulk.LOT * 6), bulk.LOT - 600):
                     part = text[i:i + bulk.LOT]
                     k = bulk.key(part)

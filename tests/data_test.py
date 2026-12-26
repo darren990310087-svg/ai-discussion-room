@@ -46,7 +46,7 @@ m = {"fields": {"x": "x"}, "names": ["絕響", "SN700（M700）－絕響", "P90�
 bulk.merge(m); assert m["names"] == ["絕響", "P90（PDW90）－全息共振", "台北－車站", "高雄－車站", "車站", "AK-47", "M-47"] or m["names"][1] == "P90－全息共振" and len(m["names"]) == 7, m["names"]
 assert len(m["rows"]["絕響"]["x"]) == 2 and bulk.find_name(m["names"], "M700-絕響") == "絕響" and bulk.find_name(m["names"], "台中－車站") == "車站" and bulk.find_name(m["names"], "絕") == ""
 ln = bulk.links('<a href="../a/">絕響 配裝</a><a href="/zh-tw/b/z">別的</a><a href="/en/b/a/">x</a><a href="//evil.com/b">絕響</a><a href="javascript:x">絕響</a><a href="/b/c/">無語言</a><a href="x.png">絕響</a>', "https://w.io/zh-tw/b/", {bulk.key("絕響")})
-assert ln == ["https://w.io/zh-tw/a/", "https://w.io/zh-tw/b/z", "https://w.io/zh-tw/b/c/"], ln
+assert ln == (["https://w.io/zh-tw/a/"], ["https://w.io/zh-tw/b/z", "https://w.io/zh-tw/b/c/"]), ln
 g = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/ABC"; assert websearch.real(g) == "" and websearch.real(A) == A; websearch._moved[g] = A; assert websearch.real(g) == A
 print("PASS real pages match")
 # 1c 真的發生過（2026-12-26 用真的 AI 查八大行星）：講的一樣、寫法不同，被當成互相矛盾，16 格全部不採用
@@ -57,7 +57,7 @@ assert not any(bulk.same(a, b) or bulk.same(b, a) for a, b in no) and all(bulk.c
 N, W, Z, I = "https://nssdc.gsfc.nasa.gov/f", "https://en.wikipedia.org/wiki/S", "https://zh.wikipedia.org/wiki/T", "https://science.nasa.gov/f"
 real = S(("28 known moons", I, "web"), ("28", Z, "web"), ("28", N, "weak")); assert len(real) == 1 and real[0][0] == "28" and real[0][1] >= 90, real
 real = S(("115 moons", I, "web"), ("95", Z, "web"), ("101", W, "web")); assert len(real) == 3 and real[0][1] < bulk.HINT, real   # 真的不一樣的還是不能放行
-ln = bulk.links("".join(f'<a href="/wiki/{x}">x</a>' for x in ("Special:Random", "Wikipedia:About", "Help:%E9%A6%96", "Talk:Solar_System", "Main_Page", "Portal%3ANews", "Jupiter", "Category:Planets", "Contact_lens")), W, set()); assert ln == ["https://en.wikipedia.org/wiki/" + x for x in ("Jupiter", "Category:Planets", "Contact_lens")], ln
+ln = bulk.links("".join(f'<a href="/wiki/{x}">x</a>' for x in ("Special:Random", "Wikipedia:About", "Help:%E9%A6%96", "Talk:Solar_System", "Main_Page", "Portal%3ANews", "Jupiter", "Category:Planets", "Contact_lens")), W, set()); assert ln[0] == [] and ln[1] == ["https://en.wikipedia.org/wiki/" + x for x in ("Jupiter", "Category:Planets", "Contact_lens")], ln
 assert near("行星 直徑 衛星 木星 142,984 95 土星 120,536 274", "木星", "142,984") and near("木星 142,984 95 土星", "木星", "95") and not near("木星 142,984 95 土星", "木星", "98495")
 [x] = bulk.clean_plan({"sets": [{"name": "planets", "from": "web", "fields": [["d", "直徑"], ["source_url", "來源網址"], ["how", "來源"]], "names": [["木星", "Jupiter", "岁星"], "土星", ["Jupiter"], 5, []]}, ]}, {})   # Jupiter 已經是木星；遊戲的「來源」是拿到的方法，要留
 assert x["names"] == ["木星", "土星"] and x["listed"] and x["fixed"] and list(x["fields"]) == ["d", "how"] and bulk.known(x, "jupiter") == "木星" and bulk.known(x, "歲星") == "木星" and bulk.known(x, "Mars") == "", x
@@ -83,6 +83,24 @@ assert bulk.words(kinds, "n") == bulk.words(kinds, "e") == [] and not bulk.words
 assert set(bulk.doubts(kinds, kinds["names"])["乙"]) == {"t", "n", "e"}; got = bulk.settle(kinds, "t", v, [{"same": [["衝鋒槍", "SMG", "冲锋枪", "編的"], ["步槍", "Rifle", "栓動步槍"]]}, {"same": [["SMG", "衝鋒槍"], ["Rifle", "步槍"], 5]}]); assert got == [("衝鋒槍", ["SMG", "冲锋枪"]), ("步槍", ["Rifle"])], got
 c = bulk.grade(kinds)[0]; assert all(c[n]["t"][0][0] == "衝鋒槍" and c[n]["t"][0][1] >= bulk.PASS and c[n]["t"][0][3] > 1 for n in "甲乙丙") and c["丁"]["t"][0][0] == "步槍" and c["戊"]["t"][0][1] < bulk.PASS and c["甲"]["n"][0][1] < bulk.PASS, c
 assert kinds["rows"]["乙"]["t"][0][0] == "SMG" and bulk.saved({"at": 1, "sets": [{**kinds, "name": "k", "title": "k", "listed": True}]})["sets"][0]["eq"] == kinds["eq"]; bulk.settle(kinds, "t", v, [{"same": 3}]); assert bulk.grade(kinds)[0]["乙"]["t"][0][1] < bulk.PASS; print("PASS same type, different words")
+# 使用者看中文：日文、英文的說明只當參考，日文名稱不放；簡體轉成繁體；要原文的欄位、英文專有名詞、日文主題不受影響
+JP, ZH, EN = "高確率でパワーサージが発動する ・効果をスタックできる", "命中后有30%概率触发电涌，范围内的敌人受到伤害", "Hits have a chance to trigger a power surge on the target"
+gun = lambda **k: {"names": ["甲", "乙", "丙", "丁", "戊", "己", "猟銃"], "from": "web", "title": "武器", "fields": {"e": "特效說明", "o": "日文原名"}, "official": ["o.org"], "rows": {"甲": {"e": [[JP, "https://o.org/1", "official"], [ZH, A, "web"]], "o": [["パワーサージの銃", "https://o.org/1", "official"]]}, "乙": {"e": [[EN, "https://o.org/1", "official"]]}, "丙": {"o": [["Power Surge Mk II", "https://o.org/1", "official"]]}, "猟銃": {"e": [["命中時觸發電湧", "https://o.org/1", "official"]]}}, **k}
+c = bulk.grade(gun())[0]; assert c["甲"]["e"][0][0] == ZH and c["甲"]["e"][1][0] == JP and c["甲"]["e"][1][1] < bulk.HINT > c["乙"]["e"][0][1] and c["丙"]["o"][0][1] >= bulk.PASS <= c["甲"]["o"][0][1], c
+t = {r["name"]: r for r in bulk.table(gun())}; assert set(t) == {"甲", "丙"} and t["甲"]["e"] == "命中後有30%概率觸發電涌，範圍內的敵人受到傷害" and t["甲"]["o"] == "パワーサージの銃" and t["甲"]["_maybe"] == ["e"], t
+assert "猟銃" in {r["name"] for r in bulk.table(gun(names=["甲", "猟銃"]))} and bulk.grade(gun(title="武器の一覧ですよ", fields={"e": "効果"}))[0]["甲"]["e"][0][0] == JP
+assert bulk.trad("皇后发射之后并合并") == "皇后發射之後並合併" and bulk.trad("槍械命中后") == "槍械命中后" and bulk.trad("") == "" and bulk.trad("SMG 5%") == "SMG 5%"; print("PASS readable language")
+# 每個欄位分開打分：數字都對，不代表只有它寫的說明也對；只寫關鍵字的不算反駁也不算說明；都同意的不會因為來源弱就倒扣；數字全同的中英文算同一段
+FULL, OTHER = "命中時有30%機率觸發灼燒，持續8秒，最多疊加5層", "When a shot hits, 30% chance to trigger Burn for 8s, stacking up to 5 times"
+many = {f"槍{i}": {"n": [[f"{i}%", "https://a.com/1", "web"], [f"{i}%", "https://b.com/1", "web"]]} for i in range(40, 80)}
+st = {"names": [*many, "空殼"], "from": "web", "title": "武器", "fields": {"n": "暴擊率", "e": "特效說明", "x": "其他", "y": "類型"}, "official": [], "rows": {**many, "空殼": {"y": [["手槍", "https://b.com/1", "web"]]}}}
+many["槍40"]["e"] = [[FULL, "https://a.com/1", "web"]]; many["槍41"]["e"] = [[OTHER, "https://b.com/1", "web"], [FULL, "https://a.com/1", "web"], ["灼燒", "https://c.com/1", "web"]]
+c = bulk.grade(st)[0]; assert c["槍40"]["n"][0][1] >= bulk.PASS > c["槍40"]["e"][0][1] >= bulk.HINT and c["槍41"]["e"][0][0] == FULL and c["槍41"]["e"][0][3] == 2 and c["槍41"]["e"][0][1] >= bulk.PASS, c["槍41"]
+assert not bulk.clash("灼燒", FULL + "，灼燒傷害提高10%，換彈速度提高20%") and bulk.clash("狙擊槍", "栓動狙擊槍") and not bulk.same(FULL.replace("5", "6"), OTHER) and "空殼" not in {r["name"] for r in bulk.table(st)}
+low = {"a.com": .3, "b.com": .3}; one, two = (bulk._odds([("x", dict.fromkeys(k, "web"), [])], low)[0] for k in (["a.com"], ["a.com", "b.com"])); assert two >= one >= .5, (one, two)
+# 每個名稱先各讀一頁，不同等級的排後面；沒寫到名稱的另外放
+ln = bulk.links("".join(f'<a href="/g/{n}{i}">{n}（等級{i}）</a>' for n in ("絕響", "藍焰") for i in (1, 2)) + '<a href="/food">食物</a><a href="/other"><img src="/x-mp5.png">別的</a><a href="/pic"><img src="/x.png" alt="MP5">' + "<source srcset=/mp5>" * 200 + "</a>", "https://w.io/list", {"绝响", "蓝焰", "焰", "mp5"}); at = lambda *x: ["https://w.io" + i for i in x]
+assert [bulk.urllib.parse.unquote(u) for u in ln[0]] == at("/g/絕響1", "/g/藍焰1", "/pic", "/g/絕響2", "/g/藍焰2") and ln[1] == at("/food", "/other"), ln; print("PASS field trust and reading order")
 
 # 2 計畫檢查：代號不能亂取，檔案要真的有
 P = lambda **k: {"name": "w", "title": "武器", "from": "web", "fields": [["atk", "攻擊"]], **k}
