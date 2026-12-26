@@ -29,6 +29,7 @@ PASS = 80   # 可信度到幾 % 才算確認
 HINT = 70   # 到這裡就先放進網站，但要標「待確認」：例如 App 在一個網頁上親眼看到，還沒有第二個來源
 LOT = 10_000    # 整頁讀網頁：一次給 AI 幾個字
 PRIOR = 20   # 一開始的強度抵得過幾格實際比對：太小的話，差一兩格就會把整個網站的資料全部判成不可信
+MAX_WORDS = 60   # 分類用的欄位最多幾種寫法；再多就不是分類
 ASK_WEB = 30   # 名稱是不是同一個，AI 看法不同的最多上網查幾組
 AUDIT = 5   # 只有一個來源的，每幾筆抽一筆去找別的來源比對
 SAID = {"官方": 9, "舊官方": 3, "實測": 6, "網站": 3, "憑記憶": 1.2}   # 討論時 AI 標的證據種類，rules.py 有說明
@@ -201,9 +202,9 @@ def hints(st):
     return "\n".join(out)
 
 
-def _groups(j):
+def _groups(j, most=8):
     got = [list(dict.fromkeys(str(x).strip()[:80] for x in g if isinstance(x, str) and key(x))) for g in j["same"] if isinstance(g, list)] if isinstance(j.get("same"), list) else []
-    return [g for g in got if 1 < len(g) <= 8]
+    return [g for g in got if 1 < len(g) <= most]
 
 
 def unsure(st, answers):
@@ -244,6 +245,29 @@ def tidy(st, answers):
             st.setdefault("skip", []).append(key(n))
             gone.append(n)
     return joined, gone
+
+
+def words(st, field):
+    """分類用的欄位（武器類型、顏色）查到的每一種寫法。一直重複的短詞才算；數字、說明文字、每筆都不同的是空的。"""
+    ev = [e[0] for n in st["names"] for e in (st["rows"].get(n) or {}).get(field) or []]
+    short = [v for v in ev if len(v) <= 24 and not re.search(r"\d", v)]
+    out = list(dict.fromkeys(short))
+    return out if 1 < len(out) <= MAX_WORDS and len(short) >= max(.8 * len(ev), 2 * len(out)) else []
+
+
+def settle(st, field, vals, answers):
+    """AI 說哪些寫法是同一個意思（SMG、冲锋枪、衝鋒槍）→ 記下來，核對時當成同一個。每個 AI 都這樣說才算。回傳 [(統一的寫法, [其他寫法])]。"""
+    says = [_groups(j, MAX_WORDS) for j in answers]
+    where = lambda v: tuple(next((i for i, g in enumerate(gs) if key(v) in map(key, g)), key(v)) for gs in says)
+    sets = {}
+    for v in [*(x for g in says[0] for x in g if x in vals), *vals]:   # AI 排在前面的當統一的寫法
+        sets.setdefault(where(v), []).append(v)
+    st.setdefault("eq", {})[field] = {key(v): g[0] for g in sets.values() for v in g}
+    return [(g[0], list(dict.fromkeys(v for v in g if v != g[0]))) for g in sets.values() if len(set(map(key, g))) > 1]
+
+
+def _spell(st, field, v):
+    return ((st.get("eq") or {}).get(field) or {}).get(key(v), v)
 
 
 def merge(st):
@@ -445,7 +469,7 @@ def _odds(sides, trust):
 def grade(st):
     """整組資料一起算 → ({名稱: {欄位: [(內容, 可信度 %, [網址], 有幾個不同來源)]}}, {來源: (跟別的來源比對過幾格, 一致幾格)})。
     來源可不可靠，看它跟別的來源比對的結果；沒有比對過的用一開始的強度。"""
-    cells = {(n, f): _sides(ev) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"]}
+    cells = {(n, f): _sides([[_spell(st, f, v), u, k] for v, u, k in ev]) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"]}
     kinds = {s: k for sides in cells.values() for g in sides for s, k in g[1].items() if k in SEEN}
     start = {s: WEIGHT[k] / (1 + WEIGHT[k]) for s, k in kinds.items()}
     seen = lambda g: [s for s, k in g[1].items() if k in SEEN]
@@ -492,6 +516,8 @@ def saved(o):
                 for v in more[:5] if n in x["names"] else ():
                     alias(x, n, v)
             x["skip"] = [str(v)[:80] for v in st["skip"][:MAX_ROWS]] if isinstance(st.get("skip"), list) else []
+            eq = st["eq"] if isinstance(st.get("eq"), dict) else {}
+            x["eq"] = {f: {str(a)[:80]: str(b)[:80] for a, b in list(eq[f].items())[:MAX_WORDS]} for f in x["fields"] if isinstance(eq.get(f), dict)}
             for n in x["names"]:
                 for f in x["fields"]:
                     for v, url, kind in ((st["rows"].get(n) or {}).get(f) or [])[:40]:
@@ -524,7 +550,7 @@ def alone(st, names, cells=None):
 
 def wrong_official(st, name, field, got):
     """採用的說法跟官方不同 → 官方寫的內容。"""
-    return next((v for v, _, kind in (st["rows"].get(name) or {}).get(field) or [] if kind == "official" and got[0][1] >= PASS and not same(v, got[0][0])), "")
+    return next((v for v, _, kind in (st["rows"].get(name) or {}).get(field) or [] if kind == "official" and got[0][1] >= PASS and not same(_spell(st, field, v), got[0][0])), "")
 
 
 def table(st):

@@ -77,6 +77,12 @@ y = json.loads(json.dumps(x)); assert bulk.tidy(y, [{"same": left}, {"same": [["
 assert bulk.hints(guns()).splitlines()[:3] == ["絕響｜10%", "SN700｜2%", "SN700 - Finale｜10%"] and bulk.hints(guns()).endswith("\nFinale 2")
 x = guns(fixed=True); assert bulk.tidy(x, [{"drop": ["SN700"]}]) == ([], []) and "SN700" in x["names"]; x = guns(); assert bulk.tidy(x, []) == bulk.tidy(x, [{}]) == bulk.tidy(x, [{"same": 1, "drop": 2}]) == ([], []) and x["names"] == guns()["names"]
 assert not bulk.clash("Sniper Rifle", "狙擊槍") and bulk.clash("手槍", "步槍") and bulk.clash("Pistol", "Rifle") and bulk.clash("5 kg", "6 公斤") and bulk.clash("4%", "6%"); print("PASS names tidied")
+# 分類欄位：語言不同的同一種類型要對得起來；AI 看法不同的、比較細的分類不能混；數字和說明不問
+C = "https://c.org/x"; kinds = {"names": list("甲乙丙丁戊"), "fields": {"t": "類型", "n": "數字", "e": "說明"}, "official": [], "rows": {k: {"t": [[a, A, "web"], [b, B, "web"]], "n": [["5%", A, "web"], ["6%", B, "web"]], "e": [["命中之後有機會觸發爆炸，對周圍的敵人造成傷害" + k, A, "web"]]} for k, a, b in zip("甲乙丙丁戊", ("SMG", "SMG", "冲锋枪", "Rifle", "Rifle"), ("衝鋒槍", "冲锋枪", "SMG", "步槍", "栓動步槍"))}}
+assert bulk.words(kinds, "n") == bulk.words(kinds, "e") == [] and not bulk.words({**kinds, "names": ["戊"]}, "t"); kinds["rows"]["甲"]["t"].append(["SMG", C, "web"]); kinds["rows"]["丁"]["t"].append(["Rifle", C, "web"]); v = bulk.words(kinds, "t"); assert v == ["SMG", "衝鋒槍", "冲锋枪", "Rifle", "步槍", "栓動步槍"], v
+assert set(bulk.doubts(kinds, kinds["names"])["乙"]) == {"t", "n", "e"}; got = bulk.settle(kinds, "t", v, [{"same": [["衝鋒槍", "SMG", "冲锋枪", "編的"], ["步槍", "Rifle", "栓動步槍"]]}, {"same": [["SMG", "衝鋒槍"], ["Rifle", "步槍"], 5]}]); assert got == [("衝鋒槍", ["SMG", "冲锋枪"]), ("步槍", ["Rifle"])], got
+c = bulk.grade(kinds)[0]; assert all(c[n]["t"][0][0] == "衝鋒槍" and c[n]["t"][0][1] >= bulk.PASS and c[n]["t"][0][3] > 1 for n in "甲乙丙") and c["丁"]["t"][0][0] == "步槍" and c["戊"]["t"][0][1] < bulk.PASS and c["甲"]["n"][0][1] < bulk.PASS, c
+assert kinds["rows"]["乙"]["t"][0][0] == "SMG" and bulk.saved({"at": 1, "sets": [{**kinds, "name": "k", "title": "k", "listed": True}]})["sets"][0]["eq"] == kinds["eq"]; bulk.settle(kinds, "t", v, [{"same": 3}]); assert bulk.grade(kinds)[0]["乙"]["t"][0][1] < bulk.PASS; print("PASS same type, different words")
 
 # 2 計畫檢查：代號不能亂取，檔案要真的有
 P = lambda **k: {"name": "w", "title": "武器", "from": "web", "fields": [["atk", "攻擊"]], **k}
@@ -237,4 +243,9 @@ st["count"] = 2; s.put_data(); assert b'"rows":[]' in open(js, "rb").read(); pri
 st.update(names=["頭盔", "靴子"], ask=[], also={}); st.pop("tidy", None); s.spare = lambda part=1: ["gpt", "gemini"] if part == 1 else ["gemini"]; asked = []; s.fan = lambda jobs, web=True: asked.append((len(jobs), web)) or [{"same": []}] * len(jobs)
 s.tidy_names(early=True); assert not asked and "tidy" not in st; s.tidy_names(); assert asked == [(2, False)] and st["tidy"] == 2
 s.given = lambda: ([], {"a.html": "<style>\nbody{}\n</style><b>頭盔</b><STYLE x>p{}</STYLE>"}); assert s.parts_of("a.html") == ["<b>頭盔</b>"]; print("PASS pages first")
+# 14 寫法只問一次，有新的才再問；收集額度用完也會問；答不出來就算了
+s.data["code"]["data"] = [k] if (k := {**json.loads(json.dumps(kinds)), "from": "web", "file": "", "title": "槍", "about": "", "done": False}) else []; k.pop("eq"); s.spare = lambda part=1: []; asked = []
+s.fan = lambda jobs, web=True: asked.append((len(jobs), web, jobs[0][1])) or [None] * len(jobs); s.same_words(); assert "eq" not in k
+s.fan = lambda jobs, web=True: asked.append((len(jobs), web, jobs[0][1])) or [{"t": [["衝鋒槍", "SMG"]]}] * len(jobs); s.same_words(); s.same_words(); assert [x[:2] for x in asked] == [(2, False)] * 2 and "- t（類型）：SMG｜衝鋒槍" in asked[1][2] and "- n" not in asked[1][2] and "衝鋒槍 ← SMG" in s.data["messages"][-1]["body"]
+[bulk.add(k, n, "t", "Submachine gun", C, "web") for n in "甲乙"]; s.same_words(); assert len(asked) == 3; print("PASS words asked once")
 print("ALL OK")

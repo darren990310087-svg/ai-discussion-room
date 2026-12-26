@@ -2796,6 +2796,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         better = self.recheck()
         self.read_pages()
         self.tidy_names()   # 網頁上又多了新名稱
+        self.same_words()
         while todo := [st for st in c.get("data") or [] if not st["done"]]:   # 每一組輪流查一批：額度不夠時，每一組都有一些查好的
             for st in todo:
                 if st["from"] != "table" and (self.stop_flag.is_set() or not self.spare()):
@@ -2803,6 +2804,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 {"web": self.fill_web, "text": self.fill_text, "table": self.fill_table}[st["from"]](st)
             if self.stop_flag.is_set() or not self.spare():
                 break
+        self.same_words()
         better = self.recheck() or better
         self.put_data(tell=better or mark() != was)
         if better or mark() != was:
@@ -3150,6 +3152,34 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
             if joined or gone:
                 eg = lambda x: "、".join(x[:8]) + ("…" if len(x) > 8 else "")
                 self.add(agent="system", kind="note", body=f"🔗 「{st['title']}」的名稱從 {n} 個整理成 {len(st['names'])} 個" + (f"。同一個東西併在一起：{eg([f'{b} → {a}' for a, b in joined])}" if joined else "") + (f"。不屬於這一種，拿掉：{eg(gone)}" if gone else ""))
+            self.save()
+
+    def same_words(self):
+        """分類用的欄位，各網站的寫法和語言不同（SMG、冲锋枪、衝鋒槍）：先問清楚哪些是同一個意思，不然永遠對不起來。有新的寫法才問。"""
+        for st in self.data["code"].get("data") or []:
+            if st["from"] != "web" or st["file"]:
+                continue
+            todo = {f: v for f in st["fields"] if (v := bulk.words(st, f)) and any(bulk.key(x) not in ((st.get("eq") or {}).get(f) or {}) for x in v)}
+            if not todo:
+                continue
+            free = self.spare()
+            on = sorted(self.ais(), key=lambda a: a not in free)[:2]   # 只有幾十個詞、不上網，省下的卻很多：收集的額度用完了也要問
+            if self.stop_flag.is_set() or not on:
+                return
+            self.set_phase(f"對照「{st['title']}」的各種寫法…", ",".join(on))
+            got = [j for j in self.fan([(ai, f"""要收集：{st['title']}（{st['about'][:300]}）
+下面每個欄位列出各網站查到的寫法，有些只是語言、簡繁體或叫法不同，意思一樣：
+{chr(10).join(f"- {f}（{st['fields'][f]}）：{'｜'.join(v)}" for f, v in todo.items())}
+
+把同一個意思的寫成一組，第一個寫跟使用者同一種語言、最通用的那個，照抄上面的寫法，不要改。
+比較細的分類、範圍不同的（狙擊槍和栓動狙擊槍）不是同一個意思，不能放在一起。只寫確定的，不確定就不要寫。
+不要上網，也不要用工具或寫程式，看完直接回答。
+```json
+{{{', '.join(f'"{f}": [["寫法", "寫法"]]' for f in todo)}}}
+```""") for ai in on], web=False) if j]
+            for f, v in todo.items() if got else ():
+                if same := bulk.settle(st, f, v, [{"same": j.get(f)} for j in got]):
+                    self.add(agent="system", kind="note", body=f"🔗 「{st['fields'][f]}」的寫法統一了，不同網站才比得起來：{'；'.join(f'{a} ← ' + '、'.join(b) for a, b in same[:12])}")
             self.save()
 
     def fill_text(self, st):
