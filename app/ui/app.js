@@ -1254,7 +1254,7 @@ function codeDoneCard(d) {
   const c = d.code, t = { approved: c.unseen?.length ? "審查通過（有檔案沒看完）" : "審查通過", solo: "寫好了（只有一個 AI，沒有別人審查）", limit: d.limit_reason ? "額度到上限，先停在這裡" : c.no_end ? "審查沒有結論" : "已達審查上限", stopped: "已停止", paused: "已暫停：檔案有變動", error: "發生錯誤" }[c.status] || "完成";
   const syn = c.syntax || [];
   return `<div class="card surface"><h3>${t}</h3><p class="desc">專案：${esc(c.folder)}　·　變更 ${c.changed.length} 個檔案　·　用了 ${fmt(c.used)} tokens</p>
-    <div class="row doc-files">${hasSite(c) ? `<button class="btn primary" data-dopen="@site">打開網站</button>` : ""}<button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button></div>
+    <div class="row doc-files">${hasSite(c) ? `<button class="btn primary" data-dopen="@site">打開網站</button>` : ""}<button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button>${c.has_data ? `<button class="btn ghost" id="redoBtn" title="用已經查到的資料重新比對，更新資料檔。不上網，也不改程式">重新整理資料</button>` : ""}</div>
     ${planBox(c, c.status !== "approved")}
     ${resumeBox(c)}
     ${syn.length ? `<div class="warnbox">自動語法檢查還有 <b>${syn.length}</b> 個錯誤沒修好，檔案可能打不開或按了沒反應：${syn.slice(0, 3).map((e) => `<br><code>${esc(e.path)}</code> 第 ${esc(e.line)} 行：${esc(e.msg)}`).join("")}<br>可以在下面送出「修正語法錯誤」讓 AI 再修一次。</div>` : ""}
@@ -1358,6 +1358,7 @@ function bindCards(d) {
     try { await api(`/api/debate/${id}/extend`, { extra, rounds: +$("extRounds").value, auto, total: totalOf("extTotal"), ...($("extText") ? { text: $("extText").value, files: sendable(t.files), folder: t.folder } : {}) }); if (S.card === t) S.card = newSpot("cardFiles"); toast("繼續中…"); S.sig = ""; S.tickAt = 0; tick(); }
     catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = was; }
   });
+  on("redoBtn", async (e) => { e.target.disabled = true; try { await api(`/api/debate/${id}/redo-data`, {}); toast("正在重新整理資料…"); } catch (x) { toast(x.message, true); } S.sig = ""; S.tickAt = 0; tick(); });
   on("fbBtn", () => sendCard("feedback", { text: $("fbText").value }));
   on("revertBtn", async () => { if (!confirm("把專案還原到 AI 寫程式之前的狀態？")) return; try { await api(`/api/debate/${id}/revert`, {}); toast("還原完成，結果寫在最後一則訊息"); } catch (e) { toast(e.message, true); } S.sig = ""; S.tickAt = 0; tick(); });
 }

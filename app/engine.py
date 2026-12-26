@@ -3182,6 +3182,29 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
                     self.add(agent="system", kind="note", body=f"🔗 「{st['fields'][f]}」的寫法統一了，不同網站才比得起來：{'；'.join(f'{a} ← ' + '、'.join(b) for a, b in same[:12])}")
             self.save()
 
+    def redo_data(self):
+        """使用者按「重新整理資料」：用已經查到的重新對照寫法、重新計算，更新資料檔。不上網、不改程式，做完回到原本的狀態。"""
+        c = self.data["code"]
+        was, n = c["status"], len(self.data["messages"])
+        self.data["stage"], c["status"] = "coding", "running"
+        try:
+            self.same_words()
+            if self.stop_flag.is_set():
+                raise providers.Cancelled()
+            self.put_data(tell=True)
+            self.keep_data()
+            if not any(m["body"].startswith("📚") for m in self.data["messages"][n:]):
+                self.add(agent="system", kind="note", body="📚 資料重新整理過了，結果跟原本一樣，檔案沒有變。")
+        except providers.Cancelled:
+            self.add(agent="system", kind="note", body="⏹ 已停止重新整理資料，資料檔沒有變。")
+        except CodePause as e:
+            self._pause(e)
+            was = "paused"
+        except Exception as e:   # 原本做好的不能變成「發生錯誤」
+            self.add(agent="system", kind="note", body=f"⚠️ 沒有重新整理好：{e}。資料檔可能沒有更新，可以再按一次。")
+        self.data["stage"], c["status"] = "code_done", was
+        self.set_phase("已暫停：檔案有變動" if was == "paused" else "資料整理完了")
+
     def fill_text(self, st):
         """從使用者附的長文字整理：App 切成一段一段，全部讀完。"""
         parts = self.parts_of(st["file"])
@@ -3327,7 +3350,7 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
             for st in sets:
                 ok, one, bad, off, met = bulk.count(st)
                 hint = sum(len(x["_maybe"]) for x in bulk.table(st)) if st["from"] != "table" else 0
-                lines.append(f"- {st['title']}：{st['count']} 筆" + ("，全部照你的檔案" if st["from"] == "table" else f"，{ok} 格確認（其中 {one} 格只有一個來源），{hint} 格待確認（有放進網站並標明），{bad - hint} 格沒有可信的內容（留空）") + (f"，{off} 格跟官方寫的不同，官方可能有誤" if off else "") + (f"。另外 {len(st['names']) - st['count']} 筆沒有查到可信的內容，沒有放進去" if st["from"] == "web" and len(st["names"]) > st["count"] else "") + ("。網站上原本的資料先留著" if st.get("kept") else "") + ("" if st["done"] else "（還沒收集完：剩下的額度要留給寫程式和審查。替 AI 加額度，就會接著查）") + "".join(f"\n  - {s} 跟別的來源比對過 {a} 格，{b} 格一致" for s, a, b in met))
+                lines.append(f"- {st['title']}：{st['count']} 筆" + ("，全部照你的檔案" if st["from"] == "table" else f"，{ok} 格確認（其中 {one} 格只有一個來源），{hint} 格待確認（有放進網站並標明），{bad - hint} 格沒有可信的內容（留空）") + (f"，{off} 格跟官方寫的不同，官方可能有誤" if off else "") + (f"。另外 {len(st['names']) - st['count']} 筆沒有查到可信的內容，沒有放進去" if st["from"] == "web" and len(st["names"]) > st["count"] else "") + ("。網站上原本的資料先留著" if st.get("kept") else "") + ("" if st["done"] else "（還沒收集完：剩下的額度要留給寫程式和審查。要接著查，請替 AI 加額度，或在「還想修改什麼」寫「繼續查資料」）") + "".join(f"\n  - {s} 跟別的來源比對過 {a} 格，{b} 格一致" for s, a, b in met))
             self.add(agent="system", kind="note", body="📚 資料準備好了：\n" + "\n".join(lines) + (f"\n每一格的可信度、來源和其他說法在「{bulk.DIR}\\核對結果.csv」，可以用 Excel 打開抽查。百分比是照證據強弱和實際比對的結果算的，不是保證正確。" if new else ""))
 
     def data_text(self):
@@ -5114,6 +5137,22 @@ def feedback(user, sid, text, fresh=True, items=None, folder=""):
     text = f"{text.strip()[:10000]}\n\n{_put_more(s, files, folder)}".strip()
     s.add(agent="user", kind="feedback", body=text)
     s.spawn(s.code_loop, f"使用者的修正意見（最優先）：\n{text}", fresh)
+
+
+def has_data(d):
+    """這場有沒有上網查到、可以重新整理的資料。"""
+    c = d.get("code") or {}
+    return not c.get("doc") and not c.get("self_dev") and any(st["from"] == "web" and st.get("rows") for st in c.get("data") or [])
+
+
+@_one_at_a_time
+def redo_data(user, sid):
+    s = _session(user, sid)
+    if s.data["stage"] != "code_done" or not has_data(s.data):
+        raise ValueError("這場沒有可以重新整理的資料")
+    _need_folder(s)
+    s.rebase_outside()
+    s.spawn(s.redo_data)
 
 
 def _need_project(s, new=""):

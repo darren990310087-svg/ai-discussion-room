@@ -227,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
                 # 跟畫面手上的一樣就只回「沒變」：整份可能有幾百 KB，每 1.5 秒問一次，手機用行動網路時會吃掉很多流量
                 d.pop("collected", None)   # 收集的資料可能有好幾 MB，畫面用不到
                 if d.get("code"):
-                    d["code"] = {k: v for k, v in d["code"].items() if k != "data"}
+                    d["code"] = {**{k: v for k, v in d["code"].items() if k != "data"}, "has_data": engine.has_data(d)}
                 raw = json.dumps(d, ensure_ascii=False).encode("utf-8", "replace")
                 tag = hashlib.sha1(raw).hexdigest()[:16]
                 now = storage.now()   # 手機的時鐘跟這台電腦可能差幾秒：畫面算「已經多久」要用這台的
@@ -442,6 +442,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not body.get("text", "").strip():
                         raise ValueError("請輸入修正意見")
                     engine.feedback(user, sid, body["text"], items=body.get("files"), folder=str(body.get("folder") or ""))
+                elif act == "redo-data":   # 查好的資料重新對照、重新計算
+                    engine.redo_data(user, sid)
                 elif act == "extend":   # 到上限停下、還不滿意 → 替每個 AI 再加額度並繼續
                     engine.extend(user, sid, body.get("extra"), body.get("rounds"), body.get("auto"),
                                   body.get("total"), body.get("text"), body.get("files"), str(body.get("folder") or ""))

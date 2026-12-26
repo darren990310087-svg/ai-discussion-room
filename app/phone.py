@@ -25,7 +25,7 @@ _now = {"port": 0, "host": "", "state": "off", "note": "", "url": "", "at": 0.0,
 # 手機能做的事只有這些，沒列出來的一律不行：登入登出、規則檔、開發者模式、刪除、還原、會在電腦上跳視窗的都不放
 GET = {"/api/state", "/api/ai-info", "/api/debates", "/api/pic"}
 POST = {"/api/beat", "/api/convert", "/api/debate", "/api/settings", "/api/prefs", "/api/test-ai", "/api/unpair"}
-ACTS = {"rerun", "stop", "pause", "quota", "answer", "say", "add-quota", "code", "doc", "reload", "resume", "retry", "drop", "feedback", "extend", "unarchive", "pick"}
+ACTS = {"rerun", "stop", "pause", "quota", "answer", "say", "add-quota", "code", "doc", "reload", "resume", "retry", "drop", "feedback", "redo-data", "extend", "unarchive", "pick"}
 
 
 def allowed(method, path) -> bool:

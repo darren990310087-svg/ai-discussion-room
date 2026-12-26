@@ -248,4 +248,16 @@ s.data["code"]["data"] = [k] if (k := {**json.loads(json.dumps(kinds)), "from": 
 s.fan = lambda jobs, web=True: asked.append((len(jobs), web, jobs[0][1])) or [None] * len(jobs); s.same_words(); assert "eq" not in k
 s.fan = lambda jobs, web=True: asked.append((len(jobs), web, jobs[0][1])) or [{"t": [["衝鋒槍", "SMG"]]}] * len(jobs); s.same_words(); s.same_words(); assert [x[:2] for x in asked] == [(2, False)] * 2 and "- t（類型）：SMG｜衝鋒槍" in asked[1][2] and "- n" not in asked[1][2] and "衝鋒槍 ← SMG" in s.data["messages"][-1]["body"]
 [bulk.add(k, n, "t", "Submachine gun", C, "web") for n in "甲乙"]; s.same_words(); assert len(asked) == 3; print("PASS words asked once")
+# 15 「重新整理資料」：不上網、不寫程式，更新資料檔後回到原本的狀態；出錯也不會變成失敗
+d = storage.load_debate("t", d["id"]); c = d["code"]; st = c["data"][0]; c["data"] = [st]; c.update(status="approved", folder=F9); d["stage"] = "code_done"
+st.update({**json.loads(json.dumps(kinds)), "name": "armor", "done": False, "count": 9}); st.pop("eq"); storage.save_debate("t", d); assert e.has_data(d) and not e.has_data({"code": {"data": [{"from": "web", "rows": {}}]}}) and not e.has_data({})
+def redo(ai, system, prompt, cfg, web=False, **k):
+    calls.append(("redo", ai, web, prompt)); assert "各網站查到的寫法" in prompt, prompt[:200]
+    if FAIL: raise RuntimeError("壞了")
+    return {"text": J({"t": [["衝鋒槍", "SMG"], ["步槍", "Rifle"]]}), "in": 1, "out": 1, "cost": 0}
+providers.call = redo; calls.clear(); FAIL = [1]; e.redo_data(U, d["id"]); x = wait(d["id"]); assert x["code"]["status"] == "approved" and x["stage"] == "code_done" and not x["error"] and "沒有重新整理好" in x["messages"][-1]["body"], x["messages"][-1]
+FAIL.clear(); calls.clear(); e.redo_data(U, d["id"]); x = wait(d["id"]); assert x["code"]["status"] == "approved" and x["stage"] == "code_done" and len(calls) == 2 and not any(z[2] for z in calls), (x["code"]["status"], len(calls))
+assert {r["name"]: r["t"] for r in data("armor", F9)["rows"]}["乙"] == "衝鋒槍" and any(m["body"].startswith("📚 資料準備好了") for m in x["messages"][-2:])
+calls.clear(); e.redo_data(U, d["id"]); x = wait(d["id"]); assert not calls and "檔案沒有變" in x["messages"][-1]["body"]   # 再按一次不花額度
+print("PASS redo data")
 print("ALL OK")
