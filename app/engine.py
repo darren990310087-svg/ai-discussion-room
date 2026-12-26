@@ -3117,16 +3117,29 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 return
             self.set_phase(f"整理「{st['title']}」的名稱（{n} 個）…", ",".join(on))
             got = [j for j in self.fan([(ai, f"""要收集：{st['title']}（{st['about']}）
-下面是目前的名稱清單，來自不同的網站和語言，有些其實是同一個東西：
-{chr(10).join(st['names'])}
+下面是目前的名稱清單，一行一個，「｜」後面是已經查到的內容。名稱來自不同的網站和語言，有些其實是同一個東西：
+{bulk.hints(st)}
 
 - same：同一個東西的不同寫法、簡稱、別種語言的正式名稱寫成一組。第一個寫清單上最適合當主要名稱的（跟使用者同一種語言），再接清單上其他的寫法，最後接清單上沒有、但別的網站會用的正式名稱（例如英文名）。一組最多 6 個，名稱照抄清單，不要改。
-- 同系列、同型號但不同款的是不同的東西（基本款和特別款也是），不能放在一起。只寫查到或確定的，不確定就不要寫。
-- drop：清單上不屬於要收集的：別的種類、分類的名稱、只換外觀的造型。
+- 名稱翻譯不同，但查到的內容對得上（數字一樣、效果一樣），就是同一個；內容明顯不同就不是，名稱像也不行。
+- 同系列、同型號但不同款的是不同的東西（基本款和特別款也是），不能放在一起。只寫確定的，不確定就不要寫。
+- drop：清單上不屬於要收集的：別的種類、分類的名稱，還有同一個東西只換外觀或自訂的版本（名稱多了 Customize、Custom、Skin、造型這種字）。從頭到尾看一遍，有幾個就逐一列幾個，不能只舉例或省略。
+不要上網，也不要用工具或寫程式，看完清單直接回答。同一個名稱只寫「｜」前面的部分。
 ```json
 {{"same": [["主要名稱", "別的寫法", "英文名"]], "drop": ["名稱"]}}
-```""") for ai in on], web=bool(self.data.get("web_ok", self.data.get("web")))) if j]
+```""") for ai in on], web=False) if j]   # 不上網：實測上網對照三百個名稱要三十幾萬 tokens
             joined, gone = bulk.tidy(st, got)
+            if self.data.get("web_ok", self.data.get("web")) and (ask := bulk.unsure(st, got)) and not self.stop_flag.is_set() and (on := self.spare()[:1]):
+                self.set_phase(f"上網查「{st['title']}」的名稱：{len(ask)} 組看法不同…", on[0])
+                more = [j for j in self.fan([(on[0], f"""要收集：{st['title']}（{st['about']}）
+下面每一行的名稱，有的 AI 說是同一個東西，有的沒有這樣說。上網查清楚，先找同時寫了兩種語言或兩種名稱的網頁，一頁常常可以對好幾組。最多搜尋和打開網頁共 12 次，查不到的就不要寫。
+{chr(10).join('- ' + '｜'.join(g) for g in ask)}
+
+same：真的查到是同一個的，寫成一組；一行裡只有幾個是同一個，就只寫那幾個。名稱照抄上面的，不要改。同系列但不同款的是不同的東西。
+```json
+{{"same": [["名稱", "名稱"]]}}
+```""")]) if j]
+                joined += bulk.tidy(st, [{"same": ask}, *more])[0] if more else []
             st["tidy"] = len(st["names"])
             if joined or gone:
                 eg = lambda x: "、".join(x[:8]) + ("…" if len(x) > 8 else "")

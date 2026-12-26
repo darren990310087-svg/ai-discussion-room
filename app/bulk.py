@@ -29,6 +29,7 @@ PASS = 80   # 可信度到幾 % 才算確認
 HINT = 70   # 到這裡就先放進網站，但要標「待確認」：例如 App 在一個網頁上親眼看到，還沒有第二個來源
 LOT = 10_000    # 整頁讀網頁：一次給 AI 幾個字
 PRIOR = 20   # 一開始的強度抵得過幾格實際比對：太小的話，差一兩格就會把整個網站的資料全部判成不可信
+ASK_WEB = 30   # 名稱是不是同一個，AI 看法不同的最多上網查幾組
 AUDIT = 5   # 只有一個來源的，每幾筆抽一筆去找別的來源比對
 SAID = {"官方": 9, "舊官方": 3, "實測": 6, "網站": 3, "憑記憶": 1.2}   # 討論時 AI 標的證據種類，rules.py 有說明
 
@@ -191,13 +192,35 @@ def _into(st, n, to):
         alias(st, to, x)
 
 
+def hints(st):
+    """每個名稱一行，後面接已經查到的內容：名稱翻譯不同時，看內容才分得出是不是同一個。"""
+    out = []
+    for n in st["names"]:
+        got = [re.sub(r"\s+", " ", v)[:60] for f in st["fields"] for v in dict.fromkeys(e[0] for e in (st["rows"].get(n) or {}).get(f) or [])]
+        out.append(n + ("｜" + "；".join(sorted(got, key=len)[:6]) if got else ""))
+    return "\n".join(out)
+
+
+def _groups(j):
+    got = [list(dict.fromkeys(str(x).strip()[:80] for x in g if isinstance(x, str) and key(x))) for g in j["same"] if isinstance(g, list)] if isinstance(j.get("same"), list) else []
+    return [g for g in got if 1 < len(g) <= 8]
+
+
+def unsure(st, answers):
+    """整理完以後，有 AI 說是同一個、別的 AI 沒有這樣說的 → 要上網查的幾組；清單上真的列了兩次的排前面。"""
+    out = {}
+    for g in [g for j in answers for g in _groups(j)]:
+        g = list(dict.fromkeys(known(st, x) or x for x in g if key(x) not in (st.get("skip") or [])))
+        if len(g) > 1 and any(x in st["names"] for x in g):
+            out.setdefault(frozenset(map(key, g)), g)
+    return sorted(out.values(), key=lambda g: sum(x in st["names"] for x in g) < 2)[:ASK_WEB]
+
+
 def tidy(st, answers):
     """AI 說哪些名稱是同一個東西、哪些不屬於這一組 → ([(留下的, 併進來的)], [拿掉的])。每個 AI 都這樣說才算：併錯會把兩個東西的資料混在一起。"""
     says, outs = [], []
     for j in answers:
-        same_as = j.get("same") if isinstance(j.get("same"), list) else []
-        groups = [list(dict.fromkeys(str(x).strip()[:80] for x in g if isinstance(x, str) and key(x))) for g in same_as if isinstance(g, list)]
-        says.append([g for g in groups if 1 < len(g) <= 8])
+        says.append(_groups(j))
         outs.append({key(x) for x in j["drop"] if isinstance(x, str)} if isinstance(j.get("drop"), list) else set())
     both = lambda a, b: all(any({key(a), key(b)} <= set(map(key, g)) for g in gs) for gs in says)
     joined, gone = [], []
