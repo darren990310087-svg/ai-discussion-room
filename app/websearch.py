@@ -243,12 +243,21 @@ class _Redirect(urllib.request.HTTPRedirectHandler):
     http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
+_JUMP = re.compile(r"https://vertexaisearch\.cloud\.google\.com/grounding-api-redirect/[\w=-]{1,2000}")   # Gemini 的來源都是這種 Google 轉址
+_moved = {}   # 轉址 -> 真正的網址
+
+
+def real(url):
+    """Gemini 給的轉址 → 真正的網址；還不知道轉到哪裡就是空的：不能把轉址當成另一個獨立的網站。"""
+    return _moved.get(url, "") if _JUMP.match(url or "") else url
+
+
 def _open_page(url):
     """→ (看得到的文字, 整份原始碼)；打不開、不是網頁就回傳 None。"""
     try:
         u = urllib.parse.urlsplit(url)
         # 太長的網址不開：AI 可能被網頁裡的文字誘導，把你的內容塞進網址送出去
-        if u.scheme not in ("http", "https") or u.username or not u.hostname or len(urllib.parse.unquote(url)) > MAX_URL:
+        if u.scheme not in ("http", "https") or u.username or not u.hostname or len(urllib.parse.unquote(url)) > MAX_URL and not _JUMP.fullmatch(url):
             return None
         url = urllib.parse.quote(url, safe="%/:=&?~#+!$,;'@()*[]")
         op = urllib.request.OpenerDirector()   # 不用 build_opener：它會加上 file、ftp 和系統代理
@@ -256,6 +265,8 @@ def _open_page(url):
             op.add_handler(h())
         end, raw = time.time() + PAGE_SECS, b""
         with op.open(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8"}), timeout=8) as r:
+            if _JUMP.fullmatch(url) and not _JUMP.match(r.geturl()):
+                _moved[url] = r.geturl()
             if not re.match(r"text/|application/(xhtml|json|xml)", r.headers.get_content_type()):
                 return None
             while len(raw) < MAX_PAGE and time.time() < end:
@@ -282,9 +293,10 @@ def open_pages(urls):
         for k in [k for k, (t, _) in _pages.items() if now - t > 600]:
             del _pages[k]
         got = {u: _pages[u][1] for u in urls if u in _pages}
-    todo = [u for u in urls if u not in got]
-    if todo:
-        done, end = {}, now + PAGE_SECS + 8
+    rest = [u for u in urls if u not in got]
+    while rest:   # 一次 8 個：太多一起開，後面的會因為搶不到時間被當成打不開
+        todo, rest = rest[:8], rest[8:]
+        done, end = {}, time.time() + PAGE_SECS + 8
         ts = [threading.Thread(target=lambda u=u: done.update({u: _open_page(u)}), daemon=True) for u in todo]
         for t in ts:
             t.start()
@@ -292,7 +304,7 @@ def open_pages(urls):
             t.join(max(0, end - time.time()))
         new = {u: done.get(u) for u in todo}
         with _pages_lock:
-            _pages.update({u: (now, x) for u, x in new.items()})
+            _pages.update({u: (now, x) for u, x in new.items() if x})   # 打不開的不記：有的網站斷線幾十秒就好了
         got.update(new)
     return got
 

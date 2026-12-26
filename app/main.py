@@ -666,11 +666,15 @@ def main():
         closed = proc is None or proc.poll() is not None
         if not closed:
             websearch.watch_ego()
+        elif phone.is_on() and proc is not None and proc.args[0] == WINDOW:   # 視窗關了，手機馬上斷開；背景多留 30 秒只是等使用者重開。Chrome 會換手，行程結束不代表視窗關了
+            phone.stop(forget=False)
         if asked and not STATE.get("quit"):
             again = reopen(asked, STATE["last_beat"], time.time(), closed)
             if again:
                 proc = open_window(url)
                 STATE["last_beat"] = time.time() + 20
+                if phone.wanted() and not phone.is_on():
+                    phone.start(phone_port())
             if again is not None:
                 asked = 0
             continue

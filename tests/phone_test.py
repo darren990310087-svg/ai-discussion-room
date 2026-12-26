@@ -139,3 +139,18 @@ const out=[],keep=setInterval(()=>{},20);for(const n of ["ok","hang","ok","502",
 NET="ok";document.hidden=true;offline(false);out.push(cover.on);document.hidden=false;await live();out.push(cover.on);console.log(JSON.stringify(out));clearInterval(keep);'''
 f = os.path.join(F, "cover.mjs"); open(f, "w", encoding="utf-8").write(js); r = subprocess.run(["node", f], capture_output=True, text=True, encoding="utf-8", timeout=30)
 assert json.loads(r.stdout or "0") == [False, True, False, True, False, True, False, True, True, False], (r.stdout, r.stderr[-600:]); print("PASS stale screen is covered")
+# 電腦的視窗一關，手機就要馬上斷開（以前要等背景 30 秒後結束）；討論那 30 秒內重開視窗，手機也要接得回來
+class Win:
+    args, code = [main.WINDOW], None
+    def poll(self): return self.code
+wins = []
+def opened(*a, **k): wins.append(Win()); return wins[-1]
+phone.start(main.phone_port()); assert until(lambda: phone._now["state"] == "ready"), phone._now
+with mock.patch.object(main, "open_window", opened), mock.patch.object(main.providers, "warm_up", lambda c: None), mock.patch.object(main.providers, "kill_all", lambda: None), mock.patch.object(main.websearch, "watch_ego", lambda: None), mock.patch.object(main.websearch, "close_ego", lambda: None), mock.patch.object(main, "only_one", lambda: main._k.CreateEventW(None, False, False, None)) as _:
+    show = []; main.only_one = lambda real=main.only_one: show.append(real()) or show[0]
+    t = threading.Thread(target=main.main, daemon=True); t.start(); assert until(lambda: wins and phone._now["state"] == "ready"); time.sleep(.3); assert phone.is_on()
+    calls.clear(); wins[0].code = 0; t0 = time.time(); assert until(lambda: not phone.is_on()) and time.time() - t0 < 3 and until(lambda: any(c[-1] == "off" for c in calls)) and t.is_alive() and phone.wanted()
+    assert req("GET", "/api/state?fast=1", token="x")[0] == 503   # 還留在背景，但手機已經連不上
+    main.STATE["last_beat"] = 0; main._k.SetEvent(show[0]); assert until(lambda: len(wins) == 2 and phone._now["state"] == "ready"), (len(wins), phone._now)
+    main.STATE["quit"] = True; wins[1].code = 0; t.join(8); assert not t.is_alive() and not phone.is_on(); main.STATE["quit"] = False
+print("PASS phone drops when the window closes")

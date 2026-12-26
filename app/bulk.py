@@ -1,11 +1,14 @@
 """大批資料：App 分批收集、逐格核對，直接寫成網站用的資料檔。資料不經過 AI 重新抄寫，再多也不會抄錯或漏掉。
 這裡只放不用叫 AI 的部分（拆檔、讀表格、比對、寫檔）；流程在 engine.py 的 collect。"""
 import csv
+import ctypes
+import functools
 import io
 import json
 import math
 import os
 import re
+import urllib.parse
 import uuid
 
 import convert
@@ -22,8 +25,10 @@ KEY = re.compile(r"[a-z][a-z0-9_]{0,30}")
 # 官方只是一開始比較強，不是一定對：別的證據夠強，或比對後常常不一致，就會輸
 WEIGHT = {"official": 9, "web": 3, "given": 6, "maybe_official": 3.5, "maybe": 2, "weak": 1.2}
 SEEN = ("official", "web", "given")   # App 真的看到原文的；其他的是 AI 說的，不能拿來評網站可不可靠
-PASS = 80   # 可信度到幾 % 才放進網站
-PRIOR = 5   # 一開始的強度抵得過幾格實際比對：越小，越快照實際結果調整
+PASS = 80   # 可信度到幾 % 才算確認
+HINT = 70   # 到這裡就先放進網站，但要標「待確認」：例如 App 在一個網頁上親眼看到，還沒有第二個來源
+LOT = 10_000    # 整頁讀網頁：一次給 AI 幾個字
+PRIOR = 20   # 一開始的強度抵得過幾格實際比對：太小的話，差一兩格就會把整個網站的資料全部判成不可信
 AUDIT = 5   # 只有一個來源的，每幾筆抽一筆去找別的來源比對
 SAID = {"官方": 9, "舊官方": 3, "實測": 6, "網站": 3, "憑記憶": 1.2}   # 討論時 AI 標的證據種類，rules.py 有說明
 
@@ -111,24 +116,130 @@ def tables(name, text, raw=b""):
 
 
 # ---------- 核對 ----------
+def fold(s):
+    """繁體和簡體當成同一個字：同一份資料常常兩種都有。只拿來比對，不會寫進資料。"""
+    if not s:
+        return ""
+    out = ctypes.create_unicode_buffer(len(s) * 2 + 2)
+    n = ctypes.windll.kernel32.LCMapStringEx("zh-CN", 0x02000000, s.replace("\0", " "), -1, out, len(out), None, None, 0)
+    return out.value if n else s
+
+
 def key(s):
-    return gate._norm(gate._flat(str(s or "")))
+    return fold(gate._norm(re.sub(r"(?<=\d)\s+(?=\d)", "_", gate._flat(str(s or "")))))   # 表格裡相鄰的兩格數字不能黏成一個
+
+
+_page_key = functools.lru_cache(16)(key)   # 一個網頁幾十萬字，同一頁會比對幾百次
+
+
+def tail(name):
+    """「SN700（M700）－絕響」這種寫法 → ({"sn700", "m700"}, "絕響")；沒有這樣寫的後半是空的。"""
+    m = re.fullmatch(r"([^-－—–]+)[-－—–]\s*(.*[\u4e00-\u9fff].*)", str(name).strip())
+    return ({key(x) for x in re.split(r"[()（）/／]", m[1]) if key(x)}, key(m[2])) if m and len(key(m[2])) > 1 else (set(), "")
+
+
+def called(page, name):
+    """網頁裡怎麼叫這個東西；沒有寫到就是空的。只寫後半名稱的，前半也要在同一頁出現過。page：key 過的。"""
+    heads, last = tail(name)
+    n = key(name)
+    return n if n and n in page else last if last and last in page and any(h in page for h in heads) else ""
+
+
+def find_name(names, x):
+    """AI 寫的名稱是清單上的哪一個；分不出來就是空的。"""
+    k, (heads, last) = key(x), tail(x)
+    if not k:
+        return ""
+    if hit := next((n for n in names if key(n) == k), ""):
+        return hit
+    parts = [(n, key(n), *tail(n)) for n in names]
+    hits = [n for n, _, h, t in parts if last and t == last and h & heads] or [n for n, a, _, t in parts if t == k or last and a == last]
+    return hits[0] if len(hits) == 1 else ""
+
+
+def merge(st):
+    """同一個東西列了兩次（「絕響」和「SN700（M700）－絕響」）：併成一個，查到的也併在一起。留短的：各網站前半的寫法不同，後半才一樣。"""
+    for n in sorted(st["names"], key=len, reverse=True):
+        rest = [x for x in st["names"] if x != n]
+        heads, last = tail(n)
+        same_as = [x for x in rest for h, t in [tail(x)] if last and (key(x) == last and sum(tail(y)[1] == last for y in st["names"]) == 1 or t == last and h & heads)]
+        if len(same_as) != 1:
+            continue
+        i = st["names"].index(n)
+        st["names"] = rest
+        st["at"] -= i < st["at"]
+        for f, ev in st["rows"].pop(n, {}).items():
+            for v, url, kind in ev:
+                add(st, same_as[0], f, v, url, kind)
+
+
+_QUOTE = re.compile(r"[【】〈〉<>《》]")   # 有的抄了、有的沒抄
+
+
+def _clauses(text):
+    """→ 每一小句 (key, 用字, 數字)。數字和它說的東西要在同一小句：不然兩個數字對調也看不出來。"""
+    out = [(key(x), gate._words(fold(gate._flat(x))), set(re.findall(gate._NUM, gate._flat(x)))) for x in re.split(r"[；;。，,、：:()（）\n|｜]|\s[/／·]\s", _QUOTE.sub("", text))]
+    return [x for x in out if len(x[0]) > 1]
 
 
 def near(page, name, value):
     """網頁裡，這個名稱附近真的寫著這個值。太短的值到處都有，碰巧對到不算。"""
-    page, n, v = key(page), key(name), key(value)
+    page, v = _page_key(page), key(value)
+    n = called(page, name)
     if len(v) < 2 or not n:
         return False
+    # 長的說明，AI 常會省掉幾個字或換標點：一小句一小句比，帶數字的都要對到，其他的對到八成
+    parts = _clauses(str(value)) if len(v) >= 12 else []
     rx = re.compile((r"(?<![\d.])" if v[0].isdigit() else "") + re.escape(v) + (r"(?!\d|\.\d)" if v[-1].isdigit() else ""))
     at = -1
-    for _ in range(50):
+    for turn in range(50):
         at = page.find(n, at + 1)
         if at < 0:
             return False
-        if rx.search(page, max(0, at - 200), at + len(n) + 1200):
+        lo, hi = max(0, at - 200), at + len(n) + 1200
+        if rx.search(page, lo, hi):
             return True
+        if parts and turn < 12 and all(d in page[lo:hi] for x in parts for d in x[2]):   # 數字都有才細比：細比慢很多
+            there = _clauses(page[lo:hi])
+            miss = [x for x in parts if not any(x[2] <= y[2] and (x[0] in y[0] or x[1] and len(x[1] & y[1]) >= .7 * len(x[1])) for y in there)]
+            if not any(x[2] for x in miss) and sum(len(x[0]) for x in miss) <= .2 * sum(len(x[0]) for x in parts):
+                return True
     return False
+
+
+# 單位：同一個單位的各種寫法（fold 過，是簡體）；沒列到的單位當成一般的字
+_UNITS = {u: i for i, x in enumerate(("km 公里 千米 kilometer kilometers kilometre kilometres", "m 米 公尺 meter meters metre metres", "cm 公分 厘米", "mm 毫米 公厘", "mi mile miles 英里", "kg 公斤 千克", "g 克 公克", "lb lbs 磅",
+                                      "% 百分比 percent", "秒 s sec second seconds", "分钟 min minute minutes", "小时 h hr hour hours", "天 日 day days", "年 year years", "层 stack stacks", "级 等级 level", "元 块", "倍 x", "万", "亿", "million", "billion", "k")) for u in x.split()}
+_SCALE = {_UNITS[u] for u in ("万", "亿", "million", "billion", "k")}   # 差很多倍：一邊有、一邊沒有，就不是同一個數字
+_COUNT = {w: str(i) for i, x in enumerate(("no zero none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")) for w in x.split()}
+_COUNT.update(zip("零一二三四五六七八九十", map(str, range(11))), 两="2")
+
+
+@functools.lru_cache(20_000)
+def amount(t):
+    """只講一個數字的說法 → ([(數字, 單位)], 是不是只有數字和單位)；括號裡是換算的另一種寫法。其他的（沒有數字、好幾個數字、範圍）是 None。"""
+    t = re.sub(r"\s+", " ", fold(gate._flat(str(t or ""))).lower()).strip(" .。")
+    if re.search(r"[<>≤≥~～]|超过|不到|以上|以下|不超|less than|more than|over |under ", t):
+        return None
+    t = re.sub(r"\b(?:does|do)(?:n[o']?t| not) have (?:any )?", "no ", t.replace("’", "'"))
+    t = re.sub(r"^(?:没有|无)(?=[^\d]{0,8}$)", "0 ", t)
+    t = re.sub(r"\b(?:%s)\b" % "|".join(w for w in _COUNT if w.isascii()), lambda m: _COUNT[m[0]], t)
+    t = re.sub(r"(?<![零一二两三四五六七八九十百千])([零一二两三四五六七八九十])(?=[个颗只件把座])", lambda m: _COUNT[m[1]], t)
+    one = re.compile(r"(?<![\w.])([-−]?)\+?(%s)(?!\d|\.\d| ?[-–~] ?\d) ?(%s)?(?![a-z])" % (gate._NUM, "|".join(sorted(map(re.escape, _UNITS), key=len, reverse=True))))
+    main, got = re.sub(r"\([^()]*\)", " ", re.sub(r"\[[^\[\]]*\]", " ", t)), []
+    more = [m for x in re.findall(r"\(([^()]*)\)", t) if (m := one.fullmatch(x.strip()))]
+    m = one.search(main)
+    if not m or len(re.findall(gate._NUM, main)) != 1:
+        return None
+    for x in (m, *more):
+        n = x[2] if x[2].count(".") > 1 or "-" in x[2] else f"{float(x[2]):.10g}" if len(x[2]) < 15 else x[2]
+        got.append((("-" if x[1] else "") + n, _UNITS.get(x[3])))
+    return got, not (main[:m.start()] + main[m.end():]).strip(" .。") and not more
+
+
+def _equal(a, b):
+    """數字一樣、單位沒有衝突。"""
+    return any(n == m and (u == v or None in (u, v) and not {u, v} & _SCALE) for n, u in a[0] for m, v in b[0])
 
 
 def same(a, b):
@@ -138,11 +249,26 @@ def same(a, b):
         return False
     if x == y:
         return True
+    p, q = amount(a), amount(b)
+    if p and q and (p[1] or q[1]):   # 「51118」和「51,118 公里」、「2」和「two small moons」：一邊只有數字，就只比數字
+        return _equal(p, q)
     if min(len(x), len(y)) < 12:
         return False
     nums = lambda t: sorted(re.findall(gate._NUM, gate._flat(t)))
-    w, z = gate._words(gate._flat(a)), gate._words(gate._flat(b))
+    w, z = gate._words(fold(gate._flat(a))), gate._words(fold(gate._flat(b)))
     return nums(a) == nums(b) and bool(w and z) and len(w & z) >= .5 * min(len(w), len(z))
+
+
+@functools.lru_cache(20_000)
+def clash(a, b):
+    """兩個說法是不是互相矛盾。短的（數字、類型）不一樣就是；長的說明本來就各寫各的，同一句話裡數字不同才是。"""
+    p, q = amount(a), amount(b)
+    if p and q and _equal(p, q) or any(x and not y and len(key(t)) >= 12 and not re.search(r"\d", t) for x, y, t in ((p, q, b), (q, p, a))):
+        return False   # 數字一樣只是說法不同；一邊是數字、一邊是沒寫數字的說明，沒有得比
+    if min(len(key(a)), len(key(b))) < 12:
+        return True
+    split = lambda t: [(set(re.findall(gate._NUM, p)), gate._words(re.sub(gate._NUM, "", p))) for p in re.split(r"[；;。，,、\n]", fold(gate._flat(t)))]
+    return any(n and m and n != m and w and z and len(w & z) >= .7 * max(len(w), len(z)) for n, w in split(a) for m, z in split(b))
 
 
 def clean_sites(v):
@@ -186,7 +312,7 @@ def is_official(url, sites):
 def add(st, name, field, value, url, kind):
     """記下一個證據。kind 見 WEIGHT。"""
     value = str(value if value is not None else "").strip()[:MAX_VALUE]
-    if key(value) in ("", "未確認", "無", "不明", "unknown", "null", "none", "n/a", "-"):
+    if key(value) in map(key, ("", "未確認", "無", "不明", "unknown", "null", "none", "n/a", "-")):
         return
     ev = st["rows"].setdefault(name, {}).setdefault(field, [])
     if [value, url, kind] not in ev:
@@ -196,7 +322,7 @@ def add(st, name, field, value, url, kind):
 def _sides(ev):
     """一格的證據照說法分開：[(內容, {來源: 種類}, [網址])]。同一個網站只算一次；長說明一字不差的是互相抄的，也只算一次。"""
     out, copied = [], {}
-    for value, url, kind in ev:
+    for value, url, kind in sorted(ev, key=lambda e: not (amount(e[0]) or (0, 0))[1]):   # 只有數字的排前面：其他寫法跟它比，網站上也顯示它
         g = next((g for g in out if same(g[0], value)), None)
         if not g:
             g = (value, {}, [])
@@ -214,7 +340,7 @@ def _sides(ev):
 def _odds(sides, trust):
     """每個說法的可信度（0～1）。trust：{來源: 對的機會}，只用在 App 真的在網頁上看到的。"""
     power = [math.prod(trust[s] / (1 - trust[s]) if s in trust and k in SEEN else WEIGHT[k] for s, k in g[1].items()) for g in sides]
-    return [p / (1 + sum(power)) for p in power]
+    return [p / (1 + p + sum(q for h, q in zip(sides, power) if h is not g and clash(g[0], h[0]))) for g, p in zip(sides, power)]
 
 
 def grade(st):
@@ -223,26 +349,25 @@ def grade(st):
     cells = {(n, f): _sides(ev) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"]}
     kinds = {s: k for sides in cells.values() for g in sides for s, k in g[1].items() if k in SEEN}
     start = {s: WEIGHT[k] / (1 + WEIGHT[k]) for s, k in kinds.items()}
-    many = [sides for sides in cells.values() if len({s for g in sides for s, k in g[1].items() if k in SEEN}) > 1]
+    seen = lambda g: [s for s, k in g[1].items() if k in SEEN]
+    many = [(sides, [len(seen(g)) > 1 or any(h is not g and seen(h) and clash(g[0], h[0]) for h in sides) for g in sides]) for sides in cells.values() if sum(len(seen(g)) for g in sides) > 1]
+    many = [(sides, met) for sides, met in many if any(met)]   # met：這個說法真的有別的來源可以比；各寫各的不算比對過
     trust, met = dict(start), {}
     for _ in range(5):   # 來源可靠度和說法可信度互相影響，算幾次就穩定
         got = {s: [] for s in start}
-        for sides in many:
-            for g, p in zip(sides, _odds(sides, trust)):
-                for s, k in g[1].items():
-                    if k in SEEN:
-                        got[s].append(p)
+        for sides, ok in many:
+            for g, p, can in zip(sides, _odds(sides, trust), ok):
+                for s in seen(g) if can else []:
+                    got[s].append(p)
         trust = {s: (start[s] * PRIOR + sum(x)) / (PRIOR + len(x)) for s, x in got.items()}
-    out = {}
+    out, compared = {}, {id(x): ok for x, ok in many}
     for (n, f), sides in cells.items():
         ranked = sorted(zip(_odds(sides, trust), sides), key=lambda x: -x[0])
         out.setdefault(n, {})[f] = [(g[0], int(100 * p + .5), g[2], len(g[1])) for p, g in ranked]
-        if sides in many:
-            for i, (_, g) in enumerate(ranked):
-                for s, k in g[1].items():
-                    if k in SEEN:
-                        a, b = met.get(s, (0, 0))
-                        met[s] = a + 1, b + (not i)
+        for g, can in zip(sides, compared.get(id(sides), ())):
+            for s in seen(g) if can else []:
+                a, b = met.get(s, (0, 0))
+                met[s] = a + 1, b + (g is ranked[0][1])
     return out, met
 
 
@@ -300,16 +425,17 @@ def wrong_official(st, name, field, got):
 
 
 def table(st):
-    """一組收集來的資料 → 網站用的每一列。可信度不到 PASS 的格子留空，欄位名稱放在 _unsure。"""
+    """一組收集來的資料 → 網站用的每一列。可信度不到 HINT 的格子留空，欄位名稱放在 _unsure；到了 HINT、不到 PASS 的放在 _maybe。"""
     out, cells = [], grade(st)[0]
     for name in st["names"]:
-        ok = {f: got[0] for f, got in (cells.get(name) or {}).items() if got[0][1] >= PASS}
+        ok = {f: got[0] for f, got in (cells.get(name) or {}).items() if got[0][1] >= HINT}
         if not ok and st["from"] == "web":   # 只有名稱、什麼都還沒查到：不放進網站
             continue
         row = {"name": name, **{f: ok[f][0] if f in ok else "" for f in st["fields"]}}
         row["_source"] = next((v[2][0] for v in ok.values() if v[2]), "")
         row["_trust"] = min((v[1] for v in ok.values()), default=0)
         row["_unsure"] = [f for f in st["fields"] if f not in ok]
+        row["_maybe"] = [f for f, v in ok.items() if v[1] < PASS]
         out.append(row)
     return out
 
@@ -336,10 +462,37 @@ def report(folder, sets):
             for f, title in st["fields"].items():
                 got = (cells.get(name) or {}).get(f) or []
                 v, p, urls, n = got[0] if got else ("", 0, [], 0)
-                how = "沒有查到" if not got else "未確認，沒有放進網站" if p < PASS else "採用，但官方寫的不同，官方可能有誤" if wrong_official(st, name, f, got) else "採用，比對過不同來源" if n > 1 else "採用，但只有一個來源"
+                how = "沒有查到" if not got else "未確認，沒有放進網站" if p < HINT else "待確認，有放進網站並標明" if p < PASS else "採用，但官方寫的不同，官方可能有誤" if wrong_official(st, name, f, got) else "採用，比對過不同來源" if n > 1 else "採用，但只有一個來源"
                 w.writerow([safe(x) for x in (st["title"], name, title, v, f"{p}%", how, " ".join(urls), "；".join(f"{a}（{b}%）{' '.join(c)}" for a, b, c, _ in got[1:]))])
     rel = os.path.join(DIR, "核對結果.csv")
     return rel if _put(os.path.join(folder, rel), out.getvalue().encode("utf-8-sig", "replace")) else ""
+
+
+# 維基類網站的工具頁：隨機頁、說明、討論…，不會有資料
+_TOOL = re.compile(r"/(?:(?:special|talk|user|wikipedia|help|portal|template|file|mediawiki|project|特殊|[a-z]+_talk)(?::|%3a)|main_page/?$|(?:login|signup|register|privacy|terms|contact|about)(?:[/.]|$))", re.I)
+
+
+def links(page, url, wanted):
+    """網頁上連到同一個網站的連結，最可能有資料的排前面：連結文字有清單上的名稱、網址在同一區。wanted：key 過的名稱。"""
+    here = urllib.parse.urlsplit(url)
+    folder, lang = here.path.strip("/").split("/"), re.match(r"/[a-z]{2}(?:[-_][A-Za-z]{2,4})?(?=/)", here.path)
+    out = {}
+    for x in page.split("<a ")[1:3000]:
+        m = re.search(r"""href=["']?([^"'#?\s>]{1,300})""", x[:1500])
+        try:
+            u = urllib.parse.urlsplit(urllib.parse.urljoin(url, m[1])) if m else None
+        except ValueError:
+            continue
+        if not u or u.scheme not in ("http", "https") or u.netloc != here.netloc or re.search(r"\.(?:png|jpe?g|gif|svg|webp|css|js|ico|zip|pdf|xml|json)$", u.path, re.I) or _TOOL.search(urllib.parse.unquote(u.path)):
+            continue
+        path = u.path if not lang or re.match(r"/[a-z]{2}(?:[-_][A-Za-z]{2,4})?/", u.path) else lang[0] + u.path   # 這一頁是繁中版：連結也看同一個語言版
+        text = key(re.sub(r"<[^<>]*>", " ", x.partition(">")[2].partition("</a")[0][:500]))
+        near_by = len(set(folder) & set(path.strip("/").split("/")))
+        if lang and not path.startswith(lang[0] + "/") or not lang and re.match(r"/[a-z]{2}(?:[-_][A-Za-z]{2,4})?/", path):
+            continue   # 別的語言版：內容一樣，不用再讀
+        out.setdefault(f"{u.scheme}://{u.netloc}{path}", (-any(w in text for w in wanted), -near_by))
+    out.pop(url, None)
+    return sorted(out, key=out.get)
 
 
 def _put(path, data):

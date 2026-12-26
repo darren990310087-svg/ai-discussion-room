@@ -660,9 +660,9 @@ def _slide(page, layout, img, icons=(), seed=0, look=0, kind=0):
 
     def bars(x0, y0, w0, h):
         rows, k = _values(page["points"]), w0 / _FULL
-        most, step, name, tail = max(v for _, _, v in rows), min(868680, h // len(rows)), int(2743200 * k), int(1737360 * k)
+        most, step, name, tail = max(v for _, _, v in rows), min(868680, h // len(rows)), int(2743200 * k), max(int(1737360 * k), min(1280160, w0 // 4))
         y0, long = y0 + (h - step * len(rows)) // 3, w0 - name - tail - 182880
-        ls, vs = same([(t, name - 182880, step - 91440) for t, _, _ in rows], 20, 12), same([(d, tail - 137160, step - 91440) for _, d, _ in rows], 22, 12)
+        ls, vs = same([(t, name - 182880, step - 91440) for t, _, _ in rows], 20, 12), same([(d, tail - 137160, min(step - 91440, 353060)) for _, d, _ in rows], 22, 12)   # 高度只給一行：數字和單位不要拆開
         for i, (t, d, v) in enumerate(rows):
             y, wide = y0 + i * step, max(27432, int(long * v / most))
             text("text", x0, y, name - 182880, step - 91440, [(t, False)], 0, 12, "ctr", ls)

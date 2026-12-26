@@ -36,6 +36,30 @@ assert "[[" not in bulk.rate(rules.BUILTIN["資料比對審核規則"].split("�
 near = bulk.near; page = "首頁 武器 烈焰步槍 攻擊力 1,250 暴擊 15% " + "x" * 2000 + " 寒冰弓 攻擊力 900"
 assert near(page, "烈焰步槍", "1250") and near(page, "烈焰步槍", "15%") and not near(page, "烈焰步槍", "900") and not near(page, "烈焰步槍", "125") and not near(page, "烈焰步槍", "5") and near(page, "寒冰弓", "900")
 assert bulk.same("1,250", "1250") and not bulk.same("120", "150") and bulk.same("造成 120 點火焰傷害並點燃敵人", "對敵人造成 120 點火焰傷害，會點燃") and not bulk.same("造成 120 點火焰傷害並點燃敵人", "造成 150 點火焰傷害並點燃敵人"); print("PASS trust percent")
+# 1b 真的發生過：查到了卻全部不採用。繁簡、省幾個字都要對得到；數字不對、接到別的句子上不行
+pg = "M700-绝响 配裝 命中弱點必觸發碎彈併疊 1 層【殘響】（最多 4 層），滿層尾彈傷害 +20% 且額外觸發 4 次；暴擊率 +16%、攻擊力 +50%"
+assert near(pg, "SN700（M700）－絕響", "命中弱點必觸發碎彈併疊 1 層殘響（最多 4 層）；滿層尾彈傷害 +20%") and not near(pg, "SN700（M700）－絕響", "命中弱點必觸發碎彈併疊 1 層殘響（最多 4 層）；滿層尾彈傷害 +30%")
+assert not near(pg, "絕響", "攻擊力 +16%，暴擊率 +50%，滿層尾彈傷害") and not near(pg, "AWS－絕響", "暴擊率 +16%") and bulk.key("堡壘") == bulk.key("堡垒") != bulk.key("堡主") and bulk.key("a\0b") and bulk.key("") == ""
+assert not bulk.clash("命中弱點必定觸發碎彈，最多疊加 4 層", "槍械命中時有 40% 機率觸發碎彈，換彈會清空") and bulk.clash("造成 120 點火焰傷害並點燃敵人", "造成 150 點火焰傷害並點燃敵人") and bulk.clash("120", "150")
+assert [p for _, p in S(("命中弱點必定觸發碎彈，最多疊加 4 層", A, "web"), ("槍械命中時有 40% 機率觸發碎彈，換彈會清空", B, "web"))] == [75, 75], "寫法不同不是互相矛盾"
+m = {"fields": {"x": "x"}, "names": ["絕響", "SN700（M700）－絕響", "P90－全息共振", "P90（PDW90）－全息共振", "台北－車站", "高雄－車站", "車站", "AK-47", "M-47"], "rows": {"絕響": {"x": [["1", A, "web"]]}, "SN700（M700）－絕響": {"x": [["1", B, "web"]]}}, "official": [], "at": 0}
+bulk.merge(m); assert m["names"] == ["絕響", "P90（PDW90）－全息共振", "台北－車站", "高雄－車站", "車站", "AK-47", "M-47"] or m["names"][1] == "P90－全息共振" and len(m["names"]) == 7, m["names"]
+assert len(m["rows"]["絕響"]["x"]) == 2 and bulk.find_name(m["names"], "M700-絕響") == "絕響" and bulk.find_name(m["names"], "台中－車站") == "車站" and bulk.find_name(m["names"], "絕") == ""
+ln = bulk.links('<a href="../a/">絕響 配裝</a><a href="/zh-tw/b/z">別的</a><a href="/en/b/a/">x</a><a href="//evil.com/b">絕響</a><a href="javascript:x">絕響</a><a href="/b/c/">無語言</a><a href="x.png">絕響</a>', "https://w.io/zh-tw/b/", {bulk.key("絕響")})
+assert ln == ["https://w.io/zh-tw/a/", "https://w.io/zh-tw/b/z", "https://w.io/zh-tw/b/c/"], ln
+g = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/ABC"; assert websearch.real(g) == "" and websearch.real(A) == A; websearch._moved[g] = A; assert websearch.real(g) == A
+print("PASS real pages match")
+# 1c 真的發生過（2026-12-26 用真的 AI 查八大行星）：講的一樣、寫法不同，被當成互相矛盾，16 格全部不採用
+yes = [("51,118", "51,118 kilometers"), ("2", "two"), ("2", "Mars has two small moons, Phobos and Deimos"), ("0", "Mercury has no natural satellites."), ("0", "Mercury doesn't have moons."), ("0", "沒有衛星"), ("1", "only one moon"), ("2", "兩顆"), ("28", "28 known moons"), ("12,756", "7,926 miles (12,756 kilometers)"), ("115", "115 (as of 2026 [ update ] )"), ("5 秒", "5s"), ("1.50", "1.5"), ("50%", "+50%")]
+no = [("5 km", "5 miles"), ("5 秒", "5 層"), ("5%", "5 秒"), ("1.5", "1.5萬"), ("5", "-5"), ("10", "10-20"), ("10", "100"), ("700", "M700"), ("5", "超過 5"), ("5", "5 或 6"), ("95", "115"), ("1", "0"), ("2", "Mercury has no moons"), ("步槍", "手槍"), ("3", "二十三個")]
+assert all(bulk.same(a, b) and bulk.same(b, a) and not bulk.clash(a, b) for a, b in yes), [x for x in yes if not bulk.same(*x) or bulk.clash(*x)]
+assert not any(bulk.same(a, b) or bulk.same(b, a) for a, b in no) and all(bulk.clash(a, b) for a, b in no), [x for x in no if bulk.same(*x) or not bulk.clash(*x)]
+N, W, Z, I = "https://nssdc.gsfc.nasa.gov/f", "https://en.wikipedia.org/wiki/S", "https://zh.wikipedia.org/wiki/T", "https://science.nasa.gov/f"
+real = S(("28 known moons", I, "web"), ("28", Z, "web"), ("28", N, "weak")); assert len(real) == 1 and real[0][0] == "28" and real[0][1] >= 90, real
+real = S(("115 moons", I, "web"), ("95", Z, "web"), ("101", W, "web")); assert len(real) == 3 and real[0][1] < bulk.HINT, real   # 真的不一樣的還是不能放行
+ln = bulk.links("".join(f'<a href="/wiki/{x}">x</a>' for x in ("Special:Random", "Wikipedia:About", "Help:%E9%A6%96", "Talk:Solar_System", "Main_Page", "Portal%3ANews", "Jupiter", "Category:Planets", "Contact_lens")), W, set()); assert ln == ["https://en.wikipedia.org/wiki/" + x for x in ("Jupiter", "Category:Planets", "Contact_lens")], ln
+assert near("行星 直徑 衛星 木星 142,984 95 土星 120,536 274", "木星", "142,984") and near("木星 142,984 95 土星", "木星", "95") and not near("木星 142,984 95 土星", "木星", "98495")
+print("PASS same number, different words")
 
 # 2 計畫檢查：代號不能亂取，檔案要真的有
 P = lambda **k: {"name": "w", "title": "武器", "from": "web", "fields": [["atk", "攻擊"]], **k}
@@ -55,16 +79,17 @@ x = os.path.join(T, "x.xlsx"); sheets.xlsx(x, book[0] if isinstance(book, tuple)
 [(t, r)] = bulk.tables("x.xlsx", "", open(x, "rb").read()); assert t == "一" and [list(v.values())[:2] for v in r[-2:]] == [["甲", "1"], ["乙", "2"]], (t, r); print("PASS tables read whole")
 
 # 4 整場：表格全部進網站、上網查的逐格核對、有疑問的對官方；資料檔不送審
+INDEX, COPY = [], lambda p: []
 calls = []; J = lambda o: f"```json\n{json.dumps(o, ensure_ascii=False)}\n```"
 plan = {"site": True, "official": ["game.com"], "sets": [P(name="mine", title="我的", **{"from": "table"}, file="武器.csv"), P(name="armor", title="護甲", fields=[["def", "防禦"], ["set", "套裝"]]), P(name="lore", title="人物", **{"from": "text"}, file="故事.txt", fields=[["job", "職業"]])]}
 story = os.path.join(T, "故事.txt"); open(story, "w", encoding="utf-8").write("阿明 是 鐵匠。" + "填充文字。" * 9000 + "小華 是 醫生。")
 web = {O: "官方 頭盔 防禦 50 套裝 狼群。 靴子 防禦 10 套裝 熊王", A: "頭盔 防禦 50 套裝 狼群。 靴子 防禦 12 套裝 熊王。 手套 防禦 77 套裝 鷹眼", B: "靴子 防禦 12 套裝 熊王"}
 websearch.open_pages = lambda urls: {u: (web[u] + " " + "字" * 600, "") if u in web else None for u in urls}
 def fake(ai, system, prompt, cfg, web=False, **k):
-    ph = "plan" if "要先準備哪些資料" in system else "names" if "上網找出名稱" in prompt else "fill" if "收集和核對資料" in system and "要查：" in prompt else "audit" if "目前只有一個來源" in prompt else "official" if "先找官方的原始資料" in prompt else "again" if "只查這些欄位" in prompt else "text" if "收集和核對資料" in system else "write" if "實際修改" in system else "review"
+    ph = "pages" if "一頁就寫了很多筆" in prompt else "copy" if "下面是 App 打開的網頁" in prompt else "plan" if "要先準備哪些資料" in system else "names" if "上網找出名稱" in prompt else "fill" if "收集和核對資料" in system and "要查：" in prompt else "audit" if "目前只有一個來源" in prompt else "official" if "先找官方的原始資料" in prompt else "again" if "只查這些欄位" in prompt else "text" if "收集和核對資料" in system else "write" if "實際修改" in system else "review"
     calls.append((ph, ai, bool(web), prompt, system))
     row = lambda n, u, d="", s="": {"name": n, "source": u, "def": d, "set": s}
-    b = {"plan": lambda: J(plan), "names": lambda: J({"names": ["頭盔", "靴子", "手套", "頭 盔"], "done": True, "official": ["https://www.game.com"]}),
+    b = {"pages": lambda: J({"pages": INDEX}), "copy": lambda: J({"rows": COPY(prompt)}), "plan": lambda: J(plan), "names": lambda: J({"names": ["頭盔", "靴子", "手套", "頭 盔"], "done": True, "official": ["https://www.game.com"]}),
          "fill": lambda: J({"rows": [row("頭盔", O, "50", "狼群"), row("靴子", O, "10", "熊王"), row("手套", A, "99", "鷹眼"), row("不存在", O, "1", "1")]}),
          "again": lambda: J({"rows": [row("手套", "", "88", ""), row("靴子", A, "12", "熊王")]}),
          "official": lambda: J({"rows": [row("手套", B, "", ""), row("手套", "https://c.io/x", "", "鷹眼")]}),
@@ -153,8 +178,35 @@ def told(s, *a): s.data.update(questions=[{"q": "資料從哪來？"}, {"q": "�
 e.Session.plan_data = told; d = wait(go(F7, reuse=False, files=e.load_attachments([{"path": note}, {"debate": i3}], "t"))); e.Session.plan_data = was_plan
 ask = next(x[3] for x in calls if x[0] == "plan"); assert "每一項都要重新查證" in ask and "空的？" not in ask and "# 附加的以前的討論\n（這是 " in ask
 [st] = d["code"]["data"]; assert not d["error"] and st["from"] == "web" and st["file"] == "" and st["names"][:2] == ["頭盔", "靴子"] and "編的" not in st["names"], (d["error"], st)
+assert not any(n in x[3] + x[4] for n in ("999", "888") for x in calls if x[0] in ("write", "review")) and "只能用來列名稱的檔案" in next(x[3] + x[4] for x in calls if x[0] == "write"), "舊檔的內容不能再送給寫和審的人"
 assert sum(x[0] == "seed" for x in calls) == 2 and not any(x[0] == "text" for x in calls) and not any("999" in x[3] or "888" in x[3] for x in calls if x[0] in ("fill", "again", "official", "audit"))
 got = {x["name"]: x for x in data("armor", F7)["rows"]}; assert got["頭盔"]["def"] == "50" and "999" not in json.dumps(got) and "888" not in json.dumps(got) and any("內容全部重新查" in x["body"] for x in d["messages"]), got
 F8 = os.path.join(T, "p8"); os.mkdir(F8); plan["sets"] = []; d = wait(go(F8, files=[])); assert any("沒有先上網收集" in x["body"] for x in d["messages"])   # 不能默默跳過
 print("PASS attached file rechecked")
+# 11 整頁讀：一頁抄好幾組；斷線的過一下再試；清單上沒有的頁不花額度；一個來源的標「待確認」
+F9 = os.path.join(T, "p9"); os.mkdir(F9); note2 = os.path.join(T, "名單.txt"); open(note2, "w", encoding="utf-8").write("頭盔、靴子、碎裂麵包")
+plan.update(recheck=True, sets=[P(name="armor", title="護甲", **{"from": "web"}, file="名單.txt", fields=[["def", "防禦"]]), P(name="food", title="食物", **{"from": "web"}, file="名單.txt", fields=[["eff", "效果"]])])
+W1, W2, W3 = "https://w.io/b/", "https://w.io/b/one", "https://w.io/b/none"; INDEX[:] = [W1]; tries, e.PAGE_REST = {}, .01
+site = {W1: ("目錄 " + "字" * 600, '<a href="one">頭盔 配裝</a><a href="none">其他</a>'), W2: ("頭盔 防禦 50 說明。 碎裂麵包 槍械傷害提高 25% 持續三十分鐘。 新護甲 防禦 77 " + "字" * 600, ""), W3: ("跟這個無關 " + "字" * 600, "")}
+def flaky(urls):
+    for u in urls: tries[u] = tries.get(u, 0) + 1
+    return {u: None if u == W2 and tries[u] < 3 else site.get(u) for u in urls}
+old_open, websearch.open_pages = websearch.open_pages, flaky
+COPY = lambda p: [{"set": "armor", "page": 1, "name": "頭 盔", "def": "50"}, {"set": "food", "page": 1, "name": "碎裂麵包", "eff": "槍械傷害提高 25%"}, {"set": "armor", "page": 1, "name": "新護甲", "def": "77"}, {"set": "armor", "page": 1, "name": "編的", "def": "7"}, {"set": "armor", "page": 9, "name": "靴子", "def": "1"}, "x"]
+def seed2(ai, system, prompt, cfg, **k):
+    if "列出這幾種東西的名稱" in prompt: return {"text": J({"armor": ["頭盔", "靴子"], "food": ["碎裂麵包"]}), "in": 1, "out": 1, "cost": 0}
+    if "要查：" in prompt or "只查這些欄位" in prompt: calls.append(("slow", ai, True, prompt, system)); return {"text": J({"rows": []}), "in": 1, "out": 1, "cost": 0}
+    return fake(ai, system, prompt, cfg, **k)
+providers.call = seed2; d = wait(go(F9, reuse=False, files=e.load_attachments([{"path": note2}], "t"))); assert not d["error"], d["error"]
+arm, food = {x["name"]: x for x in data("armor", F9)["rows"]}, data("food", F9)["rows"]
+assert arm["頭盔"]["def"] == "50" and arm["頭盔"]["_maybe"] == ["def"] and arm["新護甲"]["def"] == "77" and "編的" not in arm and "靴子" not in arm and food[0]["eff"] == "槍械傷害提高 25%" and food[0]["_source"] == W2, (arm, food)
+cp = [x for x in calls if x[0] == "copy"]; assert len(cp) == 1 and not cp[0][2] and "跟這個無關" not in cp[0][3] and tries[W2] >= 3 and any("待確認（有放進網站" in x["body"] for x in d["messages"]), (len(cp), tries)
+assert next(i for i, x in enumerate(calls) if x[0] == "copy") < next(i for i, x in enumerate(calls) if x[0] == "slow") and "_maybe" in next(x[3] for x in calls if x[0] == "write")
+# 上次打不開、這次打得開：不花 AI 就變成看過原文
+s = e.Session.from_data(U, storage.load_debate("t", d["id"]), storage.load_config()); [ev] = s.data["code"]["data"][0]["rows"]["頭盔"]["def"]; ev[2] = "maybe"; assert s.recheck() and ev[2] == "web" and not s.recheck()
+# 網站做好了、要換資料卻一筆都沒查到：不能白寫一次程式
+c = s.data["code"]; c.update(changed=[{"path": "index.html", "status": "新增"}], data_for=0); s.collect = lambda: None
+for x in c["data"]: x.update(rows={}, done=False, count=0)
+s.write_all = lambda *a: (_ for _ in ()).throw(AssertionError("白寫了")); s._code_steps("x"); assert c["status"] == "limit" and "先不改程式" in s.data["messages"][-1]["body"]
+websearch.open_pages = old_open; print("PASS whole pages read")
 print("ALL OK")

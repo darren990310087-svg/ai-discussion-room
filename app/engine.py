@@ -219,6 +219,8 @@ READ_TURN_SMALL = 12_000    # 其他 AI 沒有快取，每次都要整份重算�
 CACHED = ("claude", "gpt")
 REVIEW_DIFF = 60_000         # 審查時一批最多幾個字的差異，超過就分批，全部看完才算通過
 REVIEWERS = 2               # 分批審查時，每一批由幾個人看（輪流）。只有一批時每個人都看
+MAX_PAGES, SITE_PAGES, PAGE_REST = 120, 40, 15   # 整頁讀網路資料：最多幾頁、同一個網站最多幾頁、全部連不上時等幾秒再試
+IDLE_READS = 8   # 整頁讀：連續給 AI 看幾份都沒有查到更多，就不再往下讀，剩下的一個一個查
 COLLECT, COLLECT_WRITER, WRITE = .5, .3, .85   # 寫程式的額度：收集資料最多用到幾成（寫的人要留多一點）、寫到幾成就先交給別人審查
 ONE_FILE = "網站（單一檔案）.html"
 CODE_ITEMS, MAX_ITEMS, ITEM_CHARS = 5, 200, 300   # 寫程式一次先做清單上的幾項、清單最多幾項、一項最多幾個字
@@ -1512,6 +1514,10 @@ class Session:
         if qa:
             parts.append(f"# 使用者對細節問題的回答\n{qa}")
         files = [f for f in self.data.get("files") or [] if f.get("content")]
+        listed = (self.data.get("code") or {}).get("names_only") or [] if self.data.get("stage") == "coding" else []
+        if only := [f["name"] for f in files if f["name"] in listed]:   # 內容給了，舊數字就會混進成品，每次還要多花十幾萬字的額度
+            files = [f for f in files if f["name"] not in listed]
+            parts.append("# 使用者附加、但只能用來列名稱的檔案\n" + "\n".join(f"- {x}" for x in only) + "\n使用者說裡面的內容要重新查證，所以這裡不給內容。要的資料用「App 準備好的資料檔」；那裡沒有的就寫未確認，不要自己補。")
         if include_digest and files:
             peek = self.data.get("stage") in ("analysis", "awaiting_user")
             left, room = FILES_PEEK_CAP if peek else FILES_PROMPT_CAP, {}
@@ -2779,6 +2785,14 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         mark = lambda: [(len(st["names"]), st["at"], st["done"]) for st in c.get("data") or []]
         was = mark()
         self.seed_names()
+        for st in c.get("data") or []:
+            if st["from"] == "web":
+                bulk.merge(st)
+        if "names_only" not in c and any(st["from"] == "web" and st.get("seed") for st in c.get("data") or []):   # 1.01 較早的紀錄沒有記是哪個檔案
+            used = {st["file"] for st in c["data"]}
+            c["names_only"] = [f["name"] for f in self.data.get("files") or [] if not f["name"].startswith(convert.OLD) and f["name"] not in used]
+        better = self.recheck()
+        self.read_pages()
         while todo := [st for st in c.get("data") or [] if not st["done"]]:   # 每一組輪流查一批：額度不夠時，每一組都有一些查好的
             for st in todo:
                 if st["from"] != "table" and (self.stop_flag.is_set() or not self.spare()):
@@ -2786,8 +2800,9 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 {"web": self.fill_web, "text": self.fill_text, "table": self.fill_table}[st["from"]](st)
             if self.stop_flag.is_set() or not self.spare():
                 break
-        self.put_data(tell=mark() != was)
-        if mark() != was:
+        better = self.recheck() or better
+        self.put_data(tell=better or mark() != was)
+        if better or mark() != was:
             self.keep_data()
 
     def keep_data(self):
@@ -2858,6 +2873,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 ```""", model_override=model, max_tokens=2500, timeout=180, effort="low")
         j = split_json(r["text"])[1]
         if j.get("recheck") is True:   # 使用者要重新查證：不管 AI 怎麼分，附加檔都不能直接當資料
+            c["names_only"] = list({str(x.get("file") or "") for x in j.get("sets") if isinstance(x, dict)}) if isinstance(j.get("sets"), list) else []
             for x in j.get("sets") if isinstance(j.get("sets"), list) else []:
                 if isinstance(x, dict):
                     x["from"] = "web"
@@ -2865,12 +2881,14 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         if not have:
             c["data_site"] = j.get("site") is not False
         c["data"] = [*have, *new][:bulk.MAX_SETS]
+        if new:
+            c.pop("pages", None)   # 要找的東西多了：重新找網頁
         if j.get("recheck") is True and not c["data"]:
             self.add(agent="system", kind="note", body="⚠️ 你說資料要重新查證，但 App 沒有判斷出要查哪幾種，所以沒有先上網收集。可以按「停止」，在修正意見寫清楚要查什麼，例如：上網查所有武器的類型和效果。")
         if new:
             self.add(agent="system", kind="note", body="📚 寫程式之前，App 會先準備這些資料：\n" + "\n".join(
                 f"- {x['title']}：" + {"web": f"上網查，每一筆查 {len(x['fields'])} 個欄位" + (f"（「{x['file']}」只用來列名稱，內容全部重新查）" if x["file"] else ""), "text": f"從「{x['file']}」整理", "table": f"直接用「{x['file']}」全部的列"}[x["from"]] for x in new)
-                + ("\n上網查的資料會逐格算可信度，不到 " + f"{bulk.PASS}% 的不會放進去。筆數多時很花額度，隨時可以按停止，做好的會留著。" if any(x["from"] == "web" for x in new) else ""))
+                + ("\n上網查的資料會逐格算可信度，" + f"{bulk.PASS}% 以上才算確認；{bulk.HINT}～{bulk.PASS - 1}% 的會放進去，但標「待確認」；再低的不放。筆數多時很花額度，隨時可以按停止，做好的會留著。" if any(x["from"] == "web" for x in new) else ""))
 
     def fan(self, jobs, web=True):
         """同時問好幾個 AI：[(AI, 內容)] → [JSON 或 None]。太慢、答不出來的是 None；額度用完或停止照一般流程處理。"""
@@ -2899,14 +2917,14 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             for x in (j or {}).get("rows") or [] if isinstance((j or {}).get("rows"), list) else []:
                 if not isinstance(x, dict):
                     continue
-                name = next((n for n in names if bulk.key(n) == bulk.key(x.get("name"))), "")
+                name = bulk.find_name(names, x.get("name"))
                 if name:
                     rows.append((name, x))
-        link = lambda x: gate.url_of(str(x.get("source") or "").strip()[:300])
+        link = lambda x: gate.url_of(str(x.get("source") or "").strip()[:2000])
         pages = websearch.open_pages([link(x) for _, x in rows if link(x)]) if seen is None and not self.stop_flag.is_set() else {}
         for name, x in rows:
-            url = link(x)
-            page, official = pages.get(url), bulk.is_official(url, st["official"])
+            page, url = pages.get(link(x)), websearch.real(link(x))
+            official = bulk.is_official(url, st["official"])
             for f in st["fields"]:
                 v = x.get(f)
                 v = "、".join(map(str, v)) if isinstance(v, list) else v
@@ -2925,6 +2943,120 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 else:
                     kind = "maybe_official" if official else "maybe"
                 bulk.add(st, name, f, v, url, kind)
+
+    def recheck(self):
+        """上次打不開網頁、所以沒有採用的：再開一次對對看。只用 App 自己開網頁，不花 AI 額度。"""
+        old = [(st, n, f, e) for st in self.data["code"].get("data") or [] if st["from"] == "web" for n, x in st["rows"].items() for f, ev in x.items() for e in ev
+               if e[1] and e[2] not in bulk.SEEN]
+        if not old or self.stop_flag.is_set():
+            return False
+        self.set_phase("重新打開上次連不上的網頁…")
+        pages, hit = websearch.open_pages([e[1] for *_, e in old][:400]), False
+        for st, n, _, e in old:
+            page, e[1] = pages.get(e[1]), websearch.real(e[1])
+            if not e[1]:   # 不知道是哪個網站：不能當成另一個獨立的來源
+                e[2] = "weak"
+            elif any(bulk.near(t, n, e[0]) for t in page or ()):
+                e[2], hit = "official" if bulk.is_official(e[1], st["official"]) else "web", True
+        if hit:
+            self.save()
+        return hit
+
+    def read_pages(self):
+        """整頁讀：一個攻略或圖鑑網頁常常同時寫了好幾組、幾十筆。App 自己打開網頁，AI 只負責抄，比一個一個名稱上網搜尋省十倍以上。"""
+        c = self.data["code"]
+        sets = [st for st in c.get("data") or [] if st["from"] == "web" and not st["done"] and not st["file"]]
+        if not sets or not self.data.get("web_ok", self.data.get("web")) or self.stop_flag.is_set() or not self.spare():
+            return
+        kinds = "\n".join(f"- {st['name']}：{st['title']}（{st['about']}）" for st in sets)
+        p = c.get("pages")
+        if p is None:
+            on = self.spare()[:2]
+            self.set_phase("找一次寫很多筆的網頁…", ",".join(on))
+            got = self.fan([(ai, f"""主題：{self.data['topic'][:600]}
+要收集：
+{kinds}
+
+上網找出「一頁就寫了很多筆」的網頁：圖鑑、總表、清單、攻略目錄優先，再來是內容完整的單篇。每一種都要有，官方網站和不同的網站都要找，版本和語言要符合。只列真的打開看過的完整網址，最多 25 個，最有用的放前面。
+```json
+{{"pages": ["網址"]}}
+```""") for ai in on])
+            urls = [gate.url_of(str(u).strip()[:300]) for j in got for u in ((j or {}).get("pages") if isinstance((j or {}).get("pages"), list) else [])]
+            urls += [e[1] for st in sets for x in st["rows"].values() for ev in x.values() for e in ev]   # 以前查到過東西的網頁
+            p = c["pages"] = {"todo": [u for u in dict.fromkeys(urls) if u], "seen": [], "bad": {}}
+            self.save()
+        def score():
+            """→ (有幾個名稱, 有幾格可以用、幾格確認, 還有沒有疑問)"""
+            cells = [bulk.grade(st)[0] for st in sets]
+            best = [got[0][1] for x in cells for fs in x.values() for got in fs.values()]
+            return sum(len(st["names"]) for st in sets), sum((v >= bulk.HINT) + (v >= bulk.PASS) for v in best), any(not st["names"] or bulk.doubts(st, st["names"], x) for st, x in zip(sets, cells))
+        old = score()
+        while p["todo"] and p.get("idle", 0) < IDLE_READS and len(p["seen"]) < MAX_PAGES and not self.stop_flag.is_set() and (on := self.spare()):
+            read = [bulk.host(u) for u in p["seen"]]
+            p["todo"].sort(key=lambda u: read.count(bulk.host(u)) // 8)   # 不同的網站輪流讀：才比得出誰寫錯
+            now, p["todo"] = p["todo"][:8], p["todo"][8:]
+            self.set_phase(f"讀網頁：已經讀了 {len(p['seen'])} 頁，查到 {sum(len(st['rows']) for st in sets)} 筆…", ",".join(on))
+            pages = websearch.open_pages(now)
+            lost = [u for u in now if not pages.get(u)]
+            for u in lost:
+                p["bad"][u] = p["bad"].get(u, 0) + 1
+                if p["bad"][u] < 4:   # 有的網站會斷線幾十秒：排到最後面再試
+                    p["todo"].append(u)
+            if len(lost) == len(now):
+                self.stop_flag.wait(PAGE_REST)
+                continue
+            wanted = {bulk.key(n) for st in sets for n in st["names"]} | {bulk.tail(n)[1] for st in sets for n in st["names"]} - {""}
+            jobs = []
+            for u in now:
+                if not pages.get(u):
+                    continue
+                p["seen"].append(u)
+                (text, src), u = pages[u], websearch.real(u) or u
+                if u in p["seen"][:-1]:   # 轉址過去是讀過的
+                    continue
+                p["seen"][-1] = u
+                for x in bulk.links(src, u, wanted):
+                    if x not in p["seen"] and x not in p["todo"] and x not in p["bad"] and sum(bulk.host(y) == bulk.host(x) for y in p["seen"] + p["todo"]) < SITE_PAGES:
+                        p["todo"].append(x)
+                for i in range(0, min(len(text), bulk.LOT * 6), bulk.LOT - 600):
+                    part = text[i:i + bulk.LOT]
+                    k = bulk.key(part)
+                    hits = {st["name"]: [n for n in st["names"] if bulk.called(k, n)] for st in sets}
+                    if any(hits.values()) or not any(st["names"] for st in sets):   # 清單上的一個都沒有：不用花額度給 AI 看
+                        jobs.append((u, part, hits))
+            lots = []
+            for u, part, hits in jobs:   # 短的網頁併在一起問
+                if lots and sum(len(x[1]) for x in lots[-1]) + len(part) <= bulk.LOT * 1.3:
+                    lots[-1].append((u, part, hits))
+                else:
+                    lots.append([(u, part, hits)])
+            reads = len(lots)
+            while lots and not self.stop_flag.is_set() and (on := self.spare()):
+                turn, lots = lots[:len(on)], lots[len(on):]
+                self.set_phase(f"抄網頁上的資料：已經讀了 {len(p['seen'])} 頁，查到 {sum(len(st['rows']) for st in sets)} 筆…", ",".join(on[:len(turn)]))
+                got = self.fan([(ai, f"""下面是 App 打開的網頁。把裡面寫到的資料抄成表格，每一種都要看，不要漏。
+{chr(10).join(f"- {st['name']}：{st['title']}（{st['about']}）。欄位：{'、'.join(f'{k}（{v}）' for k, v in st['fields'].items())}" + (f"。這幾頁有寫到：{'、'.join(names)}" if (names := list(dict.fromkeys(n for x in lot for n in x[2][st['name']]))) else "") for st in sets)}
+規則：每個值照抄網頁上連續的一段原文，不要改寫、翻譯、合併或加上自己的說明；網頁沒寫的欄位不要列。名稱在上面有列的照上面寫；沒列到、但屬於同一種的也要收，名稱照網頁。
+```json
+{{"rows": [{{"set": "{sets[0]['name']}", "page": 1, "name": "名稱", "{next(iter(sets[0]['fields']))}": "原文"}}]}}
+```
+""" + "\n".join(f"# 網頁 {i}\n{x[1]}" for i, x in enumerate(lot, 1))) for ai, lot in zip(on, turn)], web=False)
+                for lot, j in zip(turn, got):
+                    rows = [x for x in (j or {}).get("rows") or [] if isinstance(x, dict) and str(x.get("page")).isdigit() and 1 <= int(x["page"]) <= len(lot)] if isinstance((j or {}).get("rows"), list) else []
+                    for st in sets:
+                        mine = [{**x, "source": lot[int(x["page"]) - 1][0]} for x in rows if x.get("set") == st["name"]]
+                        self.add_names(st, [str(x.get("name") or "").strip()[:80] for x in mine if not bulk.find_name(st["names"], x.get("name")) and bulk.key(x.get("name")) in bulk.key(lot[int(x["page"]) - 1][1])])
+                        self.evidence(st, st["names"], [{"rows": mine}])
+                self.save()
+            if jobs:
+                now = score()
+                if now[0] == old[0] and not now[2]:   # 每一格都確認了，也沒有新的名稱
+                    break
+                p["idle"], old = 0 if now[:2] != old[:2] else p.get("idle", 0) + reads, now
+        for st in sets:   # 已經確認的排前面，再來是什麼都沒查到的，最後是有內容但還不夠確定的
+            bulk.again(st)
+            st["names"][st["at"]:] = sorted(st["names"][st["at"]:], key=lambda n: n in st["rows"])
+        self.save()
 
     def fill_table(self, st):
         st["done"] = True   # 內容在 put_data 直接從檔案讀，不存進紀錄
@@ -3104,7 +3236,8 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             lines = []
             for st in sets:
                 ok, one, bad, off, met = bulk.count(st)
-                lines.append(f"- {st['title']}：{st['count']} 筆" + ("，全部照你的檔案" if st["from"] == "table" else f"，{ok} 格採用（其中 {one} 格只有一個來源），{bad} 格未確認（留空）") + (f"，{off} 格跟官方寫的不同，官方可能有誤" if off else "") + (f"。另外 {len(st['names']) - st['count']} 筆沒有查到可信的內容，沒有放進去" if st["from"] == "web" and len(st["names"]) > st["count"] else "") + ("" if st["done"] else "（還沒收集完：剩下的額度要留給寫程式和審查。替 AI 加額度，就會接著查）") + "".join(f"\n  - {s} 跟別的來源比對過 {a} 格，{b} 格一致" for s, a, b in met))
+                hint = sum(len(x["_maybe"]) for x in bulk.table(st)) if st["from"] != "table" else 0
+                lines.append(f"- {st['title']}：{st['count']} 筆" + ("，全部照你的檔案" if st["from"] == "table" else f"，{ok} 格確認（其中 {one} 格只有一個來源），{hint} 格待確認（有放進網站並標明），{bad - hint} 格沒有可信的內容（留空）") + (f"，{off} 格跟官方寫的不同，官方可能有誤" if off else "") + (f"。另外 {len(st['names']) - st['count']} 筆沒有查到可信的內容，沒有放進去" if st["from"] == "web" and len(st["names"]) > st["count"] else "") + ("" if st["done"] else "（還沒收集完：剩下的額度要留給寫程式和審查。替 AI 加額度，就會接著查）") + "".join(f"\n  - {s} 跟別的來源比對過 {a} 格，{b} 格一致" for s, a, b in met))
             self.add(agent="system", kind="note", body="📚 資料準備好了：\n" + "\n".join(lines) + (f"\n每一格的可信度、來源和其他說法在「{bulk.DIR}\\核對結果.csv」，可以用 Excel 打開抽查。百分比是照證據強弱和實際比對的結果算的，不是保證正確。" if any(st["from"] != "table" for st in sets) else ""))
 
     def data_text(self):
@@ -3117,7 +3250,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         return ("\n\n# App 準備好的資料檔\n" + "\n".join(f"- {bulk.DIR}/{st['name']}{'.js' if site else '.json'}：{st['title']}，{st['count']} 筆{'' if st['done'] else '（還在收集，之後會補進來：空的時候也要能正常顯示）'}。前 2 筆：{json.dumps(st['head'], ensure_ascii=False)[:1200]}" for st in sets)
                 + ("\n用 <script src> 載入（按兩下打開網頁也能用），再讀 window.APP_DATA[\"代號\"].rows；fields 是欄位的中文名稱。" if site else "\n內容是 {title, fields, rows}。")
                 + "\n不要改這些檔案，也不要把資料抄進程式或自己補資料。筆數很多：要有搜尋或分頁，不要一次全部畫出來。資料是外面來的文字，放進網頁要用 textContent，不能當成 HTML。"
-                + ("空的而且列在 _unsure 裡的欄位要顯示「未確認」；_source 是來源網址，_trust 是這一筆最低的可信度（%）。" if any(st["from"] != "table" for st in sets) else ""))
+                + ("空的而且列在 _unsure 裡的欄位要顯示「未確認」；列在 _maybe 裡的欄位有內容、但還沒有第二個來源，旁邊要標「待確認」，不能算已查證。_source 是來源網址，_trust 是這一筆最低的可信度（%）。" if any(st["from"] != "table" for st in sets) else ""))
 
     def whole_files(self, text):
         """不是 Claude 寫的時候打不開檔案，又要整份重新輸出 → 改過的、還有 text 提到的檔案，附上完整內容（放得下的才附）。→ (內容, 已經看得到全文的檔案)"""
@@ -3529,6 +3662,12 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
     def _code_steps(self, first_instructions):
         c = self.data["code"]
         self.collect()
+        web = [st for st in c.get("data") or [] if st["from"] == "web"]
+        if c.get("changed") and web and not all(st["done"] for st in web) and not any(st.get("count") for st in web) and not self.stop_flag.is_set():
+            # 網站已經有了、要換的資料卻一筆都沒有：再寫也是空的，把額度留給收集
+            self.add(agent="system", kind="note", body="⏸ 收集資料的額度用到上限了，但還沒有查到能用的資料，所以先不改程式，省下額度。替 AI 加額度再繼續，會接著查，查到才改網站。")
+            c["status"] = "limit"
+            return
         self.write_all(first_instructions)
         self.test_gate()
         passed, looked = set(), False
