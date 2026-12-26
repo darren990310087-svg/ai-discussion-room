@@ -83,7 +83,7 @@ DOC_ASK = {
 - lead：標題下面的一句話（只有簡報會放），講這一頁的結論或為什麼重要，40 字內，不要只是把標題換句話說。
 - points：投影片上的重點，每頁 3~6 個，多半寫成「短標題：說明」（短標題 8 字內，說明 20~60 字，只看投影片也看得懂），每頁幾個重點要有變化。說明裡要有具體的東西：名稱、數字、步驟、例子、原因或結果；不要寫「提升效率」「功能完整」這種放在哪裡都通的話。App 會畫成流程、卡片；有先後的照順序寫。
 - 有數字、比較、時間的內容，優先寫成圖表，不要每頁都是文字：「數字：說明」會變成大數字；「項目：數字和單位」會變成長條圖（單位要一樣），百分比加起來是 100%% 的會變成圓餅圖；每一點都寫成「甲｜乙｜丙」會變成表格（第一點是欄位名稱，3~10 列、2~5 欄，每列 100 字內，這一頁不能配圖）；「時間：事情」會變成時間軸。沒有數字不要硬湊。
-- text：這一頁的講稿，照著唸就能報告，每頁 100~250 字（Word 有指定頁數時照上面算），把 points 講清楚、補上原因和例子。會放進簡報的備忘稿和 Word。
+- text：這一頁的講稿，照著唸就能報告，每頁 100~250 字（Word 有指定頁數時照上面算），把 points 講清楚、補上原因和例子。會放進簡報的備忘稿和 Word；長條圖、圓餅圖只有簡報會畫，所以 text 不要寫「見下圖」「如圖」。
 - image：這一頁需要什麼圖、圖裡要有哪些東西（大約一半的頁要有圖，整份最多 %(images)s 張；有圖的頁最多 4 個 points。不需要就留空字串）。不能要照片。
 先用 2~3 句話交接：想讓讀者記住什麼、要排版和圖片注意什麼；從專案檔案查到的數字和規則，列出檔名和行號（審稿的人看不到你讀過的檔案）。最後附上 JSON：
 ```json
@@ -137,7 +137,7 @@ DIRECT = ("（使用者選擇直接製作，沒有先討論。以「使用者的
 
 # 只做 Word：App 的畫面風格只給簡報，Word 就是一般的白底文件，也沒有逐頁的版型，所以不用排版的人
 PLAIN = {"bg": "FFFFFF", "text": "1A1A1A", "accent": office._HEADING}
-PLAIN_ASK_DOC = {"copy": "這份只做 Word，不是簡報，下面這幾點優先於上面的寫法：不用算封面；寫成一般的文件，語氣正式、通順；text 是正文，不是講稿，照要的頁數寫夠長；points 只有真的要條列時才寫（可以是空的），不要跟 text 重複。使用者有指定字型（%s）或標題顏色時，JSON 加上 font、accent（6 碼色碼）。" % "、".join(office.FONTS),
+PLAIN_ASK_DOC = {"copy": "這份只做 Word，不是簡報，下面這幾點優先於上面的寫法：不用算封面；寫成一般的文件，語氣正式、通順；text 是正文，不是講稿，照要的頁數寫夠長；points 只有真的要條列時才寫（可以是空的），不要跟 text 重複；Word 不會畫長條圖、圓餅圖、大數字，有數字要比較就每一點都寫成「甲｜乙」做成表格，放在這一節正文的後面，正文寫「見下表」。使用者有指定字型（%s）或標題顏色時，JSON 加上 font、accent（6 碼色碼）。" % "、".join(office.FONTS),
                  "image": "這份只做 Word，不是簡報：圖要簡潔端正、白底黑字，不要手繪風，也不用把畫面貼滿裝飾。這一點優先於上面的風格說明。"}
 
 
@@ -2864,12 +2864,13 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 只有成品要放「很多筆同類的真實資料」（例如圖鑑、清單、商品、規格，10 筆以上）才需要準備。一般的程式、修改、介紹頁不需要：sets 給空陣列。
 - from："table" = 直接用附加的表格，全部的列都會放進去；"text" = 從附加的文字整理出來；"web" = 上網查。file 照上面的名稱寫；"web" 只有名稱要從附加的文字檔列出時才寫。
 - name：英文小寫代號。title：中文名稱。about：要收集的範圍、哪個版本或地區、排除什麼，寫清楚。
-- fields：每一筆要查的欄位 [英文小寫代號, 中文名稱]，名稱不用列，最多 {bulk.MAX_FIELDS} 個，只列查得到、使用者真的要的。最多 {bulk.MAX_SETS} 組。
+- fields：每一筆要查的欄位 [英文小寫代號, 中文名稱]，名稱不用列，最多 {bulk.MAX_FIELDS} 個，只列查得到、使用者真的要的。來源網址 App 自己會記，不要列。最多 {bulk.MAX_SETS} 組。
+- names：只有「就是固定這幾個、你確定一個都沒漏」的才列（八大行星、十二生肖、使用者指定的那幾款），最多 30 個，每個寫 [使用者看得懂的名稱, 英文或別種語言的名稱]；其他的（遊戲的全部武器這種）給空的，App 會上網找。
 - official：這個主題的官方網站網域，不確定就空的。
 - site：成品是不是用瀏覽器打開的網頁。
 只輸出 JSON：
 ```json
-{{"recheck": false, "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]]}}]}}
+{{"recheck": false, "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]], "names": []}}]}}
 ```""", model_override=model, max_tokens=2500, timeout=180, effort="low")
         j = split_json(r["text"])[1]
         if j.get("recheck") is True:   # 使用者要重新查證：不管 AI 怎麼分，附加檔都不能直接當資料
@@ -2917,8 +2918,8 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             for x in (j or {}).get("rows") or [] if isinstance((j or {}).get("rows"), list) else []:
                 if not isinstance(x, dict):
                     continue
-                name = bulk.find_name(names, x.get("name"))
-                if name:
+                name = bulk.known(st, x.get("name"))
+                if name in names:
                     rows.append((name, x))
         link = lambda x: gate.url_of(str(x.get("source") or "").strip()[:2000])
         pages = websearch.open_pages([link(x) for _, x in rows if link(x)]) if seen is None and not self.stop_flag.is_set() else {}
@@ -2936,7 +2937,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                     kind = "given"
                 elif not url:
                     kind = "weak"
-                elif page and any(bulk.near(t, name, v) for t in page):
+                elif page and any(bulk.near(t, n, v) for t in page for n in bulk.aka(st, name)):
                     kind = "official" if official else "web"
                 elif page and len(page[0]) >= gate.THIN and len(bulk.key(v)) > 1:   # 網頁打得開，但沒有寫這個值；只有一個字的到處都有，App 沒辦法判斷
                     kind = "weak"
@@ -2956,7 +2957,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             page, e[1] = pages.get(e[1]), websearch.real(e[1])
             if not e[1]:   # 不知道是哪個網站：不能當成另一個獨立的來源
                 e[2] = "weak"
-            elif any(bulk.near(t, n, e[0]) for t in page or ()):
+            elif any(bulk.near(t, m, e[0]) for t in page or () for m in bulk.aka(st, n)):
                 e[2], hit = "official" if bulk.is_official(e[1], st["official"]) else "web", True
         if hit:
             self.save()
@@ -2990,8 +2991,10 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             cells = [bulk.grade(st)[0] for st in sets]
             best = [got[0][1] for x in cells for fs in x.values() for got in fs.values()]
             return sum(len(st["names"]) for st in sets), sum((v >= bulk.HINT) + (v >= bulk.PASS) for v in best), any(not st["names"] or bulk.doubts(st, st["names"], x) for st, x in zip(sets, cells))
-        old = score()
-        while p["todo"] and p.get("idle", 0) < IDLE_READS and len(p["seen"]) < MAX_PAGES and not self.stop_flag.is_set() and (on := self.spare()):
+        old, fixed = score(), all(st.get("fixed") for st in sets)
+        # 夠了就停：每一格都確認了（名稱不固定的，還要連續幾份都沒有新名稱），或一直沒有查到更多
+        enough = lambda: p.get("idle", 0) >= (IDLE_READS if old[2] else 0 if fixed else IDLE_READS // 2)
+        while p["todo"] and not enough() and len(p["seen"]) < MAX_PAGES and not self.stop_flag.is_set() and (on := self.spare()):
             read = [bulk.host(u) for u in p["seen"]]
             p["todo"].sort(key=lambda u: read.count(bulk.host(u)) // 8)   # 不同的網站輪流讀：才比得出誰寫錯
             now, p["todo"] = p["todo"][:8], p["todo"][8:]
@@ -3005,7 +3008,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             if len(lost) == len(now):
                 self.stop_flag.wait(PAGE_REST)
                 continue
-            wanted = {bulk.key(n) for st in sets for n in st["names"]} | {bulk.tail(n)[1] for st in sets for n in st["names"]} - {""}
+            wanted = {bulk.key(m) for st in sets for n in st["names"] for m in bulk.aka(st, n)} | {bulk.tail(n)[1] for st in sets for n in st["names"]} - {""}
             jobs = []
             for u in now:
                 if not pages.get(u):
@@ -3021,38 +3024,41 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 for i in range(0, min(len(text), bulk.LOT * 6), bulk.LOT - 600):
                     part = text[i:i + bulk.LOT]
                     k = bulk.key(part)
-                    hits = {st["name"]: [n for n in st["names"] if bulk.called(k, n)] for st in sets}
+                    hits = {st["name"]: [n for n in st["names"] if any(bulk.called(k, m) for m in bulk.aka(st, n))] for st in sets}
                     if any(hits.values()) or not any(st["names"] for st in sets):   # 清單上的一個都沒有：不用花額度給 AI 看
-                        jobs.append((u, part, hits))
-            lots = []
-            for u, part, hits in jobs:   # 短的網頁併在一起問
-                if lots and sum(len(x[1]) for x in lots[-1]) + len(part) <= bulk.LOT * 1.3:
-                    lots[-1].append((u, part, hits))
-                else:
-                    lots.append([(u, part, hits)])
-            reads = len(lots)
-            while lots and not self.stop_flag.is_set() and (on := self.spare()):
-                turn, lots = lots[:len(on)], lots[len(on):]
+                        jobs.append((u, part, hits, i))
+            jobs.sort(key=lambda x: x[3])   # 每一頁先看開頭：長的網頁一頁有七份，後面的多半用不到
+            while jobs and not enough() and not self.stop_flag.is_set() and (on := self.spare()):
+                if fixed:   # 名稱是固定的：只寫到「已經確認的那幾個」的段落不用再看
+                    todo = {st["name"]: set(bulk.doubts(st, st["names"])) for st in sets}
+                    jobs = [x for x in jobs if any(todo[k] & set(v) for k, v in x[2].items())]
+                turn = []
+                while jobs and len(turn) < len(on):
+                    turn.append([jobs.pop(0)])
+                    while jobs and sum(len(x[1]) for x in turn[-1]) + len(jobs[0][1]) <= bulk.LOT * 1.3:   # 短的網頁併在一起問
+                        turn[-1].append(jobs.pop(0))
+                if not turn:
+                    break
                 self.set_phase(f"抄網頁上的資料：已經讀了 {len(p['seen'])} 頁，查到 {sum(len(st['rows']) for st in sets)} 筆…", ",".join(on[:len(turn)]))
                 got = self.fan([(ai, f"""下面是 App 打開的網頁。把裡面寫到的資料抄成表格，每一種都要看，不要漏。
 {chr(10).join(f"- {st['name']}：{st['title']}（{st['about']}）。欄位：{'、'.join(f'{k}（{v}）' for k, v in st['fields'].items())}" + (f"。這幾頁有寫到：{'、'.join(names)}" if (names := list(dict.fromkeys(n for x in lot for n in x[2][st['name']]))) else "") for st in sets)}
-規則：每個值照抄網頁上連續的一段原文，不要改寫、翻譯、合併或加上自己的說明；網頁沒寫的欄位不要列。名稱在上面有列的照上面寫；沒列到、但屬於同一種的也要收，名稱照網頁。
+規則：每個值照抄網頁上連續的一段原文，不要改寫、翻譯、合併或加上自己的說明；網頁沒寫的欄位不要列。名稱在上面有列的照上面寫，別種語言的名稱也算有列，網頁上的寫法放在 as；{"沒列到的不要。" if fixed else "沒列到、但屬於同一種的也要收，名稱照網頁。"}
 ```json
-{{"rows": [{{"set": "{sets[0]['name']}", "page": 1, "name": "名稱", "{next(iter(sets[0]['fields']))}": "原文"}}]}}
+{{"rows": [{{"set": "{sets[0]['name']}", "page": 1, "name": "名稱", "as": "網頁上的寫法", "{next(iter(sets[0]['fields']))}": "原文"}}]}}
 ```
 """ + "\n".join(f"# 網頁 {i}\n{x[1]}" for i, x in enumerate(lot, 1))) for ai, lot in zip(on, turn)], web=False)
                 for lot, j in zip(turn, got):
                     rows = [x for x in (j or {}).get("rows") or [] if isinstance(x, dict) and str(x.get("page")).isdigit() and 1 <= int(x["page"]) <= len(lot)] if isinstance((j or {}).get("rows"), list) else []
                     for st in sets:
                         mine = [{**x, "source": lot[int(x["page"]) - 1][0]} for x in rows if x.get("set") == st["name"]]
-                        self.add_names(st, [str(x.get("name") or "").strip()[:80] for x in mine if not bulk.find_name(st["names"], x.get("name")) and bulk.key(x.get("name")) in bulk.key(lot[int(x["page"]) - 1][1])])
+                        for x in mine:
+                            if bulk.key(x.get("as")) in bulk.key(lot[int(x["page"]) - 1][1]):
+                                bulk.alias(st, bulk.known(st, x.get("name")), x.get("as"))
+                        self.add_names(st, [str(x.get("name") or "").strip()[:80] for x in mine if not st.get("fixed") and not bulk.known(st, x.get("name")) and bulk.key(x.get("name")) in bulk.key(lot[int(x["page"]) - 1][1])])
                         self.evidence(st, st["names"], [{"rows": mine}])
-                self.save()
-            if jobs:
                 now = score()
-                if now[0] == old[0] and not now[2]:   # 每一格都確認了，也沒有新的名稱
-                    break
-                p["idle"], old = 0 if now[:2] != old[:2] else p.get("idle", 0) + reads, now
+                p["idle"], old = 0 if now[:2] != old[:2] else p.get("idle", 0) + len(turn), now
+                self.save()
         for st in sets:   # 已經確認的排前面，再來是什麼都沒查到的，最後是有內容但還不夠確定的
             bulk.again(st)
             st["names"][st["at"]:] = sorted(st["names"][st["at"]:], key=lambda n: n in st["rows"])
@@ -4172,7 +4178,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         out, old = self.doc_miscount(), []
         for i, p in enumerate((self.data["code"]["doc"]["deck"] or {"pages": []})["pages"], 1):
             mine = [x for x in p["points"] if "：" in x and "｜" not in x and len(x) > 9]
-            empty = [m[0] for x in (p["title"], p.get("lead", ""), *p["points"], p["text"]) for m in [re.search(".{0,15}(待補|待提供).{0,15}", x)] if m]
+            empty = [m[0] for x in (p["title"], p.get("lead", ""), *p["points"], p["text"]) for m in [re.search(".{0,15}(待補(?!充的)|待提供).{0,15}", x)] if m]
             if empty and "待補" not in self.data["topic"]:
                 out.append(f"第 {i} 頁有 {len(empty)} 個地方空著沒填（「{empty[0]}」）：改成有資料的內容；真的沒有資料就刪掉，或整頁換成別的主題")
             if p.get("cut"):

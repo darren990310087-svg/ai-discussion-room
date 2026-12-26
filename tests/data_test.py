@@ -59,6 +59,10 @@ real = S(("28 known moons", I, "web"), ("28", Z, "web"), ("28", N, "weak")); ass
 real = S(("115 moons", I, "web"), ("95", Z, "web"), ("101", W, "web")); assert len(real) == 3 and real[0][1] < bulk.HINT, real   # 真的不一樣的還是不能放行
 ln = bulk.links("".join(f'<a href="/wiki/{x}">x</a>' for x in ("Special:Random", "Wikipedia:About", "Help:%E9%A6%96", "Talk:Solar_System", "Main_Page", "Portal%3ANews", "Jupiter", "Category:Planets", "Contact_lens")), W, set()); assert ln == ["https://en.wikipedia.org/wiki/" + x for x in ("Jupiter", "Category:Planets", "Contact_lens")], ln
 assert near("行星 直徑 衛星 木星 142,984 95 土星 120,536 274", "木星", "142,984") and near("木星 142,984 95 土星", "木星", "95") and not near("木星 142,984 95 土星", "木星", "98495")
+[x] = bulk.clean_plan({"sets": [{"name": "planets", "from": "web", "fields": [["d", "直徑"], ["source_url", "來源網址"], ["how", "來源"]], "names": [["木星", "Jupiter", "岁星"], "土星", ["Jupiter"], 5, []]}, ]}, {})   # Jupiter 已經是木星；遊戲的「來源」是拿到的方法，要留
+assert x["names"] == ["木星", "土星"] and x["listed"] and x["fixed"] and list(x["fields"]) == ["d", "how"] and bulk.known(x, "jupiter") == "木星" and bulk.known(x, "歲星") == "木星" and bulk.known(x, "Mars") == "", x
+bulk.alias(x, "土星", "Jupiter"); bulk.alias(x, "土星", "Saturn"); assert bulk.aka(x, "土星") == ["土星", "Saturn"]; bulk.add(x, "木星", "d", "1", W, "web"); y = bulk.saved({"at": 1, "sets": [x]})["sets"][0]; assert bulk.known(y, "Saturn") == "土星"
+[x] = bulk.clean_plan({"sets": [{"name": "guns", "from": "web", "file": "a.txt", "fields": [["d", "x"]], "names": ["M4"]}]}, {"a.txt": "text"}); assert x["names"] == [] and not x["listed"]
 print("PASS same number, different words")
 
 # 2 計畫檢查：代號不能亂取，檔案要真的有

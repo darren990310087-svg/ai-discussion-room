@@ -157,6 +157,23 @@ def find_name(names, x):
     return hits[0] if len(hits) == 1 else ""
 
 
+def aka(st, name):
+    """這個東西在網頁上可能的寫法：清單上的名稱、別種語言的名稱。"""
+    return [name, *(st.get("also") or {}).get(name, ())]
+
+
+def known(st, x):
+    """AI 寫的名稱是清單上的哪一個，別種語言的名稱也認得。"""
+    return find_name(st["names"], x) or next((n for n in st["names"] if key(x) and key(x) in map(key, aka(st, n))), "")
+
+
+def alias(st, name, x):
+    """記下別種語言的名稱。已經是另一個東西的名稱就不記。"""
+    x = str(x or "").strip()[:80]
+    if name and len(key(x)) > 1 and not known(st, x) and len(aka(st, name)) < 6:
+        st.setdefault("also", {}).setdefault(name, []).append(x)
+
+
 def merge(st):
     """同一個東西列了兩次（「絕響」和「SN700（M700）－絕響」）：併成一個，查到的也併在一起。留短的：各網站前半的寫法不同，後半才一樣。"""
     for n in sorted(st["names"], key=len, reverse=True):
@@ -277,6 +294,10 @@ def clean_sites(v):
     return [h for h in dict.fromkeys(out) if "." in h][:10]
 
 
+# 每一筆的來源網址 App 自己會記（_source）：AI 又列成欄位的話永遠填不滿。只寫「來源」的不算，遊戲裡是指在哪裡拿得到
+_WHERE = re.compile(r"(?:資料|參考|查證)?(?:來源|出處|參考)(?:的)?(?:網址|連結|網頁|網站|url)|(?:資料|參考|查證)(?:來源|出處|資料)|出處", re.I)
+
+
 def clean_plan(j, files):
     """AI 說要準備哪些資料 → 檢查過的清單。files：{檔名: "table" 或 "text"}。"""
     out, used = [], set()
@@ -289,13 +310,21 @@ def clean_plan(j, files):
             continue
         fields = {}
         for f in x.get("fields") if isinstance(x.get("fields"), list) else []:
-            if isinstance(f, list) and len(f) == 2 and KEY.fullmatch(str(f[0])) and f[0] not in ("name", "source") and len(fields) < MAX_FIELDS:
+            if isinstance(f, list) and len(f) == 2 and KEY.fullmatch(str(f[0])) and f[0] not in ("name", "source") and not _WHERE.fullmatch(str(f[1]).strip()) and len(fields) < MAX_FIELDS:
                 fields[f[0]] = str(f[1])[:40]
         if not fields and src != "table":
             continue
         used.add(name)
-        out.append({"name": name, "title": str(x.get("title") or name)[:40], "from": src, "file": file if src != "web" or files.get(file) == "text" else "", "about": str(x.get("about") or "")[:400], "fields": fields,
-                    "official": sites, "names": [], "listed": False, "rows": {}, "at": 0, "done": False})
+        st = {"name": name, "title": str(x.get("title") or name)[:40], "from": src, "file": file if src != "web" or files.get(file) == "text" else "", "about": str(x.get("about") or "")[:400], "fields": fields,
+                    "official": sites, "names": [], "listed": False, "rows": {}, "at": 0, "done": False}
+        for n in x["names"][:30] if src == "web" and not st["file"] and isinstance(x.get("names"), list) else []:   # 固定就是這幾個的（八大行星）：[名稱, 別種語言的名稱…]
+            n = [str(v).strip()[:80] for v in (n if isinstance(n, list) else [n]) if isinstance(v, str) and key(v)]
+            if n and not known(st, n[0]):
+                st["names"].append(n[0])
+                st.update(listed=True, fixed=True)
+                for v in n[1:]:
+                    alias(st, n[0], v)
+        out.append(st)
     return out
 
 
@@ -389,6 +418,9 @@ def saved(o):
         for st in o["sets"][:MAX_SETS]:
             [x] = clean_plan({"official": [str(s) for s in st["official"]], "sets": [{"name": st["name"], "title": st["title"], "from": "web", "about": st.get("about"), "fields": [[k, v] for k, v in st["fields"].items()]}]}, {})
             x.update(names=list(dict.fromkeys(str(n).strip()[:80] for n in st["names"][:MAX_ROWS])), listed=st["listed"] is True)
+            for n, more in st["also"].items() if isinstance(st.get("also"), dict) else ():
+                for v in more[:5] if n in x["names"] else ():
+                    alias(x, n, v)
             for n in x["names"]:
                 for f in x["fields"]:
                     for v, url, kind in ((st["rows"].get(n) or {}).get(f) or [])[:40]:
