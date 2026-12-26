@@ -2778,6 +2778,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             self.save()
         mark = lambda: [(len(st["names"]), st["at"], st["done"]) for st in c.get("data") or []]
         was = mark()
+        self.seed_names()
         while todo := [st for st in c.get("data") or [] if not st["done"]]:   # 每一組輪流查一批：額度不夠時，每一組都有一些查好的
             for st in todo:
                 if st["from"] != "table" and (self.stop_flag.is_set() or not self.spare()):
@@ -2823,8 +2824,12 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         self.set_phase("看看需要先準備哪些資料…", ai)
         have = c.get("data") or []
         files = "\n".join([*(f"- 表格「{n}」：{len(r)} 列，欄位 {'、'.join(r[0])[:300]}" for n, _, r in tables), *(f"- 文字「{n}」：{len(t):,} 字" for n, t in texts.items())])
+        told = "\n".join(f"- {q['q']}\n  使用者：{a}" for q, a in zip(self.data["questions"], self.data["answers"]) if a)
         r = self.ccall(ai, "你負責判斷做這個程式之前要先準備哪些資料。使用繁體中文。", f"""# 使用者的問題
 {self.data['topic'][:4000]}
+
+# 使用者回答過的（跟最終答案不同時，以使用者說的為準）
+{told[:6000] or '（沒有）'}
 
 # 最終答案
 {self.data['final']['text'][:6000]}
@@ -2836,24 +2841,29 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 # 已經準備好的（不要重複）
 {'、'.join(f"{x['name']}（{x['title']}）" for x in have) or '（沒有）'}
 
+先看使用者的話，決定 recheck：附加檔案的內容能不能直接用。使用者說要重新查、只當線索或參考、不要看或不要用裡面的數據，就寫 true，這時每一組都用 "web"，file 寫名稱要從哪個文字檔列出，about 不能寫成「以附加檔案為準」；沒有這樣說才寫 false。
 只有成品要放「很多筆同類的真實資料」（例如圖鑑、清單、商品、規格，10 筆以上）才需要準備。一般的程式、修改、介紹頁不需要：sets 給空陣列。
-- from："table" = 直接用附加的表格，全部的列都會放進去；"text" = 從附加的文字整理出來；"web" = 上網查。file 照上面的名稱寫，web 不用寫。
+- from："table" = 直接用附加的表格，全部的列都會放進去；"text" = 從附加的文字整理出來；"web" = 上網查。file 照上面的名稱寫；"web" 只有名稱要從附加的文字檔列出時才寫。
 - name：英文小寫代號。title：中文名稱。about：要收集的範圍、哪個版本或地區、排除什麼，寫清楚。
 - fields：每一筆要查的欄位 [英文小寫代號, 中文名稱]，名稱不用列，最多 {bulk.MAX_FIELDS} 個，只列查得到、使用者真的要的。最多 {bulk.MAX_SETS} 組。
 - official：這個主題的官方網站網域，不確定就空的。
 - site：成品是不是用瀏覽器打開的網頁。
 只輸出 JSON：
 ```json
-{{"site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]]}}]}}
+{{"recheck": false, "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]]}}]}}
 ```""", model_override=model, max_tokens=2500, timeout=180, effort="low")
         j = split_json(r["text"])[1]
+        if j.get("recheck") is True:   # 使用者要重新查證：不管 AI 怎麼分，附加檔都不能直接當資料
+            for x in j.get("sets") if isinstance(j.get("sets"), list) else []:
+                if isinstance(x, dict):
+                    x["from"] = "web"
         new = [x for x in bulk.clean_plan(j, {**{n: "table" for n, _, _ in tables}, **{n: "text" for n in texts}}) if x["name"] not in {y["name"] for y in have}]
         if not have:
             c["data_site"] = j.get("site") is not False
         c["data"] = [*have, *new][:bulk.MAX_SETS]
         if new:
             self.add(agent="system", kind="note", body="📚 寫程式之前，App 會先準備這些資料：\n" + "\n".join(
-                f"- {x['title']}：" + {"web": f"上網查，每一筆查 {len(x['fields'])} 個欄位", "text": f"從「{x['file']}」整理", "table": f"直接用「{x['file']}」全部的列"}[x["from"]] for x in new)
+                f"- {x['title']}：" + {"web": f"上網查，每一筆查 {len(x['fields'])} 個欄位" + (f"（「{x['file']}」只用來列名稱，內容全部重新查）" if x["file"] else ""), "text": f"從「{x['file']}」整理", "table": f"直接用「{x['file']}」全部的列"}[x["from"]] for x in new)
                 + ("\n上網查的資料會逐格算可信度，不到 " + f"{bulk.PASS}% 的不會放進去。筆數多時很花額度，隨時可以按停止，做好的會留著。" if any(x["from"] == "web" for x in new) else ""))
 
     def fan(self, jobs, web=True):
@@ -2913,11 +2923,45 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
     def fill_table(self, st):
         st["done"] = True   # 內容在 put_data 直接從檔案讀，不存進紀錄
 
+    def parts_of(self, file):
+        """附加的長文字切成一段一段。前後段重疊一點，剛好切在一筆中間也看得到。"""
+        text = self.given()[1].get(file) or ""
+        return [text[i:i + bulk.CHUNK] for i in range(0, max(1, len(text) - 600), bulk.CHUNK - 600)] if text else []
+
+    def seed_names(self):
+        """使用者要重新查證的附加檔：只拿來列名稱，每一段問一次、所有組一起列。列完把 file 清掉，內容由 fill_web 上網查。"""
+        while todo := [st for st in self.data["code"].get("data") or [] if st["from"] == "web" and st["file"] and not st["done"]]:
+            file, at = todo[0]["file"], todo[0].get("seed", 0)
+            sets, parts, on = [st for st in todo if st["file"] == file and st.get("seed", 0) == at], self.parts_of(file), self.spare()
+            if at >= len(parts):
+                for st in sets:
+                    st["file"] = ""
+                continue
+            if self.stop_flag.is_set() or not on:
+                return
+            now = parts[at:at + len(on)]
+            self.set_phase(f"從「{file}」列出名稱：第 {at + 1}～{at + len(now)} 段，共 {len(parts)} 段…", ",".join(on[:len(now)]))
+            kinds = "\n".join(f"- {st['name']}：{st['title']}" for st in sets)
+            got = self.fan([(ai, f"""從下面這段文字列出這幾種東西的名稱。只要名稱，照抄原文；沒有就給空陣列。
+{kinds}
+```json
+{json.dumps({st["name"]: ["名稱"] for st in sets}, ensure_ascii=False)}
+```
+# 文字
+{part}""") for ai, part in zip(on, now)], web=False)
+            for part, j in zip(now, got):
+                for st in sets:
+                    names = (j or {}).get(st["name"])
+                    self.add_names(st, [n for n in names if isinstance(n, str) and bulk.key(n) in bulk.key(part)] if isinstance(names, list) else [])
+            if None in got:
+                self.add(agent="system", kind="note", body=f"⚠️ 「{file}」第 {at + 1}～{at + len(now)} 段的名稱沒有全部列出來，漏掉的會改用上網列。")
+            for st in sets:
+                st["seed"] = at + len(now)
+            self.save()
+
     def fill_text(self, st):
         """從使用者附的長文字整理：App 切成一段一段，全部讀完。"""
-        text = self.given()[1].get(st["file"]) or ""
-        step = bulk.CHUNK - 600   # 前後段重疊一點，剛好切在一筆中間也看得到
-        parts = [text[i:i + bulk.CHUNK] for i in range(0, max(1, len(text) - 600), step)]
+        parts = self.parts_of(st["file"])
         cols = "、".join(f"{k}（{v}）" for k, v in st["fields"].items())
         if st["at"] < len(parts):
             on, now = self.spare(), parts[st["at"]:]
@@ -5105,9 +5149,21 @@ def say(user, sid, text, items=None, folder=""):
 
 
 def add_quota(user, sid, ai, pct, tok):
-    """AI 工作途中，使用者替一個 AI 加額度；已經退出的會回來，輪到它時就會發言或審查。"""
+    """AI 工作途中或等使用者回答時，替一個 AI 加額度；已經退出的會回來，輪到它時就會發言或審查。"""
     s = _running.get(sid)
-    if not s or getattr(s, "closing", False) or s.stop_flag.is_set() or s.data["stage"] not in ("debate", "coding"):
+    if not s:
+        return _add_waiting(user, sid, ai, pct, tok)
+    _add_quota(s, ai, pct, tok)
+
+
+@_one_at_a_time   # 沒有 AI 在跑：不能跟「送出回答」同時改同一份紀錄
+def _add_waiting(user, sid, ai, pct, tok):
+    s = _session(user, sid)
+    _add_quota(s if s.data["stage"] == "awaiting_user" else None, ai, pct, tok)
+
+
+def _add_quota(s, ai, pct, tok):
+    if not s or getattr(s, "closing", False) or s.stop_flag.is_set() or s.data["stage"] not in ("analysis", "awaiting_user", "debate", "coding"):
         raise ValueError("現在加不了額度：AI 還沒開始討論，或已經停下來了。停下來之後，按「繼續討論」就能加")
     d, name, coding = s.data, s.name(ai), s.data["stage"] == "coding"
     pct, tok = _num(pct, 0, 100, 0), int(_num(tok, 0, 1_000_000, 0))

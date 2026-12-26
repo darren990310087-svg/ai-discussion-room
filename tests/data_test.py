@@ -142,4 +142,18 @@ while (i6 in e._running or i6 in e._settling) and time.time() < wait0: time.slee
 d6 = storage.load_debate("v", i6); assert not d6["error"] and all(len(x["rows"]) >= got[x["name"]] for x in d6["code"]["data"]) and "aa0號" in data("aa", F6)["rows"][0]["name"], d6["error"]
 for bad in (None, {}, {"at": 1, "sets": [1]}, {"at": "x", "sets": kept}, {"at": 1, "sets": [{**kept[0], "name": "../x"}]}, {"at": 1, "sets": [{**kept[0], "rows": []}]}): assert bulk.saved(bad) is None, bad
 print("PASS import, reuse")
+# 10 使用者說附加檔要重新查證：舊檔只列名稱，數值全部上網查；AI 還是寫 text 也不行；使用者的回答要看得到
+F7 = os.path.join(T, "p7"); os.mkdir(F7); note = os.path.join(T, "舊圖鑑.txt"); open(note, "w", encoding="utf-8").write("頭盔 防禦 999 套裝 舊的。" + "填充文字。" * 9000 + "靴子 防禦 888 套裝 舊的。")
+plan.update(recheck=True, sets=[P(name="armor", title="護甲", **{"from": "text"}, file="舊圖鑑.txt", fields=[["def", "防禦"], ["set", "套裝"]])]); web[O] = "官方 頭盔 防禦 50 套裝 狼群。 靴子 防禦 10 套裝 熊王"
+def re_do(ai, system, prompt, cfg, **k):
+    if "列出這幾種東西的名稱" not in prompt: return fake(ai, system, prompt, cfg, **k)
+    calls.append(("seed", ai, k.get("web"), prompt, system)); return {"text": J({"armor": [n for n in ("頭盔", "靴子") if n in prompt] + ["編的"]}), "in": 1, "out": 1, "cost": 0}
+providers.call = re_do; U = {**U, "sub": "t"}; was_plan = e.Session.plan_data
+def told(s, *a): s.data.update(questions=[{"q": "資料從哪來？"}, {"q": "空的？"}], answers=["原檔可以當線索，但每一項都要重新查證", ""]); return was_plan(s, *a)
+e.Session.plan_data = told; d = wait(go(F7, files=e.load_attachments([{"path": note}], "t"))); e.Session.plan_data = was_plan
+ask = next(x[3] for x in calls if x[0] == "plan"); assert "每一項都要重新查證" in ask and "空的？" not in ask
+[st] = d["code"]["data"]; assert not d["error"] and st["from"] == "web" and st["file"] == "" and st["names"][:2] == ["頭盔", "靴子"] and "編的" not in st["names"], (d["error"], st)
+assert sum(x[0] == "seed" for x in calls) == 2 and not any(x[0] == "text" for x in calls) and not any("999" in x[3] or "888" in x[3] for x in calls if x[0] in ("fill", "again", "official", "audit"))
+got = {x["name"]: x for x in data("armor", F7)["rows"]}; assert got["頭盔"]["def"] == "50" and "999" not in json.dumps(got) and "888" not in json.dumps(got) and any("內容全部重新查" in x["body"] for x in d["messages"]), got
+print("PASS attached file rechecked")
 print("ALL OK")

@@ -667,7 +667,13 @@ def call_copilot(system, prompt, cfg, timeout=420, web=False, cancel=None):
     if cfg.get("copilot_cli_model"):
         args.append("--model=" + cfg["copilot_cli_model"])
     try:
-        r = _exec(args, cancel, timeout, input=_wrap(system, prompt), cwd=work)
+        end = time.time() + timeout
+        for _ in range(2):   # 連 GitHub 要模型清單就斷線：題目還沒送出去、沒有用到額度，再試一次
+            r = _exec(args, cancel, max(1, end - time.time()), input=_wrap(system, prompt), cwd=work)
+            if not (r.returncode and "retrieve the list of available models" in _short_err(r)):
+                break
+        else:
+            raise LostError("連不上 GitHub Copilot（試了 2 次），可能是網路或 GitHub 暫時不穩")
         try:
             with open(usage, encoding="utf-8") as f:
                 u = json.load(f).get("tokenDetails") or {}

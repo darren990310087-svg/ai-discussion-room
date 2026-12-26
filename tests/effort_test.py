@@ -64,4 +64,11 @@ for fn in (p.call_mistral, p.call_copilot):
         try: run(fn, {}, **kw)
         except p.ProviderError as e: assert want in str(e), e
         else: raise AssertionError((fn, kw))
+# 連不上 GitHub 要模型清單：再試一次就好了照常回答；兩次都不行算暫時斷線，其他 AI 才能繼續
+def cut(n): p._exec = lambda a, *x, **k: tries.append(1) or types.SimpleNamespace(stdout="" if len(tries) <= n else "答案", stderr="Error: Model catalog request timed out after 30000ms\n\nCopilot could not connect to the Copilot API to retrieve the list of available models.\n" + "x" * 250 if len(tries) <= n else "", returncode=int(len(tries) <= n)); return p.call_copilot("s", "q", {})
+tries = []; assert cut(1)["text"] == "答案" and len(tries) == 2
+tries = []
+try: cut(9)
+except p.LostError as e: assert "連不上" in str(e) and len(tries) == 2
+else: raise AssertionError("沒有報錯")
 print("PASS mistral copilot")

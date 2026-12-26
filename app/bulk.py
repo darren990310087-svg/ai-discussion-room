@@ -168,7 +168,7 @@ def clean_plan(j, files):
         if not fields and src != "table":
             continue
         used.add(name)
-        out.append({"name": name, "title": str(x.get("title") or name)[:40], "from": src, "file": file, "about": str(x.get("about") or "")[:400], "fields": fields,
+        out.append({"name": name, "title": str(x.get("title") or name)[:40], "from": src, "file": file if src != "web" or files.get(file) == "text" else "", "about": str(x.get("about") or "")[:400], "fields": fields,
                     "official": sites, "names": [], "listed": False, "rows": {}, "at": 0, "done": False})
     return out
 

@@ -969,7 +969,7 @@ function render(d) {
   // 目前真正在執行的 AI：用引擎記錄的 phase_ai；舊紀錄沒有這個欄位才從狀態文字猜
   const who = d.running && !d.phase_ai ? (d.phase.match(/Claude|ChatGPT|Gemini/) || [""])[0] : "";
   const speaking = !d.running || d.paused ? [] : Object.keys(AIS).filter((k) => (d.phase_ai ? d.phase_ai.split(",").includes(k) : AIS[k].name === who));
-  const canAdd = d.running && ["debate", "coding"].includes(d.stage) && d.quota?.caps && (d.quota.mode !== "percent" || Object.keys(d.quota.start || {}).length);
+  const canAdd = (d.running || waiting(d)) && ["analysis", "awaiting_user", "debate", "coding"].includes(d.stage) && d.quota?.caps && (d.quota.mode !== "percent" || Object.keys(d.quota.start || {}).length);
   const crew = d.participants.map((p) => { const u = d.usage[p.ai] || { in: 0, out: 0 }; const out = isOut(d, p.ai); return `<div class="mem ${speaking.includes(p.ai) ? "speaking" : ""}${out ? " out" : ""}"${out ? ` title="${esc(d.left[p.ai])}"` : ""}><div class="avatar ${p.ai}">${(AIS[p.ai] || LEGACY[p.ai] || { L: "?" }).L}</div><div><b>${esc(label(d, p.ai, d.stage === "coding"))}</b><small>${out ? "已退出 · " : ""}${fmt(u.in + u.out)} tokens${out ? "" : quotaShort(p.ai, d)}</small>${canAdd ? `<button type="button" class="btn ghost tiny" data-addq="${p.ai}" aria-label="替 ${esc(label(d, p.ai, false))} 加額度"${S.adding ? " disabled" : ""}>${S.adding === p.ai ? "加入中…" : "加額度"}</button>` : ""}</div></div>`; }).join("");
   if (S.crew !== crew) $("crew").innerHTML = S.crew = crew;   // 沒變就不重畫：剛好按下去時按鈕才不會被換掉
   const [sc, scText] = consensusScore(d); $("meterFill").style.width = sc + "%"; $("meterLabel").textContent = scText;
@@ -1036,6 +1036,7 @@ function render(d) {
   if (!isRsi && d.stage === "code_done" && !d.running && d.code?.status === "limit" && d.quota?.caps) html += extendCard(d, true);
   if (!isRsi && d.stage === "code_done" && !d.running) html += d.code?.doc ? "" : codeDoneCard(d);
   feed.innerHTML = html;
+  feed.querySelectorAll(".typing i").forEach((el) => { el.style.animationDelay = `-${Date.now() % 1200}ms`; });   // 重畫後接著原本的節奏閃，不會從頭來
   feed.querySelectorAll("[data-keep]").forEach((el) => { const v = keep[el.dataset.keep]; if (v != null) el[el.type === "checkbox" ? "checked" : "value"] = v; });
   feed.querySelectorAll("details[data-fold]").forEach((el) => { if (folds.has(el.dataset.fold)) el.open = true; });
   const box2 = feed.querySelector("[data-todo]"); if (box2 && todo !== undefined && !ended) box2.open = todo;   // 使用者自己收起或打開的要留著

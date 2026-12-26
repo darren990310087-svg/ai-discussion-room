@@ -307,7 +307,6 @@ code{padding:0 4px;border-radius:4px;background:var(--raised);font:.9em var(--mo
 .md pre code{padding:0;background:none}
 .typing{display:flex;align-items:center;gap:4px;min-height:32px}
 .typing i{width:6px;height:6px;border-radius:50%;background:var(--mark);animation:blink 1.2s infinite}
-.typing i:nth-child(2){animation-delay:.2s} .typing i:nth-child(3){animation-delay:.4s}
 
 /* 收合區塊（AI 之間的原文、程式變更）*/
 details summary{width:fit-content;list-style:none;display:flex;align-items:center;gap:4px;font-size:12px;color:var(--mute);cursor:pointer}
@@ -434,7 +433,7 @@ h4 small{margin-left:8px;font-weight:400;color:var(--mute)}
 @keyframes blink{50%{opacity:.25}}
 @keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
 @keyframes spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){*,::before,::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media (prefers-reduced-motion:reduce){*,::before,::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important} .typing i{animation-duration:1.2s!important;animation-iteration-count:infinite!important}}   /* 三個點只是變淡，不會動：照樣規律地閃 */
 @media (max-width:1140px){.hero{min-height:0}.hero::after{display:none}}
 @media (max-width:1040px){.stage{padding:16px}.sidebar{width:216px}}
 @media (max-width:760px){.code-form,.grid3,.grid3.prov{grid-template-columns:minmax(0,1fr)}}

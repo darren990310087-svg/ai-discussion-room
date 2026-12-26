@@ -41,6 +41,11 @@ try: e.add_quota(U, d["id"], "gpt", 5, 0); assert 0
 except ValueError as x: assert "繼續討論" in str(x)
 print("PASS bad input and finished talks refused")
 
+# 等使用者回答時也能加，回答完照新的上限跑
+i = go(FULL, {}, {})["id"]; d = storage.load_debate("topup", i); d.update(stage="awaiting_user", status="waiting", paused=True, final=None, questions=[{"q": "哪一種？", "options": []}], answers=[]); storage.save_debate("topup", d)
+e.add_quota(U, i, "gemini", 5, 0); d = storage.load_debate("topup", i); assert d["quota"]["caps"]["gemini"]["pct"] == 15 and d["stage"] == "awaiting_user" and d["paused"] and "加額度：+5%" in notes(d)
+e.answer(U, i, [], True); e.pause(i, False); d = wait(i); assert d["quota"]["caps"]["gemini"]["pct"] == 15 and d["status"] == "consensus", d["status"]; print("PASS add while waiting for answers")
+
 P = tempfile.mkdtemp(); open(os.path.join(P, "a.py"), "w").write("x = 0\n"); i = go(FULL, {}, {})["id"]
 def code(h): calls.clear(); got.clear(); hook.clear(); hook.update(h); e.start_coding(U, i, P, "gpt", 4, 100000, {a: {"pct": 10} for a in FULL}, {"pct": 12}); return wait(i)
 COST.update(gemini=11); d = code({("code", 2): ("gemini", 60, 0)}); r = [a for k, a in calls if k == "review"]
