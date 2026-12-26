@@ -55,8 +55,8 @@ i, F, d = code({"a.py": "L1\nL2\n", "b.py": "B"}, lambda cwd, ed: (wr(os.path.jo
 assert rd(F, "a.py") == "AI\nUSER\n" and rd(F, "b.py") == "B" and "沒有完全還原" in b and "a.py" in b and "b.py" not in b, b; print("PASS honest revert message")
 # 6. 有人還沒審就中斷：不算通過
 i, F, d = code({"a.py": "1"}, put("a.py", "x = 2\n"), lambda ai: (e.stop(H["sid"]), OK(ai))[1], ("claude", "gpt", "grok")); assert d["code"]["status"] == "stopped" and len(H["rev"]) == 1, d["code"]["status"]
-hit = e.Session.budget_hit; e.Session.budget_hit = lambda s, code=False: bool(code and len(H.get("rev") or []) >= 1)
-i, F, d = code({"a.py": "1"}, put("a.py", "x = 2\n"), OK, ("claude", "gpt", "grok")); e.Session.budget_hit = hit; assert d["code"]["status"] == "limit" and len(H["rev"]) == 1, d["code"]["status"]
+hit, able = e.Session.budget_hit, e.Session.able; e.Session.able = lambda s: []; e.Session.budget_hit = lambda s, code=False: bool(code and len(H.get("rev") or []) >= 1)
+i, F, d = code({"a.py": "1"}, put("a.py", "x = 2\n"), OK, ("claude", "gpt", "grok")); e.Session.budget_hit, e.Session.able = hit, able; assert d["code"]["status"] == "limit" and len(H["rev"]) == 1, d["code"]["status"]
 i, F, d = code({"a.py": "1"}, put("a.py", "x = 2\n"), OK, ("claude", "gpt", "grok")); assert d["code"]["status"] == "approved" and len(H["rev"]) == 2; print("PASS everyone reviews")
 # 7. 語法沒檢查到：審查的 AI 和使用者都要知道
 br = syntaxcheck._browser; syntaxcheck._browser = lambda: ""; i, F, d = code({"a.js": "1"}, put("a.js", "let a = ;(")); syntaxcheck._browser = br

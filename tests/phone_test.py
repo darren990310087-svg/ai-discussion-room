@@ -116,7 +116,7 @@ print("PASS folders and files")
 
 # 省流量：會壓縮，沒變就不重傳
 s, j, r = req("GET", D, token=T, **{"Accept-Encoding": "gzip"}); assert s == 200 and r.getheader("Content-Encoding") == "gzip" and j["topic"] and j["tag"]
-assert req("GET", f"{D}?tag={j['tag']}", token=T)[1] == {"same": True} and req("GET", f"{D}?tag=x", token=T)[1]["tag"] == j["tag"]; at = lambda: next(x["at"] for x in req("GET", "/api/debates", token=T)[1] if x["id"] == "a" * 12)
+assert req("GET", f"{D}?tag={j['tag']}", token=T)[1].keys() == {"same", "clock"} and abs(req("GET", D, token=T)[1]["clock"] - time.time()) < 5 and req("GET", f"{D}?tag=x", token=T)[1]["tag"] == j["tag"]; at = lambda: next(x["at"] for x in req("GET", "/api/debates", token=T)[1] if x["id"] == "a" * 12)
 a0 = at(); time.sleep(.03); x = storage.load_debate(U["sub"], "a" * 12); x["messages"].append({"agent": "claude", "kind": "note", "body": "新"}); storage.save_debate(U["sub"], x); assert at() > a0 and req("GET", f"{D}?tag={j['tag']}", token=T)[1]["messages"]   # 狀態沒變、只多一句話，另一台也要知道
 print("PASS less data")
 

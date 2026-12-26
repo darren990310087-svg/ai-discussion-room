@@ -17,10 +17,15 @@ MAX_TABLE = 100_000        # 使用者自己的表格最多幾列
 MAX_TEXT = 4_000_000       # 附加檔最多留幾個字
 PART = 600_000             # 太大的附加檔切成幾份存，一份最多幾個字（太大的檔案 AI 沒辦法指定要看哪幾行）
 KEY = re.compile(r"[a-z][a-z0-9_]{0,30}")
-# 每個證據的強度。可信度 = 這個說法的強度相乘 ÷（1 + 每個說法各自相乘的總和），所以看的是證據有多強，不是有幾個；同一個網站只算一次。
-# 官方只是比較強，不是一定對：別的證據夠強時可以贏過它。rules.py 的說明用同一套數字，要一起改
+# 每種證據一開始的強度 = 對的機會 ÷ 錯的機會。可信度 = 這個說法的強度相乘 ÷（1 + 每個說法各自相乘的總和）。
+# 收集資料時，網站的強度會照它跟別的來源實際比對的結果調整（grade）；討論時沒有那麼多資料可以比，用這裡的數字（rate）。
+# 官方只是一開始比較強，不是一定對：別的證據夠強，或比對後常常不一致，就會輸
 WEIGHT = {"official": 9, "web": 3, "given": 6, "maybe_official": 3.5, "maybe": 2, "weak": 1.2}
+SEEN = ("official", "web", "given")   # App 真的看到原文的；其他的是 AI 說的，不能拿來評網站可不可靠
 PASS = 80   # 可信度到幾 % 才放進網站
+PRIOR = 5   # 一開始的強度抵得過幾格實際比對：越小，越快照實際結果調整
+AUDIT = 5   # 只有一個來源的，每幾筆抽一筆去找別的來源比對
+SAID = {"官方": 9, "舊官方": 3, "實測": 6, "網站": 3, "憑記憶": 1.2}   # 討論時 AI 標的證據種類，rules.py 有說明
 
 
 # ---------- 很大的附加檔：整份存起來，AI 可以指定要看哪一段 ----------
@@ -188,47 +193,120 @@ def add(st, name, field, value, url, kind):
         ev.append([value, url[:300], kind])
 
 
-def score(ev):
-    """一格的全部證據 → [(內容, 可信度 %, [網址])]，最可信的在前面。"""
-    groups = []
+def _sides(ev):
+    """一格的證據照說法分開：[(內容, {來源: 種類}, [網址])]。同一個網站只算一次；長說明一字不差的是互相抄的，也只算一次。"""
+    out, copied = [], {}
     for value, url, kind in ev:
-        g = next((g for g in groups if same(g[0], value)), None)
+        g = next((g for g in out if same(g[0], value)), None)
         if not g:
-            g = [value, {}, []]
-            groups.append(g)
-        site = host(url) or kind   # 同一個網站說兩次還是一個證據，用比較強的那次
-        g[1][site] = max(g[1].get(site, 0), WEIGHT[kind])
+            g = (value, {}, [])
+            out.append(g)
+        site = host(url) or kind
+        if len(key(value)) >= 20:
+            site = copied.setdefault(key(value), site)
+        if WEIGHT[kind] > WEIGHT.get(g[1].get(site), 0):
+            g[1][site] = kind
         if url and url not in g[2]:
             g[2].append(url)
-    power = [math.prod(g[1].values()) for g in groups]
-    return sorted(((g[0], round(100 * p / (1 + sum(power))), g[2]) for g, p in zip(groups, power)), key=lambda x: -x[1])
+    return out
 
 
-def doubts(st, names):
-    """這些名稱裡，還沒有一個說法到得了 PASS 的格子 {名稱: [欄位]}。"""
+def _odds(sides, trust):
+    """每個說法的可信度（0～1）。trust：{來源: 對的機會}，只用在 App 真的在網頁上看到的。"""
+    power = [math.prod(trust[s] / (1 - trust[s]) if s in trust and k in SEEN else WEIGHT[k] for s, k in g[1].items()) for g in sides]
+    return [p / (1 + sum(power)) for p in power]
+
+
+def grade(st):
+    """整組資料一起算 → ({名稱: {欄位: [(內容, 可信度 %, [網址], 有幾個不同來源)]}}, {來源: (跟別的來源比對過幾格, 一致幾格)})。
+    來源可不可靠，看它跟別的來源比對的結果；沒有比對過的用一開始的強度。"""
+    cells = {(n, f): _sides(ev) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"]}
+    kinds = {s: k for sides in cells.values() for g in sides for s, k in g[1].items() if k in SEEN}
+    start = {s: WEIGHT[k] / (1 + WEIGHT[k]) for s, k in kinds.items()}
+    many = [sides for sides in cells.values() if len({s for g in sides for s, k in g[1].items() if k in SEEN}) > 1]
+    trust, met = dict(start), {}
+    for _ in range(5):   # 來源可靠度和說法可信度互相影響，算幾次就穩定
+        got = {s: [] for s in start}
+        for sides in many:
+            for g, p in zip(sides, _odds(sides, trust)):
+                for s, k in g[1].items():
+                    if k in SEEN:
+                        got[s].append(p)
+        trust = {s: (start[s] * PRIOR + sum(x)) / (PRIOR + len(x)) for s, x in got.items()}
     out = {}
+    for (n, f), sides in cells.items():
+        ranked = sorted(zip(_odds(sides, trust), sides), key=lambda x: -x[0])
+        out.setdefault(n, {})[f] = [(g[0], int(100 * p + .5), g[2], len(g[1])) for p, g in ranked]
+        if sides in many:
+            for i, (_, g) in enumerate(ranked):
+                for s, k in g[1].items():
+                    if k in SEEN:
+                        a, b = met.get(s, (0, 0))
+                        met[s] = a + 1, b + (not i)
+    return out, met
+
+
+def doubts(st, names, cells=None):
+    """這些名稱裡，還沒有一個說法到得了 PASS 的格子 {名稱: [欄位]}。"""
+    cells, out = cells or grade(st)[0], {}
     for n in names:
         for f in st["fields"]:
-            got = score((st["rows"].get(n) or {}).get(f) or [])
+            got = (cells.get(n) or {}).get(f)
             if not got or got[0][1] < PASS:
                 out.setdefault(n, []).append(f)
     return out
 
 
-def wrong_official(st, name, field):
+def saved(o):
+    """存下來或匯入的收集結果 → 檢查過的 {at, site, sets}；沒有內容就是 None。檔案可能是別人給的，格式不對的都不收。"""
+    out = []
+    try:
+        for st in o["sets"][:MAX_SETS]:
+            [x] = clean_plan({"official": [str(s) for s in st["official"]], "sets": [{"name": st["name"], "title": st["title"], "from": "web", "about": st.get("about"), "fields": [[k, v] for k, v in st["fields"].items()]}]}, {})
+            x.update(names=list(dict.fromkeys(str(n).strip()[:80] for n in st["names"][:MAX_ROWS])), listed=st["listed"] is True)
+            for n in x["names"]:
+                for f in x["fields"]:
+                    for v, url, kind in ((st["rows"].get(n) or {}).get(f) or [])[:40]:
+                        if kind in WEIGHT and isinstance(url, str) and (not url or host(url)):
+                            add(x, n, f, v, url, kind)
+            if x["rows"]:
+                out.append(x)
+        return {"at": min(max(float(o["at"]), 0), 4e9), "site": o.get("site") is not False, "sets": out} if out else None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def again(st):
+    """沿用以前收集的：已經沒有疑問的排前面、算查完了，剩下的再查。"""
+    todo = doubts(st, st["names"])
+    st["names"] = [n for n in st["names"] if n not in todo] + list(todo)
+    st["at"] = len(st["names"]) - len(todo)
+    st["done"] = st["listed"] and not todo
+
+
+def alone(st, names, cells=None):
+    """這些名稱裡，採用了但只有一個來源的格子 {名稱: [欄位]}：這個來源寫錯的話，看不出來。"""
+    cells, out = cells or grade(st)[0], {}
+    for n in names:
+        for f, got in (cells.get(n) or {}).items():
+            if len(got) == 1 and got[0][1] >= PASS and got[0][3] == 1:
+                out.setdefault(n, []).append(f)
+    return out
+
+
+def wrong_official(st, name, field, got):
     """採用的說法跟官方不同 → 官方寫的內容。"""
-    ev = (st["rows"].get(name) or {}).get(field) or []
-    got = score(ev)
-    return next((v for v, _, kind in ev if kind == "official" and got[0][1] >= PASS and not same(v, got[0][0])), "")
+    return next((v for v, _, kind in (st["rows"].get(name) or {}).get(field) or [] if kind == "official" and got[0][1] >= PASS and not same(v, got[0][0])), "")
 
 
 def table(st):
     """一組收集來的資料 → 網站用的每一列。可信度不到 PASS 的格子留空，欄位名稱放在 _unsure。"""
-    out = []
+    out, cells = [], grade(st)[0]
     for name in st["names"]:
-        row, got = {"name": name}, {f: score(ev) for f, ev in (st["rows"].get(name) or {}).items()}
-        ok = {f: got[f][0] for f in st["fields"] if got.get(f) and got[f][0][1] >= PASS}
-        row.update({f: ok[f][0] if f in ok else "" for f in st["fields"]})
+        ok = {f: got[0] for f, got in (cells.get(name) or {}).items() if got[0][1] >= PASS}
+        if not ok and st["from"] == "web":   # 只有名稱、什麼都還沒查到：不放進網站
+            continue
+        row = {"name": name, **{f: ok[f][0] if f in ok else "" for f in st["fields"]}}
         row["_source"] = next((v[2][0] for v in ok.values() if v[2]), "")
         row["_trust"] = min((v[1] for v in ok.values()), default=0)
         row["_unsure"] = [f for f in st["fields"] if f not in ok]
@@ -253,12 +331,13 @@ def report(folder, sets):
     safe = lambda v: "'" + v if re.match(r"[=@\t\r]|[+-](?!\d)", v) else v   # 網頁來的文字不能變成 Excel 公式
     w.writerow(["資料", "名稱", "欄位", "內容", "可信度", "結果", "來源", "其他說法"])
     for st in sets:
+        cells = grade(st)[0] if st["from"] != "table" else {}
         for name in st["names"] if st["from"] != "table" else []:
             for f, title in st["fields"].items():
-                got = score((st["rows"].get(name) or {}).get(f) or [])
-                v, p, urls = got[0] if got else ("", 0, [])
-                how = "沒有查到" if not got else "未確認，沒有放進網站" if p < PASS else "採用，但官方寫的不同，官方可能有誤" if wrong_official(st, name, f) else "採用"
-                w.writerow([safe(x) for x in (st["title"], name, title, v, f"{p}%", how, " ".join(urls), "；".join(f"{a}（{b}%）{' '.join(c)}" for a, b, c in got[1:]))])
+                got = (cells.get(name) or {}).get(f) or []
+                v, p, urls, n = got[0] if got else ("", 0, [], 0)
+                how = "沒有查到" if not got else "未確認，沒有放進網站" if p < PASS else "採用，但官方寫的不同，官方可能有誤" if wrong_official(st, name, f, got) else "採用，比對過不同來源" if n > 1 else "採用，但只有一個來源"
+                w.writerow([safe(x) for x in (st["title"], name, title, v, f"{p}%", how, " ".join(urls), "；".join(f"{a}（{b}%）{' '.join(c)}" for a, b, c, _ in got[1:]))])
     rel = os.path.join(DIR, "核對結果.csv")
     return rel if _put(os.path.join(folder, rel), out.getvalue().encode("utf-8-sig", "replace")) else ""
 
@@ -278,6 +357,30 @@ def _put(path, data):
 
 
 def count(st):
-    """→ (採用幾格、沒有採用幾格、採用但官方寫的不同幾格)。"""
-    all_, bad = len(st["names"]) * len(st["fields"]), sum(len(f) for f in doubts(st, st["names"]).values())
-    return all_ - bad, bad, sum(bool(wrong_official(st, n, f)) for n in st["names"] for f in st["fields"])
+    """→ (採用幾格、其中只有一個來源的幾格、沒有採用幾格、採用但官方寫的不同幾格、[(網站, 比對過幾格, 一致幾格)])。"""
+    cells, met = grade(st)
+    size = lambda d: sum(map(len, d.values()))
+    bad = size(doubts(st, st["names"], cells))
+    return (len(st["names"]) * len(st["fields"]) - bad, size(alone(st, st["names"], cells)), bad, sum(bool(wrong_official(st, n, f, got)) for n, x in cells.items() for f, got in x.items()),
+            sorted(((s, *x) for s, x in met.items() if "." in s), key=lambda x: (not is_official("https://" + x[0], st["official"]), -x[1]))[:3])
+
+
+# ---------- 討論時的可信度 ----------
+_ONE = rf"(?:{'|'.join(sorted(SAID, key=len, reverse=True))})(?:[ :：]*[\w.-]+\.[a-zA-Z]{{2,}})?"
+_MARK = re.compile(rf"\[\[\s*({_ONE}(?:\s*[、,，|｜]\s*{_ONE})*)\s*\]\]")
+
+
+def rate(text):
+    """AI 只標有哪些證據：[[官方 a.com、網站 b.net｜網站 c.org]]（｜後面是別的說法的證據），百分比由 App 算好換上去。"""
+    def one(m):
+        sides = []
+        for part in re.split(r"[|｜]", m[1]):
+            ev = {}
+            for i, x in enumerate(re.split(r"[、,，]", part)):
+                kind = next(k for k in sorted(SAID, key=len, reverse=True) if x.strip().startswith(k))
+                site = x.strip()[len(kind):].strip(" :：").lower().removeprefix("www.") or (f"#{i}" if kind == "實測" else kind)   # 沒寫是哪個網站：不知道是不是同一個，只算一次
+                ev[site] = max(ev.get(site, 0), SAID[kind])
+            sides.append(math.prod(ev.values()))
+        parts = re.split(r"\s*[|｜]\s*", m[1])
+        return f"（可信度 {int(100 * sides[0] / (1 + sum(sides)) + .5)}%，依據：{parts[0]}" + (f"；別的說法的依據：{'／'.join(parts[1:])}" if parts[1:] else "") + "）"
+    return _MARK.sub(one, text)

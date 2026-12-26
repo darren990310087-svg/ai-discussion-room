@@ -31,7 +31,7 @@ U = {"sub": "t", "email": "", "name": "t", "picture": ""}; providers.configured 
 calls, probs, looks = [], [["index.html：讀不到 a.png"], []], [False, True]
 def check(folder, todo, shots, alone=True):
     assert alone; open(os.path.join(shots, "1.png"), "wb").write(b"x"); return (probs.pop(0) if probs else []), ["按「甲」沒有看到反應"], []
-s.check = check
+real, s.check = s.check, check
 def fake(ai, system, prompt, cfg, **k):
     ph = "look" if "看做好的網站畫面" in system else "write" if "實際修改" in system else "review"; calls.append((ph, ai, prompt, k.get("tools")))
     ok = looks.pop(0) if ph == "look" else True
@@ -45,4 +45,22 @@ d = run(("claude", "gpt"), "gpt"); seq = [c[0] for c in calls]
 assert d["code"]["status"] == "approved" and seq == ["write", "write", "review", "look", "write", "review", "look"], (d["code"]["status"], seq, d["error"])
 assert "讀不到 a.png" in calls[1][2] and "標題被切掉" in calls[4][2] and calls[3][3] == "read" and "沒有看到反應" in calls[3][2]
 calls.clear(); probs[:] = [["一直壞"]] * 9; d = run(("gemini", "gpt"), "gpt"); assert d["code"]["status"] == "limit" and not any(c[0] in ("look", "review") for c in calls) and len(calls) <= 9, (d["code"]["status"], [c[0] for c in calls]); print("PASS fixed before review")
+# 寫的人沒額度修了：別人還是要看過，但有錯不能算通過
+calls.clear(); probs[:] = [["一直壞"]] * 9
+def costly(ai, *a, **k): r = fake(ai, *a, **k); return {**r, "in": 900000 if ai == "gpt" else 1}
+providers.call = costly; d = run(("gemini", "gpt"), "gpt"); assert [c[0] for c in calls] == ["write", "review"] and d["code"]["status"] == "limit", ([c[0] for c in calls], d["code"]["status"])
+probs[:] = []; calls.clear(); d = run(("gemini", "gpt"), "gpt"); assert [c[0] for c in calls] == ["write", "review"] and d["code"]["status"] == "approved" and not d.get("limit_reason"), (calls, d["code"]["status"]); print("PASS reviewed even when writer is out")
+# 按鈕會捲動畫面：拍到的圖不能變成一片空白
+real(site("jump", index_html=HEAD + "<h1>會捲動的網站內容</h1>" + "<p>一段文字</p>" * 20 + '<button onclick="document.querySelector(`h1`).scrollIntoView();this.textContent=1">捲</button>'), ["index.html"], shots); assert os.path.getsize(os.path.join(shots, "1.png")) > 9000, os.path.getsize(os.path.join(shots, "1.png"))
+# 只有放到網路上才讀的檔案不是錯；一定會讀的還是要抓
+G = 'if(/^http/.test(location.protocol)){const s=document.createElement("script");s.src="data.js";document.head.append(s);fetch("up.json").catch(()=>{})}'
+g = site("guard", index_html=HEAD + "<h1>內容正常的網站</h1><script src='a.js'></script><img src='no.png'>", a_js=G); got, maybe, _ = real(g, ["index.html"], shots)
+assert got == ["index.html：讀不到 no.png"] and "data.js" in "".join(maybe) and "up.json" in "".join(maybe), (got, maybe)
+# 合成單一檔案：真的打開沒有錯；放不進去的寧可不合成；不能把資料夾外的檔案包進去
+one = site("one", index_html='<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="a.css"><script defer src="b.js"></script></head><body><!-- <script src="gone.js"></script> --><h1 id="t">x</h1><img src="p.svg"><script src="d.js"></script></body></html>', a_css="h1{color:red;background:url(p.svg)}", d_js='window.D="</script><!-- 甲"', b_js='document.getElementById("t").textContent=window.D+"到了"', p_svg='<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>')
+t = s.single(one, "index.html"); assert t and "data:image/svg+xml;base64," in t and 'src="d.js"' not in t and t.index("getElementById") > t.index("window.D=")
+solo = site("solo", index_html=t); assert real(solo, ["index.html"], shots)[0] == [], real(solo, ["index.html"], shots)
+f, _ = e.site_file(one); assert f.endswith(e.ONE_FILE) and open(os.path.join(one, f), encoding="utf-8").read() == t and s.pages(one, ["index.html"])[0] == ["index.html"]
+open(os.path.join(T, "secret.css"), "w").write("x"); assert s.single(site("esc", index_html=HEAD + '<link rel="stylesheet" href="../secret.css">'), "index.html") is None
+assert s.single(site("dyn", index_html=HEAD + '<script>new Image().src="k.png"</script>', k_png="x"), "index.html") is None and s.single(site("mod", index_html=HEAD + '<script type="module">1</script>'), "index.html") is None and e.site_file(site("two", index_html=HEAD, b_html=HEAD))[0] == "index.html"; print("PASS single file")
 srv.shutdown(); print("ALL OK")

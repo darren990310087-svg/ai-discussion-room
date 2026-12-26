@@ -8,15 +8,31 @@ providers.configured = lambda *a: True; providers.quota_left = lambda *a, **k: N
 
 # 1 可信度：看證據強弱，同一個網站只算一次，官方贏不過夠強的反證
 O, A, B = "https://www.game.com/w", "https://a.org/w", "https://b.net/w"
-S = lambda *ev: [(v, p) for v, p, _ in bulk.score([list(x) for x in ev])]
-assert S(("120", O, "official")) == [("120", 90)] and S(("120", A, "web")) == [("120", 75)] and S(("120", A, "web"), ("120", B, "web")) == [("120", 90)]
+def S(*ev):
+    st = {"fields": {"x": "x"}, "names": ["n"], "rows": {"n": {"x": [list(x) for x in ev]}}, "official": []}
+    return [(v, p) for v, p, *_ in bulk.grade(st)[0]["n"]["x"]]
+top = lambda *ev: S(*ev)[0]
+assert S(("120", O, "official")) == [("120", 90)] and S(("120", A, "web")) == [("120", 75)] and top(("120", A, "web"), ("120", B, "web"))[1] >= 90
 assert S(("120", A, "web"), ("120", A + "/2", "web")) == [("120", 75)], "同一個網站算了兩次"
-assert S(("120", O, "official"), ("150", A, "web")) == [("120", 69), ("150", 23)]
-assert S(("120", O, "official"), ("150", A, "web"), ("150", B, "web"), ("150", "", "given")) == [("150", 84), ("120", 14)]
+assert top(("120", O, "official"), ("150", A, "web"))[1] < 80
+v, p = top(("120", O, "official"), ("150", A, "web"), ("150", B, "web"), ("150", "", "given")); assert v == "150" and p >= 80, (v, p)   # 官方輸給夠強的反證
+long = "造成 120 點火焰傷害，並且讓敵人持續燃燒五秒鐘的時間"; assert S((long, A, "web"), (long, B, "web")) == [(long, 75)], "一字不差的長說明是抄的"
 assert not bulk.is_official("https://notgame.com/x", ["game.com"]) and bulk.is_official("https://wiki.game.com/x", ["game.com"])
-st = {"name": "w", "title": "武器", "from": "web", "fields": {"atk": "攻擊"}, "names": ["甲"], "rows": {}, "official": []}
+st = {"name": "w", "title": "武器", "from": "web", "fields": {"atk": "攻擊"}, "names": ["甲"], "rows": {}, "official": ["game.com"]}
 for v, u, k in (("120", O, "official"), ("150", A, "web"), ("150", B, "web"), ("150", "", "given")): bulk.add(st, "甲", "atk", v, u, k)
-assert bulk.wrong_official(st, "甲", "atk") == "120" and bulk.count(st) == (1, 0, 1); bulk.add(st, "甲", "atk", "未確認", A, "web"); assert len(st["rows"]["甲"]["atk"]) == 4
+assert bulk.count(st)[:4] == (1, 0, 0, 1) and bulk.count(st)[4][0] == ("game.com", 1, 0), bulk.count(st); bulk.add(st, "甲", "atk", "未確認", A, "web"); assert len(st["rows"]["甲"]["atk"]) == 4
+# 強度照實際比對調整：跟別人常常不一致的官方，只有它一個來源的格子就不能再算數；一直都一致的會更可信
+def many(wrong):
+    st = {"fields": {"x": "x"}, "names": [f"n{k}" for k in range(31)], "rows": {}, "official": ["game.com"]}
+    for k in range(30):
+        bulk.add(st, f"n{k}", "x", str(100 + k), A, "web"); bulk.add(st, f"n{k}", "x", str(100 + k), B, "web"); bulk.add(st, f"n{k}", "x", str(900 + k if k < wrong else 100 + k), O, "official")
+    bulk.add(st, "n30", "x", "555", O, "official"); return st, bulk.grade(st)
+good, bad = many(0), many(15); assert good[1][0]["n30"]["x"][0][1] > 90 and bad[1][0]["n30"]["x"][0][1] < 80 and bad[1][1]["game.com"] == (30, 15) and "n30" in bulk.doubts(bad[0], ["n30"]), (good[1][0]["n30"], bad[1][0]["n30"], bad[1][1])
+# 討論：AI 只標證據，App 算
+r = bulk.rate("B [[網站 a.org、網站 b.net、實測｜官方 game.com]]；C [[網站 a.org、網站 www.a.org]]；D [[官方]]；code [[1, 2]] [[官方說]]")
+assert "可信度 84%" in r and "可信度 75%" in r and "可信度 90%" in r and "code [[1, 2]] [[官方說]]" in r and bulk.rate(r) == r, r
+import rules
+assert "[[" not in bulk.rate(rules.BUILTIN["資料比對審核規則"].split("例：B")[1]).replace("[[支持", ""), "規則裡的範例 App 要看得懂"
 near = bulk.near; page = "首頁 武器 烈焰步槍 攻擊力 1,250 暴擊 15% " + "x" * 2000 + " 寒冰弓 攻擊力 900"
 assert near(page, "烈焰步槍", "1250") and near(page, "烈焰步槍", "15%") and not near(page, "烈焰步槍", "900") and not near(page, "烈焰步槍", "125") and not near(page, "烈焰步槍", "5") and near(page, "寒冰弓", "900")
 assert bulk.same("1,250", "1250") and not bulk.same("120", "150") and bulk.same("造成 120 點火焰傷害並點燃敵人", "對敵人造成 120 點火焰傷害，會點燃") and not bulk.same("造成 120 點火焰傷害並點燃敵人", "造成 150 點火焰傷害並點燃敵人"); print("PASS trust percent")
@@ -45,13 +61,14 @@ story = os.path.join(T, "故事.txt"); open(story, "w", encoding="utf-8").write(
 web = {O: "官方 頭盔 防禦 50 套裝 狼群。 靴子 防禦 10 套裝 熊王", A: "頭盔 防禦 50 套裝 狼群。 靴子 防禦 12 套裝 熊王。 手套 防禦 77 套裝 鷹眼", B: "靴子 防禦 12 套裝 熊王"}
 websearch.open_pages = lambda urls: {u: (web[u] + " " + "字" * 600, "") if u in web else None for u in urls}
 def fake(ai, system, prompt, cfg, web=False, **k):
-    ph = "plan" if "要先準備哪些資料" in system else "names" if "找出全部的名稱" in prompt else "fill" if "收集和核對資料" in system and "要查：" in prompt else "official" if "先找官方的原始資料" in prompt else "again" if "只查這些欄位" in prompt else "text" if "收集和核對資料" in system else "write" if "實際修改" in system else "review"
+    ph = "plan" if "要先準備哪些資料" in system else "names" if "上網找出名稱" in prompt else "fill" if "收集和核對資料" in system and "要查：" in prompt else "audit" if "目前只有一個來源" in prompt else "official" if "先找官方的原始資料" in prompt else "again" if "只查這些欄位" in prompt else "text" if "收集和核對資料" in system else "write" if "實際修改" in system else "review"
     calls.append((ph, ai, bool(web), prompt, system))
     row = lambda n, u, d="", s="": {"name": n, "source": u, "def": d, "set": s}
     b = {"plan": lambda: J(plan), "names": lambda: J({"names": ["頭盔", "靴子", "手套", "頭 盔"], "done": True, "official": ["https://www.game.com"]}),
          "fill": lambda: J({"rows": [row("頭盔", O, "50", "狼群"), row("靴子", O, "10", "熊王"), row("手套", A, "99", "鷹眼"), row("不存在", O, "1", "1")]}),
          "again": lambda: J({"rows": [row("手套", "", "88", ""), row("靴子", A, "12", "熊王")]}),
          "official": lambda: J({"rows": [row("手套", B, "", ""), row("手套", "https://c.io/x", "", "鷹眼")]}),
+         "audit": lambda: J({"rows": [row("頭盔", A, "50", ""), row("靴子", A, "12", "熊王")] if "頭盔" in prompt.split("只查")[1] else [row("靴子", A, "12", "熊王")]}),
          "text": lambda: J({"rows": [{"name": n, "job": j} for n, j in (("阿明", "鐵匠"), ("小華", "醫生"), ("編的人", "國王")) if n in prompt] + ([{"name": "阿明", "job": "國王"}] if "阿明" in prompt else [])}),
          "write": lambda: "<<<FILE index.html>>>\n<!DOCTYPE html><title>x</title><p>網站內容</p>\n<<<END>>>\n<<<FILE app-data/armor.js>>>\n壞掉\n<<<END>>>\n好\n" + J({"add": [], "done": []}), "review": lambda: J({"approve": True, "issues": []})}[ph]()
     return {"text": b, "in": 1, "out": 1, "cost": 0}
@@ -67,14 +84,15 @@ def data(n, folder=F):
     return json.loads(t.split('"] = ', 1)[1].rstrip().rstrip(";"))
 m = data("mine"); assert len(m["rows"]) == 30000 and m["rows"][29999] == {"名稱": "武器29999", "攻擊": "29999", "說明": "好"} and m["rows"][7]["說明"] == '"引號",逗號\n換行</script>'
 a = {x["name"]: x for x in data("armor")["rows"]}; assert list(a) == ["頭盔", "靴子", "手套"], a
-assert a["頭盔"]["def"] == "50" and a["頭盔"]["_trust"] == 90 and a["頭盔"]["_source"] == O and not a["頭盔"]["_unsure"]
+assert a["頭盔"]["def"] == "50" and a["頭盔"]["_trust"] >= 80 and a["頭盔"]["_source"] == O and not a["頭盔"]["_unsure"]
 assert a["手套"]["def"] == "" and "def" in a["手套"]["_unsure"], a["手套"]   # 三種說法都沒有根據：不能放進網站
+aud = [c for c in calls if c[0] == "audit"]; assert aud and "game.com" in aud[0][3] and "50" not in aud[0][3].split("只有一個來源")[1], "抽查不能先告訴它答案"
 assert ("again" in [c[0] for c in calls]) and ("official" in [c[0] for c in calls]) and [c[1] for c in calls if c[0] in ("fill", "again")][:2] == ["gpt", "gemini"]
 again = next(c[3] for c in calls if c[0] == "again"); assert "99" not in again and "頭盔" not in again.split("只查這些欄位")[1]   # 不能先告訴第二個 AI 答案；沒疑問的不用再查
 l = {x["name"]: x["job"] for x in data("lore")["rows"]}; assert l["小華"] == "醫生" and "編的人" not in l and l["阿明"] == "鐵匠", l
 assert all(c[2] for c in calls if c[0] in ("names", "fill", "again", "official")) and not any(c[2] for c in calls if c[0] in ("text", "write", "review", "plan"))
 rev = [c for c in calls if c[0] == "review"][-1][3]; assert "不用審查" in rev and "武器25000" not in rev and "app-data/mine.js" in rev.replace("\\", "/") and len(rev) < 90000, len(rev)   # 附加檔本身約 7 萬字
-assert "window.APP_DATA" in next(c[3] for c in calls if c[0] == "write"); r = open(os.path.join(F, "app-data", "核對結果.csv"), encoding="utf-8-sig").read(); assert "未確認" in r and "90%" in r and "武器1" not in r
+assert "window.APP_DATA" in next(c[3] for c in calls if c[0] == "write"); r = open(os.path.join(F, "app-data", "核對結果.csv"), encoding="utf-8-sig").read(); assert "未確認" in r and "%" in r and "只有一個來源" in r and "武器1" not in r
 n = sum(c[0] == "text" for c in calls); assert n == 2, n; print("PASS whole run")
 assert bulk.report(F, [{"title": "=1+1", "name": "z", "from": "web", "names": ["甲"], "fields": {"a": "@x"}, "rows": {"甲": {"a": [["=cmd", A, "web"]]}}}]) and "'=cmd" in open(os.path.join(F, "app-data", "核對結果.csv"), encoding="utf-8-sig").read()
 # 5 沒開上網：不查，也要說；還原會把資料檔一起拿掉；刪掉紀錄時存的大檔案也刪掉
@@ -86,4 +104,42 @@ s = e.Session.from_data(U, storage.load_debate("t", i), storage.load_config()); 
 assert "武器29998" in e.read_project(s.where(), "?武器29998")[1] and "討論時可以搜尋" in s.background() and len(s.background()) < 90000
 c, bad = s.gate("gpt", J({"proposal": "x", "claims": [{"text": "t", "source": "武器.csv", "quote": "武器29998,29998"}, {"text": "u", "source": "武器.csv", "quote": "武器99999,99999"}]}), []); assert c[0]["ok"] and not c[1]["ok"], c
 assert not s.big_dir({"name": "x", "big": "..\\..\\.."}) and not s.big_dir({"name": "x", "big": "C:\\Windows"}) and "big" not in json.dumps(e.portable(s.data)["files"]); print("PASS big attachment")
+# 7 討論：AI 標的證據換成 App 算的百分比
+s.data["stage"] = "debate"; providers.call = lambda *a, **k: {"text": "A 是 5 [[官方 x.com｜網站 y.com]]", "in": 1, "out": 1, "cost": 0}
+assert "可信度 69%" in s.call("gpt", "", "")["text"]; print("PASS discussion percent")
+# 8 額度不夠：每一組都要有查好的，不能只列名稱；要留額度給寫的和審查的；同一個資料夾下次可以沿用
+F3 = os.path.join(T, "p3"); os.mkdir(F3); plan["sets"] = [P(name=n, title=n, fields=[["def", "防禦"]]) for n in ("aa", "bb", "cc")]; web[O] = " ".join(f"{s}{k}號 防禦 {k + 100}。" + "空" * 300 for s in ("aa", "bb", "cc") for k in range(200))
+def lots(ai, system, prompt, cfg, **k):
+    s = next((x for x in ("aa", "bb", "cc") if f"要收集：{x}" in prompt), "")
+    cost = 20000 if "收集和核對" in system else 1
+    if "上網找出名稱" in prompt:
+        n = prompt.split("已經有的：")[1].count("號"); t = J({"names": [f"{s}{i}號" for i in range(n, n + 30)], "done": False})
+    elif "收集和核對" in system:
+        import re; t = J({"rows": [{"name": f"{s}{i}號", "source": O, "def": str(int(i) + 100)} for i in dict.fromkeys(re.findall(s + r"(\d+)號", prompt))]})
+    else: return fake(ai, system, prompt, cfg, **k)
+    calls.append(("get", ai, s, prompt, system)); return {"text": t, "in": cost, "out": 0, "cost": 0}
+providers.call = lots; cap = {"token_budget": 400000, "files": [], "direct": {"kind": "code", "writer": "gpt", "rounds": 1, "caps": {a: {"tok": 400000} for a in ("gpt", "gemini")}}}
+i3 = go(F3, **cap); d = wait(i3); c = d["code"]; got = {x["name"]: len(x["rows"]) for x in c["data"]}
+assert c["status"] == "approved" and all(v >= 10 for v in got.values()) and not all(x["done"] for x in c["data"]), (c["status"], got, d["error"], c.get("by"))
+assert c["by"]["gpt"] <= 400000 * .3 + 60000 and c["by"]["gemini"] <= 400000 * .5 + 60000, c["by"]
+assert len(data("bb", F3)["rows"]) == got["bb"] and any("留給寫程式和審查" in x["body"] for x in d["messages"]) and "還在收集" in next(x[3] for x in calls if x[0] == "write")
+try: go(F3, **cap); raise SystemExit("沒有先問要不要沿用")
+except e.ReuseError as x: assert "aa" in str(x) and "筆" in str(x)
+i4 = go(F3, reuse=True, **cap); d2 = wait(i4); more = {x["name"]: len(x["rows"]) for x in d2["code"]["data"]}
+assert all(more[k] >= got[k] for k in got) and sum(more.values()) > sum(got.values()) and any("沿用" in x["body"] for x in d2["messages"]), (got, more)
+assert not any("要查：" in x[3] and "aa0號、" in x[3].split("要查：")[1] for x in calls if x[0] == "get"), "查好的又重查"
+F5 = os.path.join(T, "p5"); os.mkdir(F5); wait(go(F5, **cap)); os.remove(e._data_file("t", F5)); wait(go(F5, reuse=False, **cap)); print("PASS shared quota, reuse")
+# 9 下載 → 另一台電腦匯入 → 附加「以前的討論」：收集的資料一起帶過去，網址不會壞；別人改壞的檔案不收
+box = e.export(U, i3); V = {"sub": "v", "email": "", "name": "v", "picture": ""}; assert box["collected"]["sets"] and not box["code"]
+box["collected"]["sets"][0]["rows"]["aa0號"]["def"] = [["100", O + "?a=1&b=2", "official"], ["<b>", "javascript:x", "official"], ["7", O, "騙人的"]]
+pth = os.path.join(T, "box.json"); json.dump(box, open(pth, "w", encoding="utf-8"), ensure_ascii=False); assert e.import_file(V, pth) and not e.import_file(V, pth)
+kept = storage.load_debate("v", i3)["collected"]["sets"]; assert kept[0]["rows"]["aa0號"]["def"] == [["100", O + "?a=1&b=2", "official"]], kept[0]["rows"]["aa0號"]
+U, F6 = V, os.path.join(T, "p6"); os.mkdir(F6); old = e.load_attachments([{"debate": i3}], "v"); assert old[0]["debate"] == i3
+try: go(F6, **{**cap, "files": old}); raise SystemExit("附加的討論有資料，沒有問要不要沿用")
+except e.ReuseError: pass
+i6 = go(F6, reuse=True, **{**cap, "files": old}); wait0 = time.time() + 60
+while (i6 in e._running or i6 in e._settling) and time.time() < wait0: time.sleep(.02)
+d6 = storage.load_debate("v", i6); assert not d6["error"] and all(len(x["rows"]) >= got[x["name"]] for x in d6["code"]["data"]) and "aa0號" in data("aa", F6)["rows"][0]["name"], d6["error"]
+for bad in (None, {}, {"at": 1, "sets": [1]}, {"at": "x", "sets": kept}, {"at": 1, "sets": [{**kept[0], "name": "../x"}]}, {"at": 1, "sets": [{**kept[0], "rows": []}]}): assert bulk.saved(bad) is None, bad
+print("PASS import, reuse")
 print("ALL OK")

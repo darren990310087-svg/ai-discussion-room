@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>AI協作討論室</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="icon-256.png" sizes="256x256" type="image/png"><link rel="icon" href="icon-96.png" sizes="96x96" type="image/png"><link rel="icon" href="icon-48.png" sizes="48x48" type="image/png"><link rel="icon" href="icon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=84">
+<link rel="icon" href="icon-256.png" sizes="256x256" type="image/png"><link rel="icon" href="icon-96.png" sizes="96x96" type="image/png"><link rel="icon" href="icon-48.png" sizes="48x48" type="image/png"><link rel="icon" href="icon-32.png" sizes="32x32" type="image/png"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=85">
 </head>
 <body>
 <div id="bootSplash"><img src="icon.svg" alt=""><b>AI協作討論室</b><span>啟動中…</span></div>
@@ -38,7 +38,7 @@
               <div class="attach-menu hidden" id="attachMenu">
                 <button type="button" data-pick="files"><i class="am-ic" data-ic="file"></i><div><b>上傳檔案</b><small>文字、程式碼、Word、Excel、PowerPoint（可多選）</small></div></button>
                 <button type="button" data-pick="folder"><i class="am-ic" data-ic="folder"></i><div><b>附加專案資料夾</b><small>AI 會看整個專案，之後可以寫程式或做文件</small></div></button>
-                <button type="button" data-pick="debate"><i class="am-ic" data-ic="rules"></i><div><b>以前的討論</b><small>只給 AI 看重點和結論，不多花額度整理</small></div></button>
+                <button type="button" data-pick="debate"><i class="am-ic" data-ic="rules"></i><div><b>以前的討論</b><small>給 AI 看重點和結論；裡面收集過的資料，寫程式時可以沿用</small></div></button>
                 <div class="am-old hidden" id="oldList"></div>
               </div>
             </div>
@@ -197,7 +197,7 @@
     </div>
     <h4>寫程式 <small>每個 AI 的寫程式、文件上限，在主畫面的 AI 卡片上分開設定</small></h4>
     <div class="grid3">
-      <label>程式審查最多輪數 <input id="sReview" type="number" min="1" max="4"></label>
+      <label>程式審查最多輪數（上限 4） <input id="sReview" type="number" min="1" max="4"></label>
     </div>
     <h4>討論 <small>模型、額度和輪數，在開新問題的畫面調整</small></h4>
     <div class="grid3">
@@ -226,7 +226,7 @@
           <label class="rsi-src">要處理的討論 <select id="rsiSource"></select></label>
           <textarea id="rsiFocus" rows="2" maxlength="2000" placeholder="補充說明：最在意什麼、哪些不要動（可以不填）"></textarea>
           <div id="rsiCaps"></div>
-          <div class="row dev-row"><label>最多跑 <input id="rsiRounds" type="number" min="1" max="10" value="3"> 輪</label><span><button class="btn ghost tiny" id="rsiCheck" type="button" title="只對照現在的程式，列出哪些修好了、哪些還沒，不改程式">只清點</button> <button class="btn primary tiny" id="rsiStart" type="button">開始 RSI</button><button class="btn ghost tiny hidden" id="rsiPause" type="button">暫停</button> <button class="btn danger tiny hidden" id="rsiStop" type="button">停止</button></span></div>
+          <div class="row dev-row"><label>最多跑 <input id="rsiRounds" type="number" min="1" max="10" value="3"> 輪（上限 10）</label><span><button class="btn ghost tiny" id="rsiCheck" type="button" title="只對照現在的程式，列出哪些修好了、哪些還沒，不改程式">只清點</button> <button class="btn primary tiny" id="rsiStart" type="button">開始 RSI</button><button class="btn ghost tiny hidden" id="rsiPause" type="button">暫停</button> <button class="btn danger tiny hidden" id="rsiStop" type="button">停止</button></span></div>
           <label class="switch" title="關掉：留在原本的畫面，進度看下面這裡，或從左邊的歷史紀錄打開。執行到一半打開：馬上切過去"><input type="checkbox" id="rsiJump"><span></span>執行時自動切到討論畫面</label>
         <label class="switch" title="每一輪只討論要改什麼、怎麼改，不動手寫程式，也不跑自動測試。之後關掉這個開關再跑 RSI，會優先考慮討論過的"><input type="checkbox" id="rsiTalk"><span></span>跳過寫程式，只討論</label>
         <div id="rsiOut"></div>
@@ -267,6 +267,6 @@
 
 <input type="file" id="phoneFiles" class="hidden" multiple aria-label="選擇手機裡的檔案">
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script src="app.js?v=108"></script>
+<script src="app.js?v=112"></script>
 </body>
 </html>

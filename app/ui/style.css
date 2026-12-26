@@ -470,12 +470,16 @@ body:not(.remote) .phone-only,.remote .pc-only{display:none!important} #reBtn{ma
   .mode-row .seg{flex:1 1 100%;flex-wrap:wrap} .mode-row .seg label{flex:1 1 30%}
   .opt-group{gap:12px 16px;padding:12px} .og-num{flex-wrap:wrap} .og-hint{overflow-wrap:anywhere;min-width:0}
   .launch-foot{bottom:-12px} .launch-foot .btn{flex:1}
-  .arena{gap:8px} .arena-head{padding:12px}
-  .stepper{margin:4px 0 8px;gap:4px 10px}
-  .head-row{gap:8px}
-  .crew{flex-wrap:nowrap;overflow-x:auto;padding:4px 4px 8px;scrollbar-width:none} .mem{flex:none;max-width:200px}
-  .meter{min-width:0;flex-basis:100%}
-  .budget{flex-wrap:wrap;gap:4px 12px;padding:0 4px} #budgetText{flex:1 1 100%;order:1}
+  .arena{gap:6px} .arena-head{padding:8px 12px}
+  .topic-line{font-size:15px;line-height:20px}
+  .stepper{margin:0 0 4px;gap:0 8px;font-size:11px;line-height:16px}
+  .head-row{gap:4px}
+  .crew{flex-wrap:nowrap;overflow-x:auto;padding:4px;scrollbar-width:none} .mem{flex:none;align-items:center}
+  .mem .avatar{width:28px;height:28px} .mem small{margin:0;font-size:11px;white-space:nowrap} .mem b{font-size:12px}
+  .mem>div:last-child{display:grid;grid-template-columns:auto auto;column-gap:8px;align-items:center} .mem [data-addq]{grid-area:1/2/3/3;margin:0;min-height:32px;padding:0 8px}   /* 按鈕放旁邊，不另外占一行 */
+  .meter{min-width:0;flex-basis:100%;display:flex;align-items:center;gap:8px} .meter span{margin:0;font-size:11px} .meter-track{flex:1;height:12px}
+  .phase{font-size:11px;line-height:16px}
+  .budget{flex-wrap:wrap;gap:4px 12px;padding:0 4px} #budgetText{flex:1 1 100%;order:1;font-size:11px;white-space:nowrap;overflow-x:auto;scrollbar-width:none} .budget .btn{min-height:32px}
   .feed{padding:8px 4px 24px;gap:16px} .say-bar{padding:0;gap:8px}
   .note{padding-left:0} .msg{gap:8px} .msg>.avatar{width:28px;height:28px}
   .final{padding:32px 16px 20px} .card{padding:16px}

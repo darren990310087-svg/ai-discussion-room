@@ -225,9 +225,13 @@ class Handler(BaseHTTPRequestHandler):
             if d:
                 d = dict(engine.heal(user, d), running=did in engine._running, files=[])   # 畫面用不到附加檔內容，不要每次更新都傳
                 # 跟畫面手上的一樣就只回「沒變」：整份可能有幾百 KB，每 1.5 秒問一次，手機用行動網路時會吃掉很多流量
+                d.pop("collected", None)   # 收集的資料可能有好幾 MB，畫面用不到
+                if d.get("code"):
+                    d["code"] = {k: v for k, v in d["code"].items() if k != "data"}
                 raw = json.dumps(d, ensure_ascii=False).encode("utf-8", "replace")
                 tag = hashlib.sha1(raw).hexdigest()[:16]
-                return self._send(200, {"same": True} if q.get("tag") == [tag] else b'{"tag": "%s", ' % tag.encode() + raw[1:])
+                now = storage.now()   # 手機的時鐘跟這台電腦可能差幾秒：畫面算「已經多久」要用這台的
+                return self._send(200, {"same": True, "clock": now} if q.get("tag") == [tag] else b'{"tag": "%s", "clock": %f, ' % (tag.encode(), now) + raw[1:])
             return self._send(404, {"error": "not found"})
         if path == "/api/phone":
             return self._send(200, phone.status())
@@ -393,7 +397,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/debate/") and len(parts) == 5:
                 sid, act = parts[3], parts[4]
                 if act == "rerun":   # 用同樣的設定從頭開一場新的
-                    return self._send(200, {"id": engine.rerun(user, sid)})
+                    return self._send(200, {"id": engine.rerun(user, sid, body.get("reuse"))})
                 if act == "stop":
                     st = rsi.status()
                     rsi.stop() if st["on"] and st["sid"] == sid else engine.stop(sid, user)   # RSI 的討論：停的是整個 RSI，不是只停這一場又接著寫程式
@@ -419,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif act == "code":
                     engine.start_coding(user, sid, body.get("folder", ""), body.get("writer"),
                                         body.get("review_rounds"), body.get("budget"), body.get("caps"),
-                                        body.get("total"), bool(body.get("reload")))
+                                        body.get("total"), bool(body.get("reload")), reuse=body.get("reuse"))
                 elif act == "doc":   # 把結論做成簡報 / Word
                     engine.start_doc(user, sid, body.get("kinds"), body.get("roles"), body.get("caps"), body.get("rounds"), body.get("pages"))
                 elif act == "pick":   # 投票一直平手：使用者自己選一張
@@ -446,6 +450,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     return self._send(404, {"error": "not found"})
                 return self._send(200, {"ok": True})
+        except engine.ReuseError as e:
+            return self._send(409, {"error": str(e), "code": "reuse"})
         except engine.MismatchError as e:
             return self._send(409, {"error": str(e), "code": "mismatch", "files": e.files})
         except (ValueError, providers.ProviderError, RuntimeError) as e:

@@ -11,7 +11,7 @@
 - `office.py`：把內容、排版、圖片組成 PPT 和 Word 檔。PPT 固定的是風格，不是版型：每頁的構圖由排版的 AI 設計，`flaws` 量；使用者自己說過（`style` 抄原話）才換風格。Word 是白底文件，沒有排版的人（`jobs_for`）。流程在 `engine.py` 的 `doc_job`：寫文案的人看得到專案，空格和重複的頁由 `doc_dull` 抓。
 - `sheets.py`：檢查 AI 給的表格和公式，組成 Excel 檔。
 - `convert.py`：附加的 Office 檔、筆記本檔、以前的討論 → 給 AI 看的文字。
-- `bulk.py`：大批資料的證據計分和寫檔，流程在 `collect`。`sitecheck.py`：用瀏覽器打開網站檢查。`syntaxcheck.py`：語法檢查。`rules.py`：內建規則。`loginwin.py`：登入視窗。`phone.py`：手機連線，只放行列出的動作。
+- `bulk.py`：大批資料的證據計分和寫檔，流程在 `collect`。`sitecheck.py`：檢查網站、合成單一檔案。`syntaxcheck.py`：語法檢查。`rules.py`：內建規則。`loginwin.py`：登入視窗。`phone.py`：手機連線，只放行列出的動作。
 
 順序：分析 → 問使用者 → 討論 → 結論 → 收集資料 → 寫程式 → 語法和網站檢查 → 審查 → 修正。
 寫程式：`write_all` 照結論的「要做的項目」分批寫完才審；差異太長就分批審（`batches`），全看完才算通過。空資料夾不要求最小修改。

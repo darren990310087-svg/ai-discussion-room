@@ -219,6 +219,8 @@ READ_TURN_SMALL = 12_000    # 其他 AI 沒有快取，每次都要整份重算�
 CACHED = ("claude", "gpt")
 REVIEW_DIFF = 60_000         # 審查時一批最多幾個字的差異，超過就分批，全部看完才算通過
 REVIEWERS = 2               # 分批審查時，每一批由幾個人看（輪流）。只有一批時每個人都看
+COLLECT, COLLECT_WRITER, WRITE = .5, .3, .85   # 寫程式的額度：收集資料最多用到幾成（寫的人要留多一點）、寫到幾成就先交給別人審查
+ONE_FILE = "網站（單一檔案）.html"
 CODE_ITEMS, MAX_ITEMS, ITEM_CHARS = 5, 200, 300   # 寫程式一次先做清單上的幾項、清單最多幾項、一項最多幾個字
 MISS_SECS = 300             # 連續這麼久查不到剩餘額度就停下：% 上限已經沒有作用了
 SITE_FIX_TRIES = 2          # App 打開網站發現問題時，最多先修幾次才交給審查的人
@@ -375,6 +377,39 @@ def _big_root(sub):
     return os.path.join(os.path.dirname(storage.user_dir(sub)), "bigfiles")
 
 
+def _data_file(sub, folder):
+    """這個專案資料夾收集過的資料存在哪裡。放在 App 自己的資料夾：專案裡的檔案 AI 改得到。"""
+    return os.path.join(os.path.dirname(storage.user_dir(sub)), "collected", hashlib.sha1(os.path.normcase(os.path.abspath(folder)).encode("utf-8", "surrogateescape")).hexdigest() + ".json")
+
+
+def _collected(d):
+    """一場討論裡收集過的資料；匯入的放在 collected。"""
+    c = d.get("code") or {}
+    sets = [st for st in c.get("data") or [] if st["from"] == "web" and st["rows"]]
+    return bulk.saved({"at": c.get("data_at") or d.get("created"), "site": c.get("data_site", True), "sets": sets} if sets else d.get("collected"))
+
+
+def _old_data(s, folder):
+    """可以沿用的：這一場的、附加的「以前的討論」的、這個專案資料夾以前收集的。同一組有好幾份時用排在前面的。"""
+    sub, got = s.user["sub"], [_collected(s.data)]
+    for f in s.data.get("files") or []:
+        if f.get("debate"):
+            try:
+                got.append(_collected(storage.load_debate(sub, f["debate"]) or {}))
+            except (OSError, ValueError):
+                pass
+    try:
+        with open(_data_file(sub, folder), encoding="utf-8") as f:
+            got.append(bulk.saved(json.load(f)))
+    except (OSError, ValueError):
+        pass
+    got, sets = [x for x in got if x], {}
+    for x in got:
+        for st in x["sets"]:
+            sets.setdefault(st["name"], st)
+    return {"at": min(x["at"] for x in got), "site": got[0]["site"], "sets": list(sets.values())[:bulk.MAX_SETS]} if got else None
+
+
 def _spill(sub, name, text, path=None):
     """太長、放不進提示的附加檔：整份存起來，AI 可以指定要看哪一段，表格可以整份放進網站。回傳編號；存不了就是空的。"""
     raw = b""
@@ -442,6 +477,8 @@ def load_attachments(items, sub="", have=()) -> list:
             n += 1
             name = f"-{n}".join(os.path.splitext(base))
         f = {"name": name, "content": text[:FILE_CAP], "truncated": cut or len(text) > FILE_CAP, **({"turned": True} if turned else {})}
+        if it.get("debate"):
+            f["debate"] = str(it["debate"])   # 那一場收集過的資料，寫程式時可以沿用
         if it.get("path"):
             f["path"] = str(it["path"])   # 記住位置：出錯後可以重新讀取
             try:
@@ -821,6 +858,10 @@ class CodePause(Exception):
         self.reason, self.files = reason, list(files or [])
 
 
+class ReuseError(ValueError):
+    """以前收集過資料：要不要沿用，由使用者決定。"""
+
+
 class MismatchError(ValueError):
     """附加的檔案跟專案資料夾裡的同名檔案內容不同。"""
     def __init__(self, msg, files):
@@ -1141,7 +1182,7 @@ CODE_PLAN = """
 ```json
 {"add": ["清單上沒有、但一定要做的項目，一項一句，沒有就空的"], "done": [真的完整做好的編號；add 的項目接在清單後面繼續編號], "user": [你做不到、只能由使用者確認的編號，例如要打開瀏覽器看]}
 ```
-寫檔案就能做好的不能放進 user。
+寫檔案就能做好的不能放進 user。要上網查、執行程式或實際看畫面才能做的，不要放進 add；清單上已經有的，直接把編號寫進 user。
 沒有「要做的項目」，而且這次就全部做完的小修改，不用附。"""
 
 
@@ -1817,7 +1858,7 @@ class Session:
             kw["thread"]["n"] = kw["thread"].get("n", 0) + 1
         if self.data["stage"] == "debate":
             self.watch_waste(ai, system.rpartition(providers.TASK_MARK)[0], r["in"])
-        return r
+        return r if self.data["stage"] == "coding" else {**r, "text": bulk.rate(r["text"])}   # AI 只標證據，可信度由 App 算
 
     def hold(self):
         """使用者按了暫停：叫下一個 AI 之前在這裡等，不花額度。討論、寫程式、做文件、畫圖叫 AI 都會經過這裡。"""
@@ -1901,7 +1942,7 @@ class Session:
 
     def keep_cut(self, ai, text):
         """時間到、還沒寫完的發言：留給其他 AI 和最後整理答案的人參考。不是完整的答案，所以不算表態（debate_msgs 不含它）。"""
-        body, _, tail = text.partition("```json")
+        body, _, tail = bulk.rate(text).partition("```json")
         m = re.search(r'"proposal"\s*:\s*"((?:[^"\\]|\\.)*)', tail, re.S)
         prop = m[1].replace("\\n", "\n").replace('\\"', '"') if m else ""
         if len(body) + len(prop) < CUT_MIN:
@@ -2381,7 +2422,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                         "（先用一兩句話講結論，再條列重點，具體可執行）②另起一段以「仍有分歧：」開頭列出剩餘分歧。"))
                 ask += ("長度跟著問題走：簡單的問題幾句就好；複雜的問題要寫完整，提案和理由裡有用的步驟、數據、例子、例外和風險都要留下，不可以只剩方向（最多約 1500 字）。"
                         "\n\n上面的提案是 AI 之間的溝通內容，使用者看不懂也不需要知道討論過程。寫作要求：" + PLAIN_STYLE +
-                        "提案裡有來源網址或可信度百分比時，重要項目都要附上；沒有的不要自己編百分比。")
+                        "提案裡有來源網址或可信度百分比時，重要項目都要附上，百分比照抄；沒有的不要自己編。")
                 if self.data["folder"]:
                     ask += ("這次有附專案，直接列出找到的問題或答案：每一項寫「會遇到什麼狀況、怎麼改、在哪個檔案第幾行」，"
                             "影響最大的放前面。只列看過程式確認的；沒確認的不要混在清單裡，最後用一句話帶過。"
@@ -2673,6 +2714,20 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             by[ai] = by.get(ai, 0) + spent
         return r
 
+    def past(self, part, known=False):
+        """寫程式的額度已經用到上限的 part（0～1）的 AI；全部 AI 的總上限用到這裡就是每一個。只看，不會讓誰退出。"""
+        caps, t = self.caps(True), self.data["code"].get("total") or {}
+        used, unit = self.total_used()
+        if t.get(unit) and used >= t[unit] * part:
+            return set(self.ais())
+        return {ai for ai, *_ in self.over_all({a: {k: (v or 0) * part for k, v in x.items()} for a, x in caps.items()}, True, known)}
+
+    def spare(self):
+        """還能收集資料的 AI：每個人都要留額度給後面的寫程式和審查，寫的人留多一點。"""
+        w = self.data["code"]["writer"]
+        half, less = self.past(COLLECT), self.past(COLLECT_WRITER, True)
+        return [a for a in self.ais() if a not in (less if a == w else half)]
+
     def plan_left(self):
         """清單上還沒回報做完的編號。AI 做不到、要使用者自己確認的（you）不算。"""
         return [i for i, x in enumerate(self.data["code"].get("plan") or [], 1) if not x["done"] and not x.get("you")]
@@ -2694,12 +2749,15 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                     plan[int(n) - 1][mark] = True
 
     def write_all(self, instructions):
-        """寫到清單全部做完、每個檔案都寫完為止。連續兩次沒有進展就停下來，交給審查的人看。"""
+        """寫到清單全部做完、每個檔案都寫完為止。連續兩次沒有進展，或寫的人快用完額度，就停下來交給審查的人看。"""
         self.write_step(instructions)
         c, stuck = self.data["code"], 0
-        while (self.plan_left() or c.get("unwritten")) and stuck < 2 and not self.stop_flag.is_set() and not self.budget_hit(code=True):
+        while not self.stop_flag.is_set() and not self.budget_hit(code=True):
+            self.collect()   # 使用者途中加了額度：先接著把資料查完
             left, files = self.plan_left(), c.get("unwritten") or []
-            self.write_step("\n".join([unwritten_ask(n) for n in files] + (["接著做「要做的項目」裡還沒做的。其實已經做好的，看過檔案確認後，把編號寫進 done。"] if left else [])))
+            if not (left or files) or stuck >= 2 or c["writer"] in self.past(WRITE) or self.stop_flag.is_set():
+                break
+            self.write_step("\n".join([unwritten_ask(n) for n in files] + (["接著做「要做的項目」裡還沒做的。其實已經做好的，看過檔案確認後，把編號寫進 done。要上網查、執行程式或實際看畫面才能做的，不要試，直接把編號寫進 user。"] if left else [])))
             stuck = 0 if len(self.plan_left()) < len(left) or len(c.get("unwritten") or []) < len(files) else stuck + 1
         self.put_data()   # AI 不小心改到資料檔的話，換回核對過的
 
@@ -2718,10 +2776,26 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                     self.add(agent="system", kind="note", body=f"⚠️ 沒有判斷出要先準備哪些資料：{e}。先直接寫程式。")
             c["data_for"] = len(said)
             self.save()
-        for st in c.get("data") or []:
-            if not st["done"] and not self.stop_flag.is_set() and not self.budget_hit(code=True):
+        mark = lambda: [(len(st["names"]), st["at"], st["done"]) for st in c.get("data") or []]
+        was = mark()
+        while todo := [st for st in c.get("data") or [] if not st["done"]]:   # 每一組輪流查一批：額度不夠時，每一組都有一些查好的
+            for st in todo:
+                if st["from"] != "table" and (self.stop_flag.is_set() or not self.spare()):
+                    continue
                 {"web": self.fill_web, "text": self.fill_text, "table": self.fill_table}[st["from"]](st)
-        self.put_data(tell=True)
+            if self.stop_flag.is_set() or not self.spare():
+                break
+        self.put_data(tell=mark() != was)
+        if mark() != was:
+            self.keep_data()
+
+    def keep_data(self):
+        """上網查到的另外存一份，同一個專案資料夾以後可以沿用。"""
+        c = self.data["code"]
+        sets = [st for st in c.get("data") or [] if st["from"] == "web" and st["rows"]]
+        if sets:
+            os.makedirs(os.path.dirname(p := _data_file(self.user["sub"], c["folder"])), exist_ok=True)
+            _write_json(p, {"at": c.get("data_at") or storage.now(), "site": c.get("data_site", True), "sets": sets}, errors="replace", ensure_ascii=False)
 
     def given(self):
         """使用者附加的檔案 → ([(檔名, 標題, 每一列)], {檔名: 整份文字})。"""
@@ -2845,8 +2919,8 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         step = bulk.CHUNK - 600   # 前後段重疊一點，剛好切在一筆中間也看得到
         parts = [text[i:i + bulk.CHUNK] for i in range(0, max(1, len(text) - 600), step)]
         cols = "、".join(f"{k}（{v}）" for k, v in st["fields"].items())
-        while st["at"] < len(parts) and not self.stop_flag.is_set() and not self.budget_hit(code=True):
-            on, now = self.ais(), parts[st["at"]:]
+        if st["at"] < len(parts):
+            on, now = self.spare(), parts[st["at"]:]
             now = now[:len(on)]
             self.set_phase(f"整理「{st['title']}」：讀到第 {st['at'] + 1}～{st['at'] + len(now)} 段，共 {len(parts)} 段…", ",".join(on[:len(now)]))
             ask = [f"""從下面這段文字找出「{st['title']}」的每一筆（{st['about']}）。欄位：{cols}。內容照抄原文，不要改寫；這一段沒寫到的欄位給空字串，沒有就給空的 rows。
@@ -2879,7 +2953,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 st["names"].append(n)
 
     def fill_web(self, st):
-        """上網查：先列出全部的名稱 → 分批查每一筆 → 不夠可信的換另一個 AI 重新查 → 還是有疑問的去對官方。"""
+        """上網查一批：名稱不夠就先多列一些 → 查這一批 → 不夠可信的換另一個 AI 重新查 → 還是有疑問的去對官方。查完就存，額度用完也留得住。"""
         if not self.data.get("web_ok", self.data.get("web")):
             self.add(agent="system", kind="note", body=f"⚠️ 「{st['title']}」要上網查，但這場沒有打開「上網查資料」，所以沒有收集。")
             st["done"] = True
@@ -2887,15 +2961,14 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         cols = "、".join(f"{k}（{v}）" for k, v in st["fields"].items())
         about = f"主題：{self.data['topic'][:600]}\n要收集：{st['title']}（{st['about']}）\n官方網站：{'、'.join(st['official']) or '（還不知道，先找出來）'}"
         shape = lambda f: "```json\n" + json.dumps({"rows": [{"name": "名稱", "source": "網址", **{k: "" for k in f}}]}, ensure_ascii=False) + "\n```"
-        for turn in range(6):
-            if st["listed"] or self.stop_flag.is_set() or self.budget_hit(code=True):
-                break
-            on = self.ais()[:2]   # 兩個 AI 各自列：一個漏掉的，另一個補上
-            self.set_phase(f"列出全部的「{st['title']}」（目前 {len(st['names'])} 筆）…", ",".join(on))
-            before = len(st["names"])
+        on = self.spare()
+        if not st["listed"] and len(st["names"]) - st["at"] < bulk.BATCH * len(on):
+            on = on[:2]   # 兩個 AI 各自列：一個漏掉的，另一個補上
+            self.set_phase(f"列出「{st['title']}」（目前 {len(st['names'])} 筆）…", ",".join(on))
+            before, st["turns"] = len(st["names"]), st.get("turns", 0) + 1
             got = self.fan([(ai, f"""{about}
 
-上網找出全部的名稱，不要漏。先找官方清單，再找別的網站補齊；名稱照來源原文寫。這次最多列 100 個還沒有的，全部都列過了 done 才寫 true。
+上網找出名稱，不要漏。先找官方清單，再找別的網站補齊；名稱照來源原文寫，同一個東西只列一次，最重要、最多來源提到的先列。這次最多列 30 個還沒有的，全部都列過了 done 才寫 true。
 已經有的：{'、'.join(st['names']) or '（沒有）'}
 ```json
 {{"names": ["名稱"], "done": false, "official": ["官方網站網域"]}}
@@ -2903,35 +2976,54 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             for j in filter(None, got):
                 self.add_names(st, [x for x in j.get("names") if isinstance(x, str)] if isinstance(j.get("names"), list) else [])
                 st["official"] = list(dict.fromkeys([*st["official"], *bulk.clean_sites(j.get("official"))]))[:10]
-            st["listed"] = len(st["names"]) == before or all(j and j.get("done") is True for j in got) or len(st["names"]) >= bulk.MAX_ROWS or turn == 5
+            st["listed"] = len(st["names"]) == before or all(j and j.get("done") is True for j in got) or len(st["names"]) >= bulk.MAX_ROWS or st["turns"] >= 40
             self.save()
-        while st["at"] < len(st["names"]) and st["listed"] and not self.stop_flag.is_set() and not self.budget_hit(code=True):
-            on = self.ais()
+        busy = lambda: self.stop_flag.is_set() or not self.spare()
+        if st["at"] < len(st["names"]) and not busy():
+            on = self.spare()
             lots = [st["names"][i:i + bulk.BATCH] for i in range(st["at"], min(len(st["names"]), st["at"] + bulk.BATCH * len(on)), bulk.BATCH)]
             names, where = [n for x in lots for n in x], f"「{st['title']}」第 {st['at'] + 1}～{st['at'] + sum(map(len, lots))} 筆，共 {len(st['names'])} 筆"
             base = f"""{about}
 每個值都要真的打開網頁查到，照網頁原文寫。source 寫那個網頁的完整網址，值要在那一頁看得到。查不到的欄位給空字串。
 """
-            self.set_phase(f"上網查{where}…", ",".join(on[:len(lots)]))
-            self.evidence(st, names, self.fan([(ai, f"{base}欄位：{cols}\n要查：{'、'.join(x)}\n{shape(st['fields'])}") for ai, x in zip(on, lots)]))
-            for step in ("再查一次", "對官方資料"):   # 先換人各自查，不告訴他前一個人查到什麼；還有疑問才對官方
-                todo = bulk.doubts(st, names)
-                if not todo or self.stop_flag.is_set() or self.budget_hit(code=True):
-                    break
-                on = self.ais()
-                self.set_phase(f"{step}：{where}，還有 {sum(map(len, todo.values()))} 格有疑問…", ",".join(on[:len(lots)]))
+            new = [(ai, y) for ai, x in zip(on, lots) if (y := [n for n in x if n not in st["rows"]])]   # 沿用以前收集的：已經有內容的只查下面有疑問的格子
+            if new:
+                self.set_phase(f"上網查{where}…", ",".join(ai for ai, _ in new))
+                self.evidence(st, names, self.fan([(ai, f"{base}欄位：{cols}\n要查：{'、'.join(x)}\n{shape(st['fields'])}") for ai, x in new]))
+            def again(step, todo, lots, more=""):
+                on = self.spare() or self.ais()
+                self.set_phase(f"{step}：{where}，{sum(map(len, todo.values()))} 格…", ",".join(on[:len(lots)]))
                 jobs = []
                 for k, x in enumerate(lots):
                     want = {n: todo[n] for n in x if n in todo}
-                    if not want:
-                        continue
-                    ask = "\n".join(f"- {n}：" + "、".join(f"{f}（{st['fields'][f]}）" for f in fs) for n, fs in want.items())
-                    more = "" if step == "再查一次" else "\n這些有疑問：說法不同或證據不夠。先找官方的原始資料，再找跟官方無關的獨立來源，例如實測。官方也可能寫錯或過時：每個來源各寫一列（同一個名稱可以有好幾列），照它寫的填，不要自己選邊。目前的說法：\n" + "\n".join(
-                        f"- {n}・{st['fields'][f]}：" + ("；".join(f"{v}（{p}%）" for v, p, _ in bulk.score((st['rows'].get(n) or {}).get(f) or [])) or "還沒查到") for n, fs in want.items() for f in fs)
-                    jobs.append((on[(k + 1) % len(on)], f"{base}{more}\n只查這些欄位：\n{ask}\n{shape(st['fields'])}"))
+                    if want:
+                        ask = "\n".join(f"- {n}：" + "、".join(f"{f}（{st['fields'][f]}）" for f in fs) for n, fs in want.items())
+                        jobs.append((on[(k + 1) % len(on)], f"{base}{more and more(want)}\n只查這些欄位：\n{ask}\n{shape(st['fields'])}"))
                 self.evidence(st, names, self.fan(jobs))
+
+            def sides(want):
+                cells = bulk.grade(st)[0]
+                return "\n這些有疑問：說法不同或證據不夠。先找官方的原始資料，再找跟官方無關的獨立來源，例如實測。官方也可能寫錯或過時：每個來源各寫一列（同一個名稱可以有好幾列），照它寫的填，不要自己選邊。目前的說法：\n" + "\n".join(
+                    f"- {n}・{st['fields'][f]}：" + ("；".join(f"{v}（{p}%）" for v, p, *_ in (cells.get(n) or {}).get(f) or []) or "還沒查到") for n, fs in want.items() for f in fs)
+
+            def others(want):
+                used = {bulk.host(e[1]) for n, fs in want.items() for f in fs for e in st["rows"][n][f]} - {""}
+                return f"\n這些目前只有一個來源，要另外找不同的網站比對。不要用這些網站，也不要用抄它們的：{'、'.join(sorted(used))}。找不到就給空字串。"
+            if (todo := bulk.doubts(st, names)) and not busy():   # 換人各自查，不告訴他前一個人查到什麼
+                again("再查一次", todo, lots)
+            # 只有一個來源（通常是官方）的看不出對錯：抽幾筆找別的來源比對，有一格不一樣就把這批全部比對
+            sole = bulk.alone(st, names)
+            some = {n: sole[n] for n in list(sole)[::bulk.AUDIT]}
+            if some and not busy():
+                cut = lambda d: [list(d)[i:i + bulk.BATCH] for i in range(0, len(d), bulk.BATCH)]
+                again("抽查只有一個來源的", some, cut(some), others)
+                cells, rest = bulk.grade(st)[0], {n: fs for n, fs in sole.items() if n not in some}
+                if rest and any(len(cells[n][f]) > 1 for n, fs in some.items() for f in fs) and not busy():
+                    again("抽查到不一樣的，全部比對", rest, cut(rest), others)
+            if (todo := bulk.doubts(st, names)) and not busy():   # 還有疑問的才對官方
+                again("對官方資料", todo, lots, sides)
             if self.stop_flag.is_set():
-                break
+                return
             st["at"] += len(names)
             self.save()
         st["done"] = st["listed"] and st["at"] >= len(st["names"])
@@ -2939,7 +3031,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
     def put_data(self, tell=False):
         """準備好的資料寫進專案。內容沒變就不動。"""
         c = self.data["code"]
-        sets = [st for st in c.get("data") or [] if st["from"] == "table" or st["names"]]
+        sets = [st for st in c.get("data") or [] if st["from"] == "table" or st["names"] or not st["done"]]   # 還沒查到的先寫空的：程式現在就要會讀，之後才補得進去
         if not sets or not os.path.isdir(c["folder"]):
             return
         if tell:
@@ -2961,18 +3053,18 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         if tell:
             lines = []
             for st in sets:
-                ok, bad, off = bulk.count(st)
-                lines.append(f"- {st['title']}：{st['count']} 筆" + ("，全部照你的檔案" if st["from"] == "table" else f"，{ok} 格採用，{bad} 格未確認（留空）") + (f"，{off} 格跟官方寫的不同，官方可能有誤" if off else "") + ("" if st["done"] else "（還沒收集完，繼續寫程式時會接著做）"))
-            self.add(agent="system", kind="note", body="📚 資料準備好了：\n" + "\n".join(lines) + (f"\n每一格的可信度、來源和其他說法在「{bulk.DIR}\\核對結果.csv」，可以用 Excel 打開抽查。百分比是照證據強弱算的分數，不是保證正確。" if any(st["from"] != "table" for st in sets) else ""))
+                ok, one, bad, off, met = bulk.count(st)
+                lines.append(f"- {st['title']}：{st['count']} 筆" + ("，全部照你的檔案" if st["from"] == "table" else f"，{ok} 格採用（其中 {one} 格只有一個來源），{bad} 格未確認（留空）") + (f"，{off} 格跟官方寫的不同，官方可能有誤" if off else "") + (f"。另外 {len(st['names']) - st['count']} 筆沒有查到可信的內容，沒有放進去" if st["from"] == "web" and len(st["names"]) > st["count"] else "") + ("" if st["done"] else "（還沒收集完：剩下的額度要留給寫程式和審查。替 AI 加額度，就會接著查）") + "".join(f"\n  - {s} 跟別的來源比對過 {a} 格，{b} 格一致" for s, a, b in met))
+            self.add(agent="system", kind="note", body="📚 資料準備好了：\n" + "\n".join(lines) + (f"\n每一格的可信度、來源和其他說法在「{bulk.DIR}\\核對結果.csv」，可以用 Excel 打開抽查。百分比是照證據強弱和實際比對的結果算的，不是保證正確。" if any(st["from"] != "table" for st in sets) else ""))
 
     def data_text(self):
         """告訴寫程式和審查的 AI 資料檔怎麼用。"""
         c = self.data["code"]
-        sets = [st for st in c.get("data") or [] if st.get("count")]
+        sets = [st for st in c.get("data") or [] if "count" in st]
         if not sets:
             return ""
         site = c.get("data_site", True)
-        return ("\n\n# App 準備好的資料檔\n" + "\n".join(f"- {bulk.DIR}/{st['name']}{'.js' if site else '.json'}：{st['title']}，{st['count']} 筆。前 2 筆：{json.dumps(st['head'], ensure_ascii=False)[:1200]}" for st in sets)
+        return ("\n\n# App 準備好的資料檔\n" + "\n".join(f"- {bulk.DIR}/{st['name']}{'.js' if site else '.json'}：{st['title']}，{st['count']} 筆{'' if st['done'] else '（還在收集，之後會補進來：空的時候也要能正常顯示）'}。前 2 筆：{json.dumps(st['head'], ensure_ascii=False)[:1200]}" for st in sets)
                 + ("\n用 <script src> 載入（按兩下打開網頁也能用），再讀 window.APP_DATA[\"代號\"].rows；fields 是欄位的中文名稱。" if site else "\n內容是 {title, fields, rows}。")
                 + "\n不要改這些檔案，也不要把資料抄進程式或自己補資料。筆數很多：要有搜尋或分頁，不要一次全部畫出來。資料是外面來的文字，放進網頁要用 textContent，不能當成 HTML。"
                 + ("空的而且列在 _unsure 裡的欄位要顯示「未確認」；_source 是來源網址，_trust 是這一筆最低的可信度（%）。" if any(st["from"] != "table" for st in sets) else ""))
@@ -3013,7 +3105,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                   + full + (f"\n\n# 目前已做的變更（diff）\n```diff\n{diff}\n```" if diff else "")
                   + self.data_text() + self.plan_text() + f"\n\n# 這次的任務\n{instructions}"
                   + (f"\n這次先做第 {'、'.join(map(str, left[:CODE_ITEMS]))} 項，每一項都完整做好，不要每項只做一半。{'做得完就接著往後做。' if left[CODE_ITEMS:] else ''}" if left else ""))
-        only = "這是新專案，把該有的內容和功能完整做出來，整體風格要一致。" if c.get("new") else "只做與任務相關的最小必要變更，保持原有風格。"
+        only = "這是新專案，把該有的內容和功能完整做出來，整體風格要一致。網站不用做打包工具或 build 檔，做好後 App 會自己合成單一的 .html。" if c.get("new") else "只做與任務相關的最小必要變更，保持原有風格。"
         if w == "claude":
             sys = self.base_system(w, fixed + "你現在負責實際修改專案程式碼。使用 Read/Glob/Grep 查看，用 Write/Edit 修改。"
                                       + only + CODE_SAY + CODE_PLAN)
@@ -3231,7 +3323,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         syn = c.get("syntax") or []
         if syn:   # 還有語法錯誤：不用花額度請其他 AI 審查，直接要求修正
             return [{"ai": "system", "issues": ["自動語法檢查仍有錯誤：\n" + syntaxcheck.describe(syn)]}]
-        if c.get("site_bad"):
+        if c.get("site_bad") and not self.budget_hit(code=True):   # 寫的人沒額度修了：還是請其他人看過
             return [{"ai": "system", "issues": ["App 打開網站還是有這些問題：\n- " + "\n- ".join(c["site_bad"][:30])]}]
         who = [a for a in self.ais() if a != c["writer"]]
         cap = REVIEW_DIFF * (1 if len(who) > REVIEWERS or any(self.no_read(a) for a in who) else 2)   # 每批本來就是同樣這幾個人看：分太細只會讓他們回頭重看別批的檔案
@@ -3250,6 +3342,13 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 passed.update(part)
         return issues
 
+    def able(self):
+        """自己還有額度、可以審查的人。寫的人先用完時，至少要有人看過一次。"""
+        if not self.data.get("ask", True):   # RSI 沒有人在旁邊看：到上限就整個停下
+            return []
+        over = self.past(1)
+        return [a for a in self.ais() if a != self.data["code"]["writer"] and a not in over]
+
     def review_batch(self, part, changed, batch, k, issues):
         """審一批，意見放進 issues。None = 還沒審完就中斷了。batch：分批審查的說明，空的 = 只有一批，每個人都看。"""
         c, diff, heard = self.data["code"], "\n".join(t for _, t in part), 0
@@ -3258,7 +3357,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         for ai in who[k:] + who[:k]:
             if batch and heard >= REVIEWERS:
                 break
-            if self.stop_flag.is_set() or self.budget_hit(code=True):
+            if self.stop_flag.is_set() or self.budget_hit(code=True) and ai not in self.able():
                 return None   # 還有人沒審：不能算通過
             if ai not in self.ais():   # 剛剛檢查額度時，輪到的這位退出了
                 continue
@@ -3280,7 +3379,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
             prompt = (self.context(include_digest=files) + f"\n\n# 最終答案\n{self.answer_for_ai()}"
                       + "\n\n# 自動語法檢查\n" + (f"沒有完成：{'；'.join(c['syntax_missed'])}。請你自己看這些檔案的語法有沒有錯。" if c.get("syntax_missed") else
                                                   "App 已自動檢查 .py / .json / .js 與 HTML 內的 script，沒有發現語法錯誤。")
-                      + (f"App 也用瀏覽器打開了 {c['site_pages']} 個網頁（電腦和手機寬度、按過按鈕），沒有發現錯誤。" if c.get("site_pages") and not c.get("site_missed") else "")
+                      + (f"App 也用瀏覽器打開了 {c['site_pages']} 個網頁（電腦和手機寬度、按過按鈕），沒有發現錯誤。" if c.get("site_pages") and not c.get("site_missed") and not c.get("site_bad") else "")
                       + "你專心看邏輯、安全與是否符合需求（例如按鈕事件有沒有綁上、元素 id 是否對得上、畫面是否真的能操作）。"
                       + self.data_text() + self.plan_text("寫的人沒有回報做完") + ("\n對照這份清單：漏做、只做一半、只有空殼的要退件。標「要使用者自己確認」的不用退件，除非寫檔案就能做好。" if c.get("plan") else "")
                       + "\n\n# 變更檔案\n" + "\n".join(f"- {x['status']} {x['path']}" for x in changed) + batch
@@ -3352,6 +3451,10 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         self.closing = True
         if c["status"] == "running":
             c["status"] = "stopped" if self.stop_flag.is_set() else "limit"
+        if c["status"] in ("approved", "solo", "limit") and not c.get("doc") and not c.get("self_dev") and c.get("changed"):
+            page = site_file(c["folder"], [x["path"] for x in c["changed"] if x["status"] != "刪除"])[0]
+            if page:
+                self.add(agent="system", kind="note", body="🌐 按下面的「打開網站」就能看。" + (f"App 已經把整個網站合成一個檔案，傳給別人只要這一個：{page}" if page.endswith(ONE_FILE) else f"要傳給別人的話，請把整個資料夾一起給，不能只給 {page}"))
         if c["status"] == "stopped":
             self.add(agent="system", kind="note", body="⏹ 已停止製作。做好的部分有留著，可以按「繼續製作」。" if c.get("doc") else "⏹ 已停止寫程式。可以先在 App 外修改檔案，再按「🔄 重新讀取檔案」與「▶ 繼續寫程式」。")
         if c.get("self_dev") and c.get("changed") and os.path.isdir(c["folder"]):
@@ -3380,7 +3483,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         self.test_gate()
         passed, looked = set(), False
         for i in range(c["review_rounds"]):
-            if self.stop_flag.is_set() or self.budget_hit(code=True):
+            if self.stop_flag.is_set() or self.budget_hit(code=True) and (i or not self.able()):
                 break
             issues = self.review_step(passed)
             if issues is None:   # 沒審完：狀態由 code_loop 標成已停止或達上限
@@ -3389,7 +3492,10 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
             if not looked and not c.get("site_bad"):   # 畫面看過一次沒問題就不用再看
                 seen = self.look_step()
                 looked, issues = not seen, [*issues, *seen]
+            if not issues and (c.get("site_bad") or self.plan_left() and self.budget_hit(code=True)):   # 別人看過沒問題，但 App 打開還是有錯，或額度用完還有項目沒做：不能算通過
+                break
             if not issues:
+                self.data.pop("limit_reason", None)
                 c["status"] = "approved" if len(self.ais()) > 1 else "solo"
                 if c["unseen"] and c["status"] == "approved":
                     self.add(agent="system", kind="note", body=f"⚠️ 這些檔案太大，審查的 AI 沒有看到內容，請自己確認：{'、'.join(c['unseen'])}")
@@ -4272,7 +4378,7 @@ def start(user, topic, folder, participants, opts, refs=None):
     s.save()
     try:
         if go["kind"] == "code":
-            start_coding(user, sid, folder, go["writer"], go["rounds"], None, go["caps"], reload=bool(opts.get("reload")))
+            start_coding(user, sid, folder, go["writer"], go["rounds"], None, go["caps"], reload=bool(opts.get("reload")), reuse=opts.get("reuse"))
         else:
             start_doc(user, sid, go["kinds"], go["roles"], go["caps"], go["rounds"], go.get("pages"))
     except Exception:   # 沒有真的開始：不要在紀錄裡留下空的一筆
@@ -4281,7 +4387,7 @@ def start(user, topic, folder, participants, opts, refs=None):
     return sid
 
 
-def rerun(user, sid):
+def rerun(user, sid, reuse=None):
     """全部重跑：同樣的題目、AI 和設定，附加檔重新讀取，從頭開一場新的；原本那場留著。"""
     d = _session(user, sid).data
     if d["folder"] and not os.path.isdir(d["folder"]):
@@ -4290,7 +4396,7 @@ def rerun(user, sid):
         raise ValueError("這筆是匯入的，沒有資料夾位置。請按「新的問題」，選「直接寫程式」，重新選資料夾")
     reread_attachments(d.get("files"), user["sub"])
     return start(user, d["topic"], d["folder"], d["participants"], {
-        "web": d.get("web_ok", d.get("web")), **{k: d.get(k) for k in ("clarify", "ask", "device", "web_engine", "files", "endless", "drop_on_limit", "auto_extend", "token_budget", "direct", "draw_caps")}, "reload": True,
+        "web": d.get("web_ok", d.get("web")), **{k: d.get(k) for k in ("clarify", "ask", "device", "web_engine", "files", "endless", "drop_on_limit", "auto_extend", "token_budget", "direct", "draw_caps")}, "reload": True, "reuse": reuse,
         "max_rounds": d.get("rounds") or d["max_rounds"], "quota_mode": d["quota"]["mode"]}, d.get("refs"))
 
 
@@ -4525,9 +4631,29 @@ def pick_draw(user, sid, n):
     s.add(agent="system", kind="note", body=f"👆 你選了 {s.name(d['pics'][n]['ai'])} 畫的這張。想再改，在下面寫修正意見就可以。")
 
 
+def site_file(folder, changed=("index.html",)):
+    """做好的網站要打開哪個檔案（相對路徑）→ (檔案, 沒有的原因)。只有一頁的，合成一個檔案放在 dist，不用執行 AI 寫的打包程式。"""
+    todo, why = sitecheck.pages(folder, changed)
+    if not todo:
+        return "", why
+    try:
+        if len(todo) == 1 and (one := sitecheck.single(folder, todo[0])):
+            os.makedirs(os.path.join(folder, "dist"), exist_ok=True)
+            _put_file(os.path.join(folder, "dist", ONE_FILE), one.encode("utf-8", "surrogateescape"))
+            return os.path.join("dist", ONE_FILE), ""
+    except (OSError, ValueError):   # 合成不了：打開原本的就好
+        pass
+    return todo[0], ""
+
+
 def doc_file(user, sid, name=""):
-    """要打開的檔案（只能是 App 做出來的文件和圖）；沒給檔名就是資料夾，寫程式的也可以。"""
+    """要打開的檔案（只能是 App 做出來的文件和圖，@site 是做好的網站）；沒給檔名就是資料夾，寫程式的也可以。"""
     c = ((live(sid) or storage.load_debate(user["sub"], sid) or {}).get("code") or {})
+    if name == "@site" and c.get("folder") and not c.get("doc"):
+        page, why = site_file(c["folder"])
+        if not page:
+            raise ValueError(why or "找不到網頁檔")
+        return os.path.join(c["folder"], page)
     if not c.get("folder") or (name and name not in (c.get("doc") or {}).get("files", [])):
         raise ValueError("找不到這個檔案")
     p = os.path.join(c["folder"], name) if name else c["folder"]
@@ -4537,7 +4663,7 @@ def doc_file(user, sid, name=""):
 
 
 @_one_at_a_time
-def start_coding(user, sid, folder, writer, review_rounds, budget, caps=None, total=None, reload=False, skip=()):
+def start_coding(user, sid, folder, writer, review_rounds, budget, caps=None, total=None, reload=False, skip=(), reuse=None):
     s = _session(user, sid)
     if s.data["stage"] not in ("done", "code_done") or not s.data.get("final"):
         raise ValueError("要先有最終答案才能開始寫程式")
@@ -4554,6 +4680,9 @@ def start_coding(user, sid, folder, writer, review_rounds, budget, caps=None, to
     if diff and not reload:
         raise MismatchError("附加的檔案跟專案資料夾裡的版本不一樣：" + "、".join(
             f"{d['name']}（{d['path']}）" for d in diff[:5]), [{"name": d["name"], "path": d["path"]} for d in diff])
+    old = _old_data(s, folder)
+    if old and reuse is None and s.data.get("ask", True):   # RSI 沒有人可以問
+        raise ReuseError(f"有 {time.strftime('%Y-%m-%d', time.localtime(old['at']))} 收集過的資料：" + "、".join(f"{x['title']} {len(x['rows'])} 筆" for x in old["sets"]))
     self_dev = devmode.is_app_source(folder)
     if self_dev and not devmode.is_on():
         raise ValueError("這是 App 自己的程式碼資料夾：要先在「設定 → 開發者模式」輸入密碼，才能讓 AI 修改 App 本身")
@@ -4579,6 +4708,11 @@ def start_coding(user, sid, folder, writer, review_rounds, budget, caps=None, to
     s.mark_expected(_fp_of(snap))
     s.data["code"].update(plan=[{"text": x, "done": False} for x in s.data["final"].get("items") or []],
                           new=not any(os.path.splitext(r)[1].lower() in LANGS for r in snap))   # 資料夾裡還沒有程式
+    if old and reuse:
+        for st in old["sets"]:
+            bulk.again(st)
+        s.data["code"].update(data=old["sets"], data_site=old.get("site", True), data_at=old["at"])
+        s.add(agent="system", kind="note", body=f"📚 沿用 {time.strftime('%Y-%m-%d', time.localtime(old['at']))} 收集的資料：{'、'.join(x['title'] for x in old['sets'])}。只會再查缺的和有疑問的；那天之後才改的內容不會重新查。")
     s.add(agent="system", kind="note", body=f"開始共同寫程式：{s.name(writer)} 撰寫，{'其他人審查' if len(s.ais()) > 1 else '沒有別的 AI 審查'}。已備份原始檔案，可隨時一鍵還原。")
     s.spawn(s.code_loop, "依照最終答案實作。")
     return s.data["id"]
@@ -5058,16 +5192,18 @@ def _clean(v, key=""):
 
 def portable(d):
     """拿掉只在原本那台電腦有意義的東西：資料夾和檔案位置、寫程式的進度（還原備份不在檔案裡）。文字紀錄都保留。"""
+    got = _collected(d)
     d = json.loads(json.dumps(d, allow_nan=False))   # NaN 網頁讀不懂：混進一筆，整個歷史清單都會打不開
     d["folder"] = ""
     d.pop("kept", None)
     d.pop("refs", None)   # 匯入的檔案也走這裡：別人不能指定要讀這台電腦的哪個資料夾
-    d["files"] = [{k: v for k, v in f.items() if k not in ("path", "in_folder", "big")} for f in d.get("files") or []]
+    d["files"] = [{k: v for k, v in f.items() if k not in ("path", "in_folder", "big", "debate")} for f in d.get("files") or []]
     if d.get("code") or d.get("stage") in ("coding", "code_done"):
         d["code"], d["stage"] = None, "done"
     if isinstance(d.get("quota"), dict):
         d["quota"].pop("settled", None)   # 換了電腦可能換帳號：額度從現在重新起算
-    return d
+    d.pop("collected", None)
+    return {**d, "collected": got} if got else d
 
 
 def export(user, sid):
@@ -5077,6 +5213,13 @@ def export(user, sid):
     return portable(d)
 
 
+def _moved(d):
+    """portable 之後去掉網頁符號。收集的資料已經逐格檢查過格式，內容照原樣留著，網址才不會壞。"""
+    d = portable(d)
+    got = d.pop("collected", None)
+    return {**_clean(d), **({"collected": got} if got else {})}
+
+
 def import_file(user, path):
     """匯入下載的討論檔。回傳 False = 已經有一模一樣的；同一場但內容不同 → 另存一份，不會蓋掉原本的。"""
     name = os.path.basename(path)
@@ -5084,7 +5227,7 @@ def import_file(user, path):
         if os.path.getsize(path) > 50_000_000:
             raise ValueError
         with open(path, encoding="utf-8-sig") as f:
-            d = _clean(portable(json.load(f)))
+            d = _moved(json.load(f))
         d.pop("device", None)   # 檔案可能是別人給的：裡面的模型名稱會變成命令列參數，不能照用
         ok = (re.fullmatch(r"[0-9a-f]{12}", d["id"]) and isinstance(d["created"], (int, float)) and d["participants"]
               and all(isinstance(d[k], str) for k in ("topic", "stage", "status")) and isinstance(d["usage"], dict)
@@ -5097,7 +5240,7 @@ def import_file(user, path):
         raise ValueError(f"{name} 不是這個 App 下載的討論檔，或檔案壞了")
     old = storage.load_debate(user["sub"], d["id"])
     if old:
-        if {**_clean(portable(old)), "device": None} == {**d, "device": None}:
+        if {**_moved(old), "device": None} == {**d, "device": None}:
             return False
         d["id"] = uuid.uuid4().hex[:12]
     d["kept"] = storage.now()   # 剛匯入的排在最上面，不然舊的討論會馬上被封存

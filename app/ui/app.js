@@ -169,9 +169,9 @@ $("optClarify").onchange = () => P.set("clarify", $("optClarify").checked);
 // 數字欄位邊打就邊記（不用等游標離開欄位，直接關 App 也記得住）
 // 輪數超過上限就改回上限：電腦端本來就只跑到上限，畫面不能顯示跑不到的數字（用 capture：要比各格自己的處理先做）
 for (const ev of ["input", "change"]) document.addEventListener(ev, ({ target: x }) => {
-  if (!/^(opt|ext)Rounds$/.test(x.id)) return;
+  if (!/^((opt|ext|dir|code|doc|rsi)Rounds|sReview)$/.test(x.id)) return;
   if (+x.value > +x.max) x.value = x.max;
-  else if (ev === "change" && !(Number.isInteger(+x.value) && +x.value >= 1)) x.value = Math.round(+x.value) >= 1 ? Math.round(+x.value) : x.defaultValue || S.config.max_rounds;
+  else if (ev === "change" && !(Number.isInteger(+x.value) && +x.value >= 1)) x.value = Math.round(+x.value) >= 1 ? Math.round(+x.value) : x.defaultValue || Math.min(S.config.max_rounds, +x.max);
 }, true);
 $("optRounds").oninput = $("optRounds").onchange = () => { const v = Math.round(+$("optRounds").value); if (v >= 1 && v <= 8) P.set("rounds", v); };
 $("prefsReset").onclick = async () => {
@@ -544,7 +544,7 @@ function modeUI() {
   $("flow").innerHTML = M.flow.map((t) => `<span>${t}</span>`).join(""); $("modeHint").textContent = M.hint; $("topic").placeholder = M.ph;
   if (m === "talk" || m === "draw") return;
   const pick = (key, title, cur) => `<label class="pick">${title} <select data-who="${key}">${on.map((a) => `<option value="${a}" ${a === cur ? "selected" : ""}>${AIS[a].name}</option>`).join("")}</select></label>`;
-  const rounds = on.length < 2 ? "" : `<label class="og-num">${m === "code" ? "審查" : "審稿"}最多 <input type="number" id="dirRounds" min="1" max="4" value="${D.rounds[m]}"> 輪</label>`;
+  const rounds = on.length < 2 ? "" : `<label class="og-num">${m === "code" ? "審查" : "審稿"}最多 <input type="number" id="dirRounds" min="1" max="4" value="${D.rounds[m]}"> 輪<span class="og-hint">上限 4 輪</span></label>`;
   box.innerHTML = `<span class="og-label">${M.name}</span>` + (m === "code"
     ? `<button class="btn ghost tiny" id="dirFolder" type="button">${ic("folder")}${S.folder ? "更換" : "選擇"}資料夾</button><span class="og-hint">${esc(S.folder || "還沒選（可以選空資料夾）")}</span>${on.length ? pick("writer", "誰來寫", (D.writer = on.includes(D.writer) ? D.writer : on.includes("claude") ? "claude" : on[0])) : ""}${rounds}`
     : Object.entries(DOC_KINDS).map(([k, t]) => `<label class="switch"><input type="checkbox" data-kind-on="${k}" ${D.kinds[k] ? "checked" : ""}><span></span>${t}</label>`).join("") + pageInputs(kindsOn()) + rounds + `<div class="picks" id="dirPicks"></div>`);
@@ -775,7 +775,7 @@ $("startBtn").onclick = async () => {
   $("startBtn").disabled = true;
   try {
     const files = sendable(S.files);
-    const send = (reload) => api("/api/debate", { topic, direct, draw_caps: makeCaps(participants.map((p) => p.ai)), reload, folder: S.folder, files, participants, clarify: $("optClarify").checked, max_rounds: +$("optRounds").value, quota_mode: getRadio("qMode"), auto_extend: S.auto, web: $("optWeb").checked, web_engine: getRadio("webEng") || "builtin", endless: $("optEndless").checked, drop_on_limit: $("optDrop").checked });
+    const send = (reload) => askReuse((reuse) => api("/api/debate", { reuse, topic, direct, draw_caps: makeCaps(participants.map((p) => p.ai)), reload, folder: S.folder, files, participants, clarify: $("optClarify").checked, max_rounds: +$("optRounds").value, quota_mode: getRadio("qMode"), auto_extend: S.auto, web: $("optWeb").checked, web_engine: getRadio("webEng") || "builtin", endless: $("optEndless").checked, drop_on_limit: $("optDrop").checked }));
     const r = await send(false).catch((e) => {
       if (e.code !== "mismatch") throw e;
       if (!confirm(`${e.message}\n\n按「確定」改用資料夾裡目前的版本；按「取消」先不開始。`)) return null;
@@ -800,24 +800,32 @@ async function openSession(id) {
 const mmss = (s) => `${s < 3600 ? Math.floor(s / 60) : `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}`}:${String(s % 60).padStart(2, "0")}`;
 // 已經多久、這一步最多再等多久。AI 看檔案或補答案時會分好幾步，每一步重新倒數
 const waiting = (d) => !d.running && d.stage === "awaiting_user" && d.status !== "error";   // 等使用者回答：一樣可以暫停和停止
+// 對時：電腦的時間 - 這台裝置的時間。來回越快的那次越準；差超過誤差範圍，代表有人改過時鐘，重新對
+function syncClock(clock, t0, t1 = Date.now() / 1000) {
+  const off = clock - (t0 + t1) / 2, err = (t1 - t0) / 2, c = S.sync;
+  if (clock && (!c || err <= c.err || Math.abs(off - c.off) > err + c.err + 1)) S.sync = { off, err };
+}
 function drawClock(d) {
-  const now = Date.now() / 1000, secs = d.running && d.phase_at ? Math.max(0, Math.round(now - d.phase_at)) : 0;
+  let now = Date.now() / 1000 + (S.sync?.off || 0);
+  if (d.running && d.phase_at) now = d.phase_at + Math.max(0, Math.floor(now - d.phase_at));   // 三個時間在同一秒一起跳
+  const secs = d.running && d.phase_at ? Math.round(now - d.phase_at) : 0;
   const rest = (d.phase_ai || "").split(",").map((k) => [AIS[k]?.name || k, Math.round((d.until?.[k] || 0) - now), d.step_max?.[k] ? `（共 ${mmss(d.step_max[k])}）` : ""]).filter(([, s]) => s > 0);
   const all = rest.map(([, s]) => s), same = Math.max(...all) - Math.min(...all) < 3 && (all.length > 1 || d.phase.includes(rest[0]?.[0]));   // 只剩一個、前面又沒寫是誰：寫出名字
   const one = rest.every((x) => x[2] === rest[0][2]);   // 總時間都一樣：最後寫一次就好
   const left = !rest.length ? "" : `，這一步最多再等 ${one && same ? mmss(Math.max(...all)) : rest.map(([n, s, t]) => `${n} ${mmss(s)}${one ? "" : t}`).join("、")}${one ? rest[0][2] : ""}`;
   const ran = d.ran ? Math.round(d.ran[0] + (d.running && d.ran[1] ? now - d.ran[1] : 0)) : 0;
-  $("phase").textContent = (d.running && d.paused ? (rest.length ? `準備暫停，等目前的 AI 做完${left}` : "已暫停，現在不會用到額度。按「繼續」會從這裡接著跑") : d.running ? d.phase + (secs ? `　已經 ${mmss(secs)}${left}` : "") : waiting(d) ? (d.paused ? "已暫停。可以先回答，按「繼續」後 AI 才會開始" : "等你回答") : d.phase) + (ran ? `　整個案子${d.running ? "已" : "共"}執行 ${mmss(ran)}` : "");
+  const text = (d.running && d.paused ? (rest.length ? `準備暫停，等目前的 AI 做完${left}` : "已暫停，現在不會用到額度。按「繼續」會從這裡接著跑") : d.running ? d.phase + (secs ? `　已經 ${mmss(secs)}${left}` : "") : waiting(d) ? (d.paused ? "已暫停。可以先回答，按「繼續」後 AI 才會開始" : "等你回答") : d.phase) + (ran ? `　整個案子${d.running ? "已" : "共"}執行 ${mmss(ran)}` : "");
+  if ($("phase").textContent !== text) $("phase").textContent = text;
   S.clock = secs ? mmss(secs) : ""; const live = $("liveCode"); if (live) live.querySelector(".lc-clock").textContent = S.clock;
 }
-setInterval(() => { if (S.data?.running && S.data.id === S.current && !S.offline && !document.hidden) drawClock(S.data); }, 1000);
+setInterval(() => { if (S.data?.running && S.data.id === S.current && !S.offline && !document.hidden) drawClock(S.data); }, 250);   // 一秒看四次：手機忙的時候才不會漏掉一秒、一次跳兩秒
 async function tick() {
   const id = S.current; if (!id || S.ticking) return;   // 上一次還沒回來就不再送
   // 視窗縮小時、或討論已經結束時，不用每 1.5 秒拿一次整份紀錄
   if (S.data?.id === id && (document.hidden || !S.data.running) && Date.now() - (S.tickAt || 0) < (S.data.running ? 6000 : S.data.quota?.settled === false ? 5000 : 60000)) return;   // 結束後只剩補量會變；按任何按鈕都會立刻重讀
-  S.tickAt = Date.now(); S.ticking = true;
+  S.tickAt = Date.now(); S.ticking = true; const t0 = S.tickAt / 1000;
   try {
-    let d = await api(`/api/debate/${id}${S.data?.id === id && S.data.tag ? `?tag=${S.data.tag}` : ""}`, undefined, REMOTE() ? 30000 : 0); if (d.same) d = S.data; offline(false); if (S.current !== id) return;
+    let d = await api(`/api/debate/${id}${S.data?.id === id && S.data.tag ? `?tag=${S.data.tag}` : ""}`, undefined, REMOTE() ? 30000 : 0); syncClock(d.clock, t0); if (d.same) d = S.data; offline(false); if (S.current !== id) return;
     const was = S.data?.id === id ? S.data.running : undefined; S.data = d;
     try { render(d); } catch (e) {   // 匯入的檔案欄位不對：只有這一場看不到，不能說成連不上 App
       console.error(e); S.sig = "";
@@ -830,13 +838,13 @@ async function tick() {
   } catch (e) {
     if (e instanceof TypeError) offline(true);   // 連線失敗；伺服器回的錯誤照常顯示
     else if (S.current === id && S.lastErr !== e.message) { S.lastErr = e.message; toast(e.message, true); }
-  } finally { S.ticking = false; }
+  } finally { S.ticking = false; if (!S.tickAt) tick(); }   // 讀到一半時按了按鈕：手上這份是舊的，馬上再讀一次，不等下一輪
 }
 $("rerunBtn").onclick = async () => {
   if (!S.data) return;
   if (!confirm("全部重跑？\n\n會用同樣的題目、AI 和設定，從頭再來一次，並重新讀取附加檔。\n會重新使用額度；這一場會留在歷史紀錄。" + (S.data?.direct?.kind === "code" ? "\n\nAI 會直接修改資料夾裡目前的檔案。" : ""))) return;
   $("rerunBtn").disabled = true;
-  try { openSession((await api(`/api/debate/${S.current}/rerun`, {})).id); loadHistory(); } catch (e) { toast(e.message, true); }
+  try { openSession((await askReuse((reuse) => api(`/api/debate/${S.current}/rerun`, { reuse }))).id); loadHistory(); } catch (e) { toast(e.message, true); }
   $("rerunBtn").disabled = false;
 };
 $("pauseBtn").onclick = async () => {
@@ -866,12 +874,14 @@ $("sayBar").onsubmit = async (e) => {
 };
 
 $("crew").onclick = async (e) => {
-  const ai = e.target.closest("[data-addq]")?.dataset.addq, d = S.data; if (!ai || !d) return;
+  const ai = e.target.closest("[data-addq]")?.dataset.addq, d = S.data; if (!ai || !d || S.adding) return;
   const q = d.quota, coding = d.stage === "coding", cap = ((coding && d.code.caps) || q.caps)[ai] || {}, out = isOut(d, ai), name = AIS[ai]?.name || ai;
   const pct = q.mode === "percent" && cap.pct && (out || ai in (q.start || {}));   // 查不到 % 的 AI 用 tokens 算
   const v = prompt(`要替 ${name} 加多少${pct ? " %" : " tokens"}？\n\n這場已用 ${pct ? `${q.used?.[ai] || 0}%，上限 ${cap.pct}%` : `${fmt(tokUsed(d, ai, coding))}，上限 ${fmt(cap.tok || 0)}`}。${out ? `\n${name} 已經退出，加了就會回來。` : ""}${pct && shortTopic(d.topic) !== d.topic ? "\nRSI「整次最多」的上限也會一起加。" : ""}`, pct ? 5 : 30000);
   if (v === null) return;
-  try { await api(`/api/debate/${d.id}/add-quota`, { ai, [pct ? "pct" : "tok"]: +v || 0 }); toast(`已替 ${name} 加額度`); S.sig = ""; S.tickAt = 0; tick(); } catch (x) { toast(x.message, true); }
+  S.adding = ai; Object.assign(e.target.closest("[data-addq]"), { disabled: true, textContent: "加入中…" }); toast(`正在替 ${name} 加額度，要先查剩餘額度…`);   // 電腦要問官方工具還剩多少，可能要好幾秒
+  try { await api(`/api/debate/${d.id}/add-quota`, { ai, [pct ? "pct" : "tok"]: +v || 0 }); toast(`已替 ${name} 加額度`); } catch (x) { toast(x.message, true); }
+  S.adding = ""; S.sig = S.crew = ""; S.tickAt = 0; tick();   // crew 清掉才一定會重畫，按鈕不會卡在鎖住
 };
 
 const isOut = (d, ai) => !!d.left && ai in d.left;   // 額度到了、已退出討論的 AI
@@ -960,7 +970,7 @@ function render(d) {
   const who = d.running && !d.phase_ai ? (d.phase.match(/Claude|ChatGPT|Gemini/) || [""])[0] : "";
   const speaking = !d.running || d.paused ? [] : Object.keys(AIS).filter((k) => (d.phase_ai ? d.phase_ai.split(",").includes(k) : AIS[k].name === who));
   const canAdd = d.running && ["debate", "coding"].includes(d.stage) && d.quota?.caps && (d.quota.mode !== "percent" || Object.keys(d.quota.start || {}).length);
-  const crew = d.participants.map((p) => { const u = d.usage[p.ai] || { in: 0, out: 0 }; const out = isOut(d, p.ai); return `<div class="mem ${speaking.includes(p.ai) ? "speaking" : ""}${out ? " out" : ""}"${out ? ` title="${esc(d.left[p.ai])}"` : ""}><div class="avatar ${p.ai}">${(AIS[p.ai] || LEGACY[p.ai] || { L: "?" }).L}</div><div><b>${esc(label(d, p.ai, d.stage === "coding"))}</b><small>${out ? "已退出 · " : ""}${fmt(u.in + u.out)} tokens${out ? "" : quotaShort(p.ai, d)}</small>${canAdd ? `<button type="button" class="btn ghost tiny" data-addq="${p.ai}" aria-label="替 ${esc(label(d, p.ai, false))} 加額度">加額度</button>` : ""}</div></div>`; }).join("");
+  const crew = d.participants.map((p) => { const u = d.usage[p.ai] || { in: 0, out: 0 }; const out = isOut(d, p.ai); return `<div class="mem ${speaking.includes(p.ai) ? "speaking" : ""}${out ? " out" : ""}"${out ? ` title="${esc(d.left[p.ai])}"` : ""}><div class="avatar ${p.ai}">${(AIS[p.ai] || LEGACY[p.ai] || { L: "?" }).L}</div><div><b>${esc(label(d, p.ai, d.stage === "coding"))}</b><small>${out ? "已退出 · " : ""}${fmt(u.in + u.out)} tokens${out ? "" : quotaShort(p.ai, d)}</small>${canAdd ? `<button type="button" class="btn ghost tiny" data-addq="${p.ai}" aria-label="替 ${esc(label(d, p.ai, false))} 加額度"${S.adding ? " disabled" : ""}>${S.adding === p.ai ? "加入中…" : "加額度"}</button>` : ""}</div></div>`; }).join("");
   if (S.crew !== crew) $("crew").innerHTML = S.crew = crew;   // 沒變就不重畫：剛好按下去時按鈕才不會被換掉
   const [sc, scText] = consensusScore(d); $("meterFill").style.width = sc + "%"; $("meterLabel").textContent = scText;
   drawClock(d);
@@ -1162,13 +1172,15 @@ const capInputs = (d, key) => d.participants.map((p) => {
   const u = pctOf(d, p.ai) ? "pct" : "tok", left = fiveOf(p.ai)?.left ?? leftOf(p.ai);
   return `<label>${esc((AIS[p.ai] || { name: p.ai }).name)} 上限${u === "pct" && left !== undefined ? `（剩 ${left}%）` : ""}<span class="cap-in"><input data-keep="${key}-${u}-${p.ai}" data-${key}="${p.ai}" data-kind="${u}" type="number" min="${u === "pct" ? 1 : 10000}" step="${u === "pct" ? 1 : 10000}" value="${codeCapOf(p.ai)[u]}"><i>${u === "pct" ? "%" : "tokens"}</i></span></label>`; }).join("");
 const capValues = (key) => Object.fromEntries([...document.querySelectorAll(`[data-${key}]`)].map((el) => [el.dataset[key], { [el.dataset.kind]: +(el.value || el.defaultValue) }]));   // 清空 = 用原本填好的數字
+// 以前收集過資料（同一個資料夾，或附加的「以前的討論」）：問一次要不要沿用
+const askReuse = (send) => send().catch((e) => { if (e.code !== "reuse") throw e; return send(confirm(`${e.message}\n\n按「確定」沿用，只再查缺的和有疑問的（省額度）；\n按「取消」全部重新查（遊戲改版、資料可能過時的時候選這個）。`)); });
 function codeStartCard(d) {
   const c = S.config, need = d.needs_code === true;
   return `<div class="card surface ${need ? "need-code" : ""}">${need ? `<div class="need-badge">AI 們判斷這個問題需要寫程式，選好資料夾就能開始</div>` : ""}<h3>${need ? "進入寫程式階段" : "要讓 AI 們一起把它寫出來嗎？"}</h3><p class="desc">一位 AI 負責寫程式，其他 AI 審查程式碼並要求修正，直到審查通過或達到上限。完成後你可以再提出修正意見。</p>
     <div class="row"><button class="btn ghost" id="codeFolderBtn">${ic("folder")}${d.folder ? "更換" : "選擇"}專案資料夾</button><span class="folder" id="codeFolder" data-folder="${esc(d.folder)}">${esc(d.folder || "尚未選擇（可選空資料夾建立新專案）")}</span></div>
     <div class="code-form">
       <label>誰來寫程式 <select id="codeWriter">${d.participants.map((p) => `<option value="${p.ai}" ${p.ai === "claude" ? "selected" : ""}>${esc(label(d, p.ai))}</option>`).join("")}</select></label>
-      <label>審查最多幾輪 <input id="codeRounds" type="number" min="1" max="4" value="${c.review_rounds}"></label>
+      <label>審查最多幾輪（上限 4） <input id="codeRounds" type="number" min="1" max="4" value="${c.review_rounds}"></label>
       ${capInputs(d, "ccap")}
     </div>
     ${totalRow(d, "codeTotal", "寫程式總上限", "全部 AI 加起來最多用", codeTotalDefault(d))}
@@ -1181,7 +1193,7 @@ function docStartCard(d) {
     <div class="row doc-kinds"><label class="switch"><input type="checkbox" data-keep="pptx" data-dkind="pptx" checked><span></span>簡報（PPT）</label><label class="switch"><input type="checkbox" data-keep="docx" data-dkind="docx" checked><span></span>Word</label><label class="switch"><input type="checkbox" data-keep="xlsx" data-dkind="xlsx"><span></span>Excel</label></div>
     <div class="row doc-kinds" id="docPages"></div>
     <p class="desc">分工：每份工作最多選兩個 AI 分著做（Excel 表格只能一個），不選就自動分配。</p><div class="picks" id="docPicks"></div>
-    <div class="code-form"><label>審稿最多幾輪 <input id="docRounds" data-keep="docRounds" type="number" min="1" max="4" value="1"></label></div>
+    <div class="code-form"><label>審稿最多幾輪（上限 4） <input id="docRounds" data-keep="docRounds" type="number" min="1" max="4" value="1"></label></div>
     <b>做文件上限</b><p class="desc">每個 AI 這次最多能用掉多少額度，到了就停。跟討論、寫程式分開算，已照主畫面設定填好，可以改。</p>
     <div class="code-form">${capInputs(d, "dcap")}</div>
     <p class="desc">圖片是 AI 畫的圖表和示意圖，不是照片。</p>
@@ -1238,7 +1250,7 @@ function codeDoneCard(d) {
   const c = d.code, t = { approved: c.unseen?.length ? "審查通過（有檔案沒看完）" : "審查通過", solo: "寫好了（只有一個 AI，沒有別人審查）", limit: d.limit_reason ? "額度到上限，先停在這裡" : c.no_end ? "審查沒有結論" : "已達審查上限", stopped: "已停止", paused: "已暫停：檔案有變動", error: "發生錯誤" }[c.status] || "完成";
   const syn = c.syntax || [];
   return `<div class="card surface"><h3>${t}</h3><p class="desc">專案：${esc(c.folder)}　·　變更 ${c.changed.length} 個檔案　·　用了 ${fmt(c.used)} tokens</p>
-    <div class="row doc-files"><button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button></div>
+    <div class="row doc-files">${!c.self_dev && c.changed.some((f) => /\.html?$/i.test(f.path) && f.status !== "刪除") ? `<button class="btn primary" data-dopen="@site">打開網站</button>` : ""}<button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button></div>
     ${planBox(c, c.status !== "approved")}
     ${resumeBox(c)}
     ${syn.length ? `<div class="warnbox">自動語法檢查還有 <b>${syn.length}</b> 個錯誤沒修好，檔案可能打不開或按了沒反應：${syn.slice(0, 3).map((e) => `<br><code>${esc(e.path)}</code> 第 ${esc(e.line)} 行：${esc(e.msg)}`).join("")}<br>可以在下面送出「修正語法錯誤」讓 AI 再修一次。</div>` : ""}
@@ -1288,7 +1300,7 @@ function bindCards(d) {
     const folder = $("codeFolder").dataset.folder; if (!folder) return toast("請先選擇專案資料夾");
     if (!confirm(`AI 會修改這個資料夾中的檔案：\n${folder}\n\n（已自動備份，可一鍵還原）確定開始？`)) return;
     const body = { folder, writer: $("codeWriter").value, review_rounds: +$("codeRounds").value, caps: capValues("ccap"), total: totalOf("codeTotal") };
-    const go = async (reload) => { await api(`/api/debate/${id}/code`, { ...body, reload }); S.sig = ""; S.tickAt = 0; tick(); };
+    const go = async (reload) => { await askReuse((reuse) => api(`/api/debate/${id}/code`, { ...body, reload, reuse })); S.sig = ""; S.tickAt = 0; tick(); };
     try { await go(false); }
     catch (e) {
       if (e.code !== "mismatch") return toast(e.message, true);
@@ -1495,6 +1507,7 @@ function rsiUI() {
   $("rsiOut").querySelectorAll("[data-rsid]").forEach((b) => (b.onclick = () => { $("settingsModal").classList.add("hidden"); openSession(b.dataset.rsid); }));
   $("rsiOut").querySelectorAll("[data-radd]").forEach((b) => (b.onclick = async () => {
     const ai = b.dataset.radd, v = prompt(`要替 ${AIS[ai]?.name || ai} 加多少 %？\n\n這次 RSI 已用 ${r.used?.[ai] || 0}%，整次最多 ${r.totals[ai]}%。正在跑的那一場也會一起加。`, 5); if (v === null) return;
+    b.disabled = true; toast("正在加額度，要先查剩餘額度…");
     try { await api("/api/rsi", { act: "add", ai, pct: +v || 0 }); toast(`已替 ${AIS[ai]?.name || ai} 加額度`); } catch (e) { toast(e.message, true); } rsiPoll();
   }));
   if ($("rsiDrop")) $("rsiDrop").onclick = async () => { if (!confirm("捨棄全部通過測試、還沒安裝的改進？\n\n這個 App 不會有任何改變，但要再修一次就得重新花額度。")) return; try { await api("/api/rsi", { act: "discard" }); } catch (e) { toast(e.message, true); } rsiPoll(); };
