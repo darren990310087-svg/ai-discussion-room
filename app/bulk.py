@@ -553,6 +553,15 @@ def write_set(folder, st, rows, site=True):
     return rel if _put(os.path.join(folder, rel), (text + "\n").encode("utf-8", "replace")) else ""
 
 
+def filled(folder, st, site=True):
+    """資料夾裡這一組的資料檔是不是已經有內容。"""
+    try:
+        with open(os.path.join(folder, DIR, st["name"] + (".js" if site else ".json")), encoding="utf-8", errors="replace") as f:
+            return '"rows":[{' in f.read()
+    except OSError:
+        return False
+
+
 def report(folder, sets):
     """每一格的可信度和其他說法，用 Excel 打得開的表格列出來，方便使用者抽查。"""
     out = io.StringIO()

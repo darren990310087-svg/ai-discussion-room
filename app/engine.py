@@ -221,6 +221,7 @@ REVIEW_DIFF = 60_000         # 審查時一批最多幾個字的差異，超過�
 REVIEWERS = 2               # 分批審查時，每一批由幾個人看（輪流）。只有一批時每個人都看
 MAX_PAGES, SITE_PAGES, PAGE_REST = 120, 40, 15   # 整頁讀網路資料：最多幾頁、同一個網站最多幾頁、全部連不上時等幾秒再試
 IDLE_READS = 8   # 整頁讀：連續給 AI 看幾份都沒有查到更多，就不再往下讀，剩下的一個一個查
+PREP = .5   # 收集資料的額度：讀網頁以前最多用到幾成
 COLLECT, COLLECT_WRITER, WRITE = .5, .3, .85   # 寫程式的額度：收集資料最多用到幾成（寫的人要留多一點）、寫到幾成就先交給別人審查
 ONE_FILE = "網站（單一檔案）.html"
 CODE_ITEMS, MAX_ITEMS, ITEM_CHARS = 5, 200, 300   # 寫程式一次先做清單上的幾項、清單最多幾項、一項最多幾個字
@@ -2728,10 +2729,10 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             return set(self.ais())
         return {ai for ai, *_ in self.over_all({a: {k: (v or 0) * part for k, v in x.items()} for a, x in caps.items()}, True, known)}
 
-    def spare(self):
-        """還能收集資料的 AI：每個人都要留額度給後面的寫程式和審查，寫的人留多一點。"""
+    def spare(self, part=1):
+        """還能收集資料的 AI：每個人都要留額度給後面的寫程式和審查，寫的人留多一點。part：只能用到收集額度的幾成。"""
         w = self.data["code"]["writer"]
-        half, less = self.past(COLLECT), self.past(COLLECT_WRITER, True)
+        half, less = self.past(COLLECT * part), self.past(COLLECT_WRITER * part, True)
         return [a for a in self.ais() if a not in (less if a == w else half)]
 
     def plan_left(self):
@@ -2788,7 +2789,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         for st in c.get("data") or []:
             if st["from"] == "web":
                 bulk.merge(st)
-        self.tidy_names()
+        self.tidy_names(early=True)
         if "names_only" not in c and any(st["from"] == "web" and st.get("seed") for st in c.get("data") or []):   # 1.01 較早的紀錄沒有記是哪個檔案
             used = {st["file"] for st in c["data"]}
             c["names_only"] = [f["name"] for f in self.data.get("files") or [] if not f["name"].startswith(convert.OLD) and f["name"] not in used]
@@ -2974,13 +2975,13 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         kinds = "\n".join(f"- {st['name']}：{st['title']}（{st['about']}）" for st in sets)
         p = c.get("pages")
         if p is None:
-            on = self.spare()[:2]
+            on = (self.spare(PREP) or self.spare())[:2]
             self.set_phase("找一次寫很多筆的網頁…", ",".join(on))
             got = self.fan([(ai, f"""主題：{self.data['topic'][:600]}
 要收集：
 {kinds}
 
-上網找出「一頁就寫了很多筆」的網頁：圖鑑、總表、清單、攻略目錄優先，再來是內容完整的單篇。每一種都要有，官方網站和不同的網站都要找，版本和語言要符合。只列真的打開看過的完整網址，最多 25 個，最有用的放前面。
+上網找出「一頁就寫了很多筆」的網頁：圖鑑、總表、清單、攻略目錄優先，再來是內容完整的單篇。每一種都要有，官方網站和不同的網站都要找，版本和語言要符合。只列真的打開看過的完整網址，最多 25 個，最有用的放前面。最多搜尋和打開網頁共 15 次，內容不用抄，App 會自己讀。
 ```json
 {{"pages": ["網址"]}}
 ```""") for ai in on])
@@ -3071,7 +3072,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 
     def parts_of(self, file):
         """附加的長文字切成一段一段。前後段重疊一點，剛好切在一筆中間也看得到。"""
-        text = self.given()[1].get(file) or ""
+        text = re.sub(r"(?is)<style\b.*?</style>", "", self.given()[1].get(file) or "")   # 網頁的樣式碼沒有資料，不用花額度看
         return [text[i:i + bulk.CHUNK] for i in range(0, max(1, len(text) - 600), bulk.CHUNK - 600)] if text else []
 
     def seed_names(self):
@@ -3105,18 +3106,21 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 st["seed"] = at + len(now)
             self.save()
 
-    def tidy_names(self):
-        """同一個東西的不同寫法和別種語言的名稱併在一起，不屬於這一組的拿掉。不先做的話，英文網頁上的會全部變成新的一筆，來源也對不起來。"""
+    def tidy_names(self, early=False):
+        """同一個東西的不同寫法和別種語言的名稱併在一起，不屬於這一組的拿掉。不先做的話，英文網頁上的會全部變成新的一筆，來源也對不起來。
+        early：還沒讀網頁。這時不上網查，額度用掉一半也先不整理，留給讀網頁；讀完再補做。"""
         c = self.data["code"]
         for st in c.get("data") or []:
             n = len(st["names"])
-            if st["from"] != "web" or st["file"] or st["done"] or n < 2 or st.get("tidy") == n or st.get("fixed") and len(st.get("also") or {}) == n:
+            same = st.get("tidy") == n or st.get("fixed") and len(st.get("also") or {}) == n
+            if st["from"] != "web" or st["file"] or st["done"] or n < 2 or same and (early or not st.get("ask")):
                 continue
-            on = self.spare()[:2]
-            if self.stop_flag.is_set() or not on:
+            on = self.spare(PREP if early else 1)[:2]
+            if self.stop_flag.is_set() or not on or early and len(on) < min(2, len(self.ais())):
                 return
-            self.set_phase(f"整理「{st['title']}」的名稱（{n} 個）…", ",".join(on))
-            got = [j for j in self.fan([(ai, f"""要收集：{st['title']}（{st['about']}）
+            if not same:
+                self.set_phase(f"整理「{st['title']}」的名稱（{n} 個）…", ",".join(on))
+            got = [] if same else [j for j in self.fan([(ai, f"""要收集：{st['title']}（{st['about']}）
 下面是目前的名稱清單，一行一個，「｜」後面是已經查到的內容。名稱來自不同的網站和語言，有些其實是同一個東西：
 {bulk.hints(st)}
 
@@ -3128,8 +3132,9 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 ```json
 {{"same": [["主要名稱", "別的寫法", "英文名"]], "drop": ["名稱"]}}
 ```""") for ai in on], web=False) if j]   # 不上網：實測上網對照三百個名稱要三十幾萬 tokens
-            joined, gone = bulk.tidy(st, got)
-            if self.data.get("web_ok", self.data.get("web")) and (ask := bulk.unsure(st, got)) and not self.stop_flag.is_set() and (on := self.spare()[:1]):
+            joined, gone = bulk.tidy(st, got) if got else ([], [])
+            st["ask"] = [g for g in st.get("ask") or [] if len({bulk.known(st, x) or x for x in g}) > 1] if same else bulk.unsure(st, got)
+            if not early and self.data.get("web_ok", self.data.get("web")) and (ask := st["ask"]) and not self.stop_flag.is_set() and (on := self.spare()[:1]):
                 self.set_phase(f"上網查「{st['title']}」的名稱：{len(ask)} 組看法不同…", on[0])
                 more = [j for j in self.fan([(on[0], f"""要收集：{st['title']}（{st['about']}）
 下面每一行的名稱，有的 AI 說是同一個東西，有的沒有這樣說。上網查清楚，先找同時寫了兩種語言或兩種名稱的網頁，一頁常常可以對好幾組。最多搜尋和打開網頁共 12 次，查不到的就不要寫。
@@ -3140,6 +3145,7 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
 {{"same": [["名稱", "名稱"]]}}
 ```""")]) if j]
                 joined += bulk.tidy(st, [{"same": ask}, *more])[0] if more else []
+                st["ask"] = []
             st["tidy"] = len(st["names"])
             if joined or gone:
                 eg = lambda x: "、".join(x[:8]) + ("…" if len(x) > 8 else "")
@@ -3273,11 +3279,16 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
             data = rows.get(st["file"], []) if st["from"] == "table" else bulk.table(st)
             if st["from"] == "table" and not data:   # 檔案不見了：留著上次寫好的
                 continue
+            st["kept"] = not data and not st.get("count") and bulk.filled(c["folder"], st, c.get("data_site", True))
+            if st["kept"]:   # 這次還沒查到：不能用空的蓋掉網站原本的
+                st["count"], st["head"] = 0, []
+                continue
             st["count"], st["head"] = len(data), data[:2]
             out.append(bulk.write_set(c["folder"], st, data, c.get("data_site", True)))
-        out.append(bulk.report(c["folder"], sets) if any(st["from"] != "table" for st in sets) else "")
+        new = [st for st in sets if st["from"] != "table" and not st.get("kept")]
+        out.append(bulk.report(c["folder"], sets) if new else "")
         out = [x for x in out if x]
-        if not out:
+        if not out and not any(st.get("kept") for st in sets):
             return
         self.mark_written([os.path.join(c["folder"], x) for x in out])
         self._digest_for = None
@@ -3286,8 +3297,8 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
             for st in sets:
                 ok, one, bad, off, met = bulk.count(st)
                 hint = sum(len(x["_maybe"]) for x in bulk.table(st)) if st["from"] != "table" else 0
-                lines.append(f"- {st['title']}：{st['count']} 筆" + ("，全部照你的檔案" if st["from"] == "table" else f"，{ok} 格確認（其中 {one} 格只有一個來源），{hint} 格待確認（有放進網站並標明），{bad - hint} 格沒有可信的內容（留空）") + (f"，{off} 格跟官方寫的不同，官方可能有誤" if off else "") + (f"。另外 {len(st['names']) - st['count']} 筆沒有查到可信的內容，沒有放進去" if st["from"] == "web" and len(st["names"]) > st["count"] else "") + ("" if st["done"] else "（還沒收集完：剩下的額度要留給寫程式和審查。替 AI 加額度，就會接著查）") + "".join(f"\n  - {s} 跟別的來源比對過 {a} 格，{b} 格一致" for s, a, b in met))
-            self.add(agent="system", kind="note", body="📚 資料準備好了：\n" + "\n".join(lines) + (f"\n每一格的可信度、來源和其他說法在「{bulk.DIR}\\核對結果.csv」，可以用 Excel 打開抽查。百分比是照證據強弱和實際比對的結果算的，不是保證正確。" if any(st["from"] != "table" for st in sets) else ""))
+                lines.append(f"- {st['title']}：{st['count']} 筆" + ("，全部照你的檔案" if st["from"] == "table" else f"，{ok} 格確認（其中 {one} 格只有一個來源），{hint} 格待確認（有放進網站並標明），{bad - hint} 格沒有可信的內容（留空）") + (f"，{off} 格跟官方寫的不同，官方可能有誤" if off else "") + (f"。另外 {len(st['names']) - st['count']} 筆沒有查到可信的內容，沒有放進去" if st["from"] == "web" and len(st["names"]) > st["count"] else "") + ("。網站上原本的資料先留著" if st.get("kept") else "") + ("" if st["done"] else "（還沒收集完：剩下的額度要留給寫程式和審查。替 AI 加額度，就會接著查）") + "".join(f"\n  - {s} 跟別的來源比對過 {a} 格，{b} 格一致" for s, a, b in met))
+            self.add(agent="system", kind="note", body="📚 資料準備好了：\n" + "\n".join(lines) + (f"\n每一格的可信度、來源和其他說法在「{bulk.DIR}\\核對結果.csv」，可以用 Excel 打開抽查。百分比是照證據強弱和實際比對的結果算的，不是保證正確。" if new else ""))
 
     def data_text(self):
         """告訴寫程式和審查的 AI 資料檔怎麼用。"""
@@ -3712,7 +3723,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         c = self.data["code"]
         self.collect()
         web = [st for st in c.get("data") or [] if st["from"] == "web"]
-        if c.get("changed") and web and not all(st["done"] for st in web) and not any(st.get("count") for st in web) and not self.stop_flag.is_set():
+        if (c.get("changed") or any(st.get("kept") for st in web)) and web and not all(st["done"] for st in web) and not any(st.get("count") for st in web) and not self.stop_flag.is_set():
             # 網站已經有了、要換的資料卻一筆都沒有：再寫也是空的，把額度留給收集
             self.add(agent="system", kind="note", body="⏸ 收集資料的額度用到上限了，但還沒有查到能用的資料，所以先不改程式，省下額度。替 AI 加額度再繼續，會接著查，查到才改網站。")
             c["status"] = "limit"

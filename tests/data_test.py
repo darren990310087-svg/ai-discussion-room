@@ -216,7 +216,7 @@ def seed2(ai, system, prompt, cfg, **k):
     if "要查：" in prompt or "只查這些欄位" in prompt: calls.append(("slow", ai, True, prompt, system)); return {"text": J({"rows": []}), "in": 1, "out": 1, "cost": 0}
     return fake(ai, system, prompt, cfg, **k)
 TIDY.update(same=[["頭盔", "Helmet"]], drop=["編錯的"]); SPLIT.append(["靴子", "Boots"]); site[W2] = (site[W2][0] + "。 Helmet armor 50", ""); providers.call = seed2; d = wait(go(F9, reuse=False, files=e.load_attachments([{"path": note2}], "t"))); assert not d["error"], d["error"]
-assert d["code"]["data"][0]["also"] == {"頭盔": ["Helmet"], "靴子": ["Boots"]} and next(i for i, x in enumerate(calls) if x[0] == "tidy") < next(i for i, x in enumerate(calls) if x[0] == "pages"), "要在讀網頁之前先整理名稱"; assert not any(x[2] for x in calls if x[0] == "tidy"), "整份清單不上網，不然很花額度"; [ask] = [x for x in calls if x[0] == "ask"]; assert ask[2] and "靴子｜Boots" in ask[3] and "Helmet" not in ask[3], "只有看法不同的才上網"
+assert d["code"]["data"][0]["also"] == {"頭盔": ["Helmet"], "靴子": ["Boots"]} and next(i for i, x in enumerate(calls) if x[0] == "tidy") < next(i for i, x in enumerate(calls) if x[0] == "pages"), "要在讀網頁之前先整理名稱"; assert not any(x[2] for x in calls if x[0] == "tidy"), "整份清單不上網，不然很花額度"; [ask] = [x for x in calls if x[0] == "ask"]; assert ask[2] and "靴子｜Boots" in ask[3] and "Helmet" not in ask[3], "只有看法不同的才上網"; assert calls.index(ask) > max(i for i, x in enumerate(calls) if x[0] == "copy"), "讀完網頁才上網查名稱"
 arm, food = {x["name"]: x for x in data("armor", F9)["rows"]}, data("food", F9)["rows"]
 assert arm["頭盔"]["def"] == "50" and arm["頭盔"]["_maybe"] == ["def"] and arm["新護甲"]["def"] == "77" and "編的" not in arm and "靴子" not in arm and food[0]["eff"] == "槍械傷害提高 25%" and food[0]["_source"] == W2, (arm, food)
 cp = [x for x in calls if x[0] == "copy"]; assert len(cp) == 1 and not cp[0][2] and "跟這個無關" not in cp[0][3] and tries[W2] >= 3 and any("待確認（有放進網站" in x["body"] for x in d["messages"]), (len(cp), tries)
@@ -228,4 +228,13 @@ c = s.data["code"]; c.update(changed=[{"path": "index.html", "status": "新增"}
 for x in c["data"]: x.update(rows={}, done=False, count=0)
 s.write_all = lambda *a: (_ for _ in ()).throw(AssertionError("白寫了")); s._code_steps("x"); assert c["status"] == "limit" and "先不改程式" in s.data["messages"][-1]["body"]
 websearch.open_pages = old_open; print("PASS whole pages read")
+# 12 還沒查到新的：不能用空的蓋掉網站原本的資料，也不能接著白寫程式；這一場自己寫過的可以清空
+s = e.Session.from_data(U, storage.load_debate("t", d["id"]), storage.load_config()); c = s.data["code"]; js, rep = (os.path.join(F9, bulk.DIR, x) for x in ("armor.js", "核對結果.csv")); was = open(js, "rb").read(), open(rep, "rb").read(); assert b'"rows":[{' in was[0]
+c["data"] = c["data"][:1]; st = c["data"][0]; st.update(rows={}, done=False, count=0); s.put_data(tell=True); assert (open(js, "rb").read(), open(rep, "rb").read()) == was and "原本的資料先留著" in s.data["messages"][-1]["body"] and "核對結果.csv" not in s.data["messages"][-1]["body"]
+c.update(changed=[]); s.collect = lambda: None; s.write_all = lambda *a: (_ for _ in ()).throw(AssertionError("白寫了")); s._code_steps("x"); assert c["status"] == "limit"
+st["count"] = 2; s.put_data(); assert b'"rows":[]' in open(js, "rb").read(); print("PASS old data kept")
+# 13 讀網頁以前：額度用掉一半就先不整理名稱；網頁的樣式碼不送給 AI
+st.update(names=["頭盔", "靴子"], ask=[], also={}); st.pop("tidy", None); s.spare = lambda part=1: ["gpt", "gemini"] if part == 1 else ["gemini"]; asked = []; s.fan = lambda jobs, web=True: asked.append((len(jobs), web)) or [{"same": []}] * len(jobs)
+s.tidy_names(early=True); assert not asked and "tidy" not in st; s.tidy_names(); assert asked == [(2, False)] and st["tidy"] == 2
+s.given = lambda: ([], {"a.html": "<style>\nbody{}\n</style><b>頭盔</b><STYLE x>p{}</STYLE>"}); assert s.parts_of("a.html") == ["<b>頭盔</b>"]; print("PASS pages first")
 print("ALL OK")
