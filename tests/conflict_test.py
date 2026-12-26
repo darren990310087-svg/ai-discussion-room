@@ -103,4 +103,8 @@ os.chmod(f, 0o666); assert put("x = 6\n" * 1000) == ["big.py"] and "x = 6" in rd
 # 給 AI 看的說明檔：會送給每個 AI、不能太長，提到的名稱都還在程式裡（改名就要一起改說明）
 import re
 A = os.path.dirname(os.path.abspath(e.__file__)); doc = open(os.path.join(A, "AGENTS.md"), encoding="utf-8").read(); code = "".join(open(os.path.join(A, x), encoding="utf-8").read() for x in os.listdir(A) if x.endswith(".py")); names = set(re.findall(r"`([A-Za-z_]+)`", doc)) - {"app"}
-assert len(doc) < 2500 and len(names) >= 14 and not [n for n in names if n not in code], (len(doc), [n for n in names if n not in code]); assert set(re.findall(r"`([a-z]+\.py)`", doc)) == {x for x in os.listdir(A) if x.endswith(".py")} and os.path.isfile(os.path.join(A, "ui", "app.js")); r = e.load_rules(A); assert r["name"] == "AGENTS.md" and "realpath" in r["content"] and not r["cut"] and "agents.md" in rsi.PROTECTED; print("PASS app guide is current"); sys.stdout.flush(); os._exit(0)
+assert len(doc) < 2500 and len(names) >= 14 and not [n for n in names if n not in code], (len(doc), [n for n in names if n not in code]); assert set(re.findall(r"`([a-z]+\.py)`", doc)) == {x for x in os.listdir(A) if x.endswith(".py")} and os.path.isfile(os.path.join(A, "ui", "app.js")); r = e.load_rules(A); assert r["name"] == "AGENTS.md" and "realpath" in r["content"] and not r["cut"] and "agents.md" in rsi.PROTECTED; print("PASS app guide is current")
+# 暫停中關掉視窗：背景還有工作在等「繼續」，App 也要能結束
+end = open(os.path.join(A, "main.py"), encoding="utf-8").read().split('if __name__ == "__main__":')[1]
+stuck = "import os, threading\nfrom concurrent.futures import ThreadPoolExecutor\ndef main():\n    ThreadPoolExecutor(1).submit(threading.Event().wait)\nif True:" + end
+assert subprocess.run([sys.executable, "-c", stuck], timeout=20).returncode == 0; print("PASS closes while paused"); sys.stdout.flush(); os._exit(0)

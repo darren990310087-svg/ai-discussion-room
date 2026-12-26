@@ -724,3 +724,4 @@ def open_window(url, browser=False):
 
 if __name__ == "__main__":
     main()
+    os._exit(0)   # 一般的結束會等所有工作做完；暫停中的工作永遠在等「繼續」，App 就關不掉
