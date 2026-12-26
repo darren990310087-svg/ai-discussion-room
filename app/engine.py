@@ -2788,11 +2788,13 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         for st in c.get("data") or []:
             if st["from"] == "web":
                 bulk.merge(st)
+        self.tidy_names()
         if "names_only" not in c and any(st["from"] == "web" and st.get("seed") for st in c.get("data") or []):   # 1.01 較早的紀錄沒有記是哪個檔案
             used = {st["file"] for st in c["data"]}
             c["names_only"] = [f["name"] for f in self.data.get("files") or [] if not f["name"].startswith(convert.OLD) and f["name"] not in used]
         better = self.recheck()
         self.read_pages()
+        self.tidy_names()   # 網頁上又多了新名稱
         while todo := [st for st in c.get("data") or [] if not st["done"]]:   # 每一組輪流查一批：額度不夠時，每一組都有一些查好的
             for st in todo:
                 if st["from"] != "table" and (self.stop_flag.is_set() or not self.spare()):
@@ -2864,7 +2866,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 只有成品要放「很多筆同類的真實資料」（例如圖鑑、清單、商品、規格，10 筆以上）才需要準備。一般的程式、修改、介紹頁不需要：sets 給空陣列。
 - from："table" = 直接用附加的表格，全部的列都會放進去；"text" = 從附加的文字整理出來；"web" = 上網查。file 照上面的名稱寫；"web" 只有名稱要從附加的文字檔列出時才寫。
 - name：英文小寫代號。title：中文名稱。about：要收集的範圍、哪個版本或地區、排除什麼，寫清楚。
-- fields：每一筆要查的欄位 [英文小寫代號, 中文名稱]，名稱不用列，最多 {bulk.MAX_FIELDS} 個，只列查得到、使用者真的要的。來源網址 App 自己會記，不要列。最多 {bulk.MAX_SETS} 組。
+- fields：每一筆要查的欄位 [英文小寫代號, 中文名稱]，名稱不用列，最多 {bulk.MAX_FIELDS} 個，只列查得到、使用者真的要的。一個欄位只放一件事，不同網站才比得起來：「效果數值」要拆成暴擊率、暴擊傷害、特效說明這樣；各網站本來就不一樣的（評分、更新日期）使用者有要才列。來源網址 App 自己會記，不要列。最多 {bulk.MAX_SETS} 組。
 - names：只有「就是固定這幾個、你確定一個都沒漏」的才列（八大行星、十二生肖、使用者指定的那幾款），最多 30 個，每個寫 [使用者看得懂的名稱, 英文或別種語言的名稱]；其他的（遊戲的全部武器這種）給空的，App 會上網找。
 - official：這個主題的官方網站網域，不確定就空的。
 - site：成品是不是用瀏覽器打開的網頁。
@@ -3103,6 +3105,34 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 st["seed"] = at + len(now)
             self.save()
 
+    def tidy_names(self):
+        """同一個東西的不同寫法和別種語言的名稱併在一起，不屬於這一組的拿掉。不先做的話，英文網頁上的會全部變成新的一筆，來源也對不起來。"""
+        c = self.data["code"]
+        for st in c.get("data") or []:
+            n = len(st["names"])
+            if st["from"] != "web" or st["file"] or st["done"] or n < 2 or st.get("tidy") == n or st.get("fixed") and len(st.get("also") or {}) == n:
+                continue
+            on = self.spare()[:2]
+            if self.stop_flag.is_set() or not on:
+                return
+            self.set_phase(f"整理「{st['title']}」的名稱（{n} 個）…", ",".join(on))
+            got = [j for j in self.fan([(ai, f"""要收集：{st['title']}（{st['about']}）
+下面是目前的名稱清單，來自不同的網站和語言，有些其實是同一個東西：
+{chr(10).join(st['names'])}
+
+- same：同一個東西的不同寫法、簡稱、別種語言的正式名稱寫成一組。第一個寫清單上最適合當主要名稱的（跟使用者同一種語言），再接清單上其他的寫法，最後接清單上沒有、但別的網站會用的正式名稱（例如英文名）。一組最多 6 個，名稱照抄清單，不要改。
+- 同系列、同型號但不同款的是不同的東西（基本款和特別款也是），不能放在一起。只寫查到或確定的，不確定就不要寫。
+- drop：清單上不屬於要收集的：別的種類、分類的名稱、只換外觀的造型。
+```json
+{{"same": [["主要名稱", "別的寫法", "英文名"]], "drop": ["名稱"]}}
+```""") for ai in on], web=bool(self.data.get("web_ok", self.data.get("web")))) if j]
+            joined, gone = bulk.tidy(st, got)
+            st["tidy"] = len(st["names"])
+            if joined or gone:
+                eg = lambda x: "、".join(x[:8]) + ("…" if len(x) > 8 else "")
+                self.add(agent="system", kind="note", body=f"🔗 「{st['title']}」的名稱從 {n} 個整理成 {len(st['names'])} 個" + (f"。同一個東西併在一起：{eg([f'{b} → {a}' for a, b in joined])}" if joined else "") + (f"。不屬於這一種，拿掉：{eg(gone)}" if gone else ""))
+            self.save()
+
     def fill_text(self, st):
         """從使用者附的長文字整理：App 切成一段一段，全部讀完。"""
         parts = self.parts_of(st["file"])
@@ -3133,7 +3163,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         st["done"] = st["at"] >= len(parts)
 
     def add_names(self, st, names):
-        have = {bulk.key(n) for n in st["names"]}
+        have = {bulk.key(n) for n in st["names"]} | set(st.get("skip") or [])
         for n in names:
             n = str(n).strip()[:80]
             if bulk.key(n) and bulk.key(n) not in have and len(st["names"]) < bulk.MAX_ROWS:

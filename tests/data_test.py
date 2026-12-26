@@ -64,6 +64,15 @@ assert x["names"] == ["木星", "土星"] and x["listed"] and x["fixed"] and lis
 bulk.alias(x, "土星", "Jupiter"); bulk.alias(x, "土星", "Saturn"); assert bulk.aka(x, "土星") == ["土星", "Saturn"]; bulk.add(x, "木星", "d", "1", W, "web"); y = bulk.saved({"at": 1, "sets": [x]})["sets"][0]; assert bulk.known(y, "Saturn") == "土星"
 [x] = bulk.clean_plan({"sets": [{"name": "guns", "from": "web", "file": "a.txt", "fields": [["d", "x"]], "names": ["M4"]}]}, {"a.txt": "text"}); assert x["names"] == [] and not x["listed"]
 print("PASS same number, different words")
+# 中英文、不同寫法的名稱併在一起：兩個 AI 都這樣說才算；基本款和特別款不會混在一起；拿掉的不會再加回來
+def guns(**k): return {"names": ["絕響", "SN700", "SN700 - Finale", "SN700 Finale Customize", "沙鷹 大白鯊", "DE.50 - Jaws", "Finale 2"], "rows": {"絕響": {"crit": [["10%", A, "web"]]}, "SN700 - Finale": {"crit": [["10%", B, "web"]]}, "SN700": {"crit": [["2%", B, "web"]]}}, "fields": {"crit": "暴擊率"}, "official": [], "at": 3, **k}
+one = {"same": [["絕響", "SN700 - Finale", "Zuexiang"], ["沙鷹 大白鯊", "DE.50 - Jaws"], ["SN700", "Finale 2"], "壞的", [1]], "drop": ["SN700 Finale Customize", "SN700"]}
+two = {"same": [["SN700 - finale", "絕響", "Zuexiang"], ["DE.50 - Jaws", "沙鷹 大白鯊", "Desert Eagle Jaws"]], "drop": ["SN700 Finale Customize", 5]}
+x = guns(); assert bulk.doubts(x, ["絕響"]); got = bulk.tidy(x, [one, two]); assert got == ([("絕響", "SN700 - Finale"), ("沙鷹 大白鯊", "DE.50 - Jaws")], ["SN700 Finale Customize"]), got
+assert x["names"] == ["絕響", "SN700", "沙鷹 大白鯊", "Finale 2"] and x["at"] == 2 and not bulk.doubts(x, ["絕響"]) and len(x["rows"]["SN700"]["crit"]) == 1, x
+assert bulk.known(x, "SN700 - Finale") == "絕響" == bulk.known(x, "Zuexiang") and bulk.known(x, "SN700") == "SN700" and not bulk.known(x, "Desert Eagle Jaws") and x["skip"] == [bulk.key("SN700 Finale Customize")], x
+x = guns(fixed=True); assert bulk.tidy(x, [{"drop": ["SN700"]}]) == ([], []) and "SN700" in x["names"]; x = guns(); assert bulk.tidy(x, []) == bulk.tidy(x, [{}]) == bulk.tidy(x, [{"same": 1, "drop": 2}]) == ([], []) and x["names"] == guns()["names"]
+assert not bulk.clash("Sniper Rifle", "狙擊槍") and bulk.clash("手槍", "步槍") and bulk.clash("Pistol", "Rifle") and bulk.clash("5 kg", "6 公斤") and bulk.clash("4%", "6%"); print("PASS names tidied")
 
 # 2 計畫檢查：代號不能亂取，檔案要真的有
 P = lambda **k: {"name": "w", "title": "武器", "from": "web", "fields": [["atk", "攻擊"]], **k}
@@ -83,17 +92,17 @@ x = os.path.join(T, "x.xlsx"); sheets.xlsx(x, book[0] if isinstance(book, tuple)
 [(t, r)] = bulk.tables("x.xlsx", "", open(x, "rb").read()); assert t == "一" and [list(v.values())[:2] for v in r[-2:]] == [["甲", "1"], ["乙", "2"]], (t, r); print("PASS tables read whole")
 
 # 4 整場：表格全部進網站、上網查的逐格核對、有疑問的對官方；資料檔不送審
-INDEX, COPY = [], lambda p: []
+INDEX, COPY, TIDY = [], lambda p: [], {}
 calls = []; J = lambda o: f"```json\n{json.dumps(o, ensure_ascii=False)}\n```"
 plan = {"site": True, "official": ["game.com"], "sets": [P(name="mine", title="我的", **{"from": "table"}, file="武器.csv"), P(name="armor", title="護甲", fields=[["def", "防禦"], ["set", "套裝"]]), P(name="lore", title="人物", **{"from": "text"}, file="故事.txt", fields=[["job", "職業"]])]}
 story = os.path.join(T, "故事.txt"); open(story, "w", encoding="utf-8").write("阿明 是 鐵匠。" + "填充文字。" * 9000 + "小華 是 醫生。")
 web = {O: "官方 頭盔 防禦 50 套裝 狼群。 靴子 防禦 10 套裝 熊王", A: "頭盔 防禦 50 套裝 狼群。 靴子 防禦 12 套裝 熊王。 手套 防禦 77 套裝 鷹眼", B: "靴子 防禦 12 套裝 熊王"}
 websearch.open_pages = lambda urls: {u: (web[u] + " " + "字" * 600, "") if u in web else None for u in urls}
 def fake(ai, system, prompt, cfg, web=False, **k):
-    ph = "pages" if "一頁就寫了很多筆" in prompt else "copy" if "下面是 App 打開的網頁" in prompt else "plan" if "要先準備哪些資料" in system else "names" if "上網找出名稱" in prompt else "fill" if "收集和核對資料" in system and "要查：" in prompt else "audit" if "目前只有一個來源" in prompt else "official" if "先找官方的原始資料" in prompt else "again" if "只查這些欄位" in prompt else "text" if "收集和核對資料" in system else "write" if "實際修改" in system else "review"
+    ph = "tidy" if "目前的名稱清單" in prompt else "pages" if "一頁就寫了很多筆" in prompt else "copy" if "下面是 App 打開的網頁" in prompt else "plan" if "要先準備哪些資料" in system else "names" if "上網找出名稱" in prompt else "fill" if "收集和核對資料" in system and "要查：" in prompt else "audit" if "目前只有一個來源" in prompt else "official" if "先找官方的原始資料" in prompt else "again" if "只查這些欄位" in prompt else "text" if "收集和核對資料" in system else "write" if "實際修改" in system else "review"
     calls.append((ph, ai, bool(web), prompt, system))
     row = lambda n, u, d="", s="": {"name": n, "source": u, "def": d, "set": s}
-    b = {"pages": lambda: J({"pages": INDEX}), "copy": lambda: J({"rows": COPY(prompt)}), "plan": lambda: J(plan), "names": lambda: J({"names": ["頭盔", "靴子", "手套", "頭 盔"], "done": True, "official": ["https://www.game.com"]}),
+    b = {"tidy": lambda: J(TIDY), "pages": lambda: J({"pages": INDEX}), "copy": lambda: J({"rows": COPY(prompt)}), "plan": lambda: J(plan), "names": lambda: J({"names": ["頭盔", "靴子", "手套", "頭 盔"], "done": True, "official": ["https://www.game.com"]}),
          "fill": lambda: J({"rows": [row("頭盔", O, "50", "狼群"), row("靴子", O, "10", "熊王"), row("手套", A, "99", "鷹眼"), row("不存在", O, "1", "1")]}),
          "again": lambda: J({"rows": [row("手套", "", "88", ""), row("靴子", A, "12", "熊王")]}),
          "official": lambda: J({"rows": [row("手套", B, "", ""), row("手套", "https://c.io/x", "", "鷹眼")]}),
@@ -143,6 +152,7 @@ def lots(ai, system, prompt, cfg, **k):
     cost = 20000 if "收集和核對" in system else 1
     if "上網找出名稱" in prompt:
         n = prompt.split("已經有的：")[1].count("號"); t = J({"names": [f"{s}{i}號" for i in range(n, n + 30)], "done": False})
+    elif "目前的名稱清單" in prompt: t, cost = J({}), 1
     elif "收集和核對" in system:
         import re; t = J({"rows": [{"name": f"{s}{i}號", "source": O, "def": str(int(i) + 100)} for i in dict.fromkeys(re.findall(s + r"(\d+)號", prompt))]})
     else: return fake(ai, system, prompt, cfg, **k)
@@ -201,7 +211,8 @@ def seed2(ai, system, prompt, cfg, **k):
     if "列出這幾種東西的名稱" in prompt: return {"text": J({"armor": ["頭盔", "靴子"], "food": ["碎裂麵包"]}), "in": 1, "out": 1, "cost": 0}
     if "要查：" in prompt or "只查這些欄位" in prompt: calls.append(("slow", ai, True, prompt, system)); return {"text": J({"rows": []}), "in": 1, "out": 1, "cost": 0}
     return fake(ai, system, prompt, cfg, **k)
-providers.call = seed2; d = wait(go(F9, reuse=False, files=e.load_attachments([{"path": note2}], "t"))); assert not d["error"], d["error"]
+TIDY.update(same=[["頭盔", "Helmet"]], drop=["編錯的"]); site[W2] = (site[W2][0] + "。 Helmet armor 50", ""); providers.call = seed2; d = wait(go(F9, reuse=False, files=e.load_attachments([{"path": note2}], "t"))); assert not d["error"], d["error"]
+assert d["code"]["data"][0]["also"] == {"頭盔": ["Helmet"]} and next(i for i, x in enumerate(calls) if x[0] == "tidy") < next(i for i, x in enumerate(calls) if x[0] == "pages"), "要在讀網頁之前先整理名稱"
 arm, food = {x["name"]: x for x in data("armor", F9)["rows"]}, data("food", F9)["rows"]
 assert arm["頭盔"]["def"] == "50" and arm["頭盔"]["_maybe"] == ["def"] and arm["新護甲"]["def"] == "77" and "編的" not in arm and "靴子" not in arm and food[0]["eff"] == "槍械傷害提高 25%" and food[0]["_source"] == W2, (arm, food)
 cp = [x for x in calls if x[0] == "copy"]; assert len(cp) == 1 and not cp[0][2] and "跟這個無關" not in cp[0][3] and tries[W2] >= 3 and any("待確認（有放進網站" in x["body"] for x in d["messages"]), (len(cp), tries)

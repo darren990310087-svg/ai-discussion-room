@@ -174,6 +174,55 @@ def alias(st, name, x):
         st.setdefault("also", {}).setdefault(name, []).append(x)
 
 
+def _take(st, n):
+    """從清單拿掉一個名稱 → 它查到的東西。"""
+    st["at"] -= st["names"].index(n) < st["at"]
+    st["names"] = [x for x in st["names"] if x != n]
+    return st["rows"].pop(n, {})
+
+
+def _into(st, n, to):
+    """n 和 to 是同一個東西：併到 to，查到的和別的寫法都留著。"""
+    more = [n, *(st.get("also") or {}).pop(n, ())]
+    for f, ev in _take(st, n).items():
+        for v, url, kind in ev:
+            add(st, to, f, v, url, kind)
+    for x in more:
+        alias(st, to, x)
+
+
+def tidy(st, answers):
+    """AI 說哪些名稱是同一個東西、哪些不屬於這一組 → ([(留下的, 併進來的)], [拿掉的])。每個 AI 都這樣說才算：併錯會把兩個東西的資料混在一起。"""
+    says, outs = [], []
+    for j in answers:
+        same_as = j.get("same") if isinstance(j.get("same"), list) else []
+        groups = [list(dict.fromkeys(str(x).strip()[:80] for x in g if isinstance(x, str) and key(x))) for g in same_as if isinstance(g, list)]
+        says.append([g for g in groups if 1 < len(g) <= 8])
+        outs.append({key(x) for x in j["drop"] if isinstance(x, str)} if isinstance(j.get("drop"), list) else set())
+    both = lambda a, b: all(any({key(a), key(b)} <= set(map(key, g)) for g in gs) for gs in says)
+    joined, gone = [], []
+    for g in says[0] if says else []:
+        listed = [n for x in g if (n := next((n for n in st["names"] if key(n) == key(x)), ""))]
+        if not listed:
+            continue
+        to = listed[0]
+        for x in g:
+            if key(x) != key(to) and both(to, x):
+                if x := next((n for n in st["names"] if key(n) == key(x)), ""):
+                    _into(st, x, to)
+                    joined.append((to, x))
+        for x in g:   # 清單上沒有的（英文名）最後才記：已經是別的東西的名稱就不會記
+            if both(to, x):
+                alias(st, to, x)
+    if not st.get("fixed"):
+        for n in [n for n in st["names"] if outs and all(key(n) in o for o in outs)]:
+            _take(st, n)
+            (st.get("also") or {}).pop(n, None)
+            st.setdefault("skip", []).append(key(n))
+            gone.append(n)
+    return joined, gone
+
+
 def merge(st):
     """同一個東西列了兩次（「絕響」和「SN700（M700）－絕響」）：併成一個，查到的也併在一起。留短的：各網站前半的寫法不同，後半才一樣。"""
     for n in sorted(st["names"], key=len, reverse=True):
@@ -182,12 +231,7 @@ def merge(st):
         same_as = [x for x in rest for h, t in [tail(x)] if last and (key(x) == last and sum(tail(y)[1] == last for y in st["names"]) == 1 or t == last and h & heads)]
         if len(same_as) != 1:
             continue
-        i = st["names"].index(n)
-        st["names"] = rest
-        st["at"] -= i < st["at"]
-        for f, ev in st["rows"].pop(n, {}).items():
-            for v, url, kind in ev:
-                add(st, same_as[0], f, v, url, kind)
+        _into(st, n, same_as[0])
 
 
 _QUOTE = re.compile(r"[【】〈〉<>《》]")   # 有的抄了、有的沒抄
@@ -282,6 +326,9 @@ def clash(a, b):
     p, q = amount(a), amount(b)
     if p and q and _equal(p, q) or any(x and not y and len(key(t)) >= 12 and not re.search(r"\d", t) for x, y, t in ((p, q, b), (q, p, a))):
         return False   # 數字一樣只是說法不同；一邊是數字、一邊是沒寫數字的說明，沒有得比
+    han, abc = [bool(re.search(r"[\u4e00-\u9fff]", t)) for t in (a, b)], [bool(re.search(r"[a-z]{3}", t, re.I)) for t in (a, b)]
+    if han[0] != han[1] and abc[han.index(False)] and not (p and q):   # 「Sniper Rifle」和「狙擊槍」：語言不同，App 比不出來，不能當成矛盾
+        return False
     if min(len(key(a)), len(key(b))) < 12:
         return True
     split = lambda t: [(set(re.findall(gate._NUM, p)), gate._words(re.sub(gate._NUM, "", p))) for p in re.split(r"[；;。，,、\n]", fold(gate._flat(t)))]
@@ -421,6 +468,7 @@ def saved(o):
             for n, more in st["also"].items() if isinstance(st.get("also"), dict) else ():
                 for v in more[:5] if n in x["names"] else ():
                     alias(x, n, v)
+            x["skip"] = [str(v)[:80] for v in st["skip"][:MAX_ROWS]] if isinstance(st.get("skip"), list) else []
             for n in x["names"]:
                 for f in x["fields"]:
                     for v, url, kind in ((st["rows"].get(n) or {}).get(f) or [])[:40]:

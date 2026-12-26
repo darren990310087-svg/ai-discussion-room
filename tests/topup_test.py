@@ -50,3 +50,21 @@ P = tempfile.mkdtemp(); open(os.path.join(P, "a.py"), "w").write("x = 0\n"); i =
 def code(h): calls.clear(); got.clear(); hook.clear(); hook.update(h); e.start_coding(U, i, P, "gpt", 4, 100000, {a: {"pct": 10} for a in FULL}, {"pct": 12}); return wait(i)
 COST.update(gemini=11); d = code({("code", 2): ("gemini", 60, 0)}); r = [a for k, a in calls if k == "review"]
 assert r.count("gemini") == 2 and d["code"]["total"]["pct"] == 72 and d["code"]["status"] == "approved" and "下一次審查會一起看" in notes(d), (r, d["code"]["total"], d["code"]["status"], got); print("PASS coding: back for the next review, total raised too")
+
+# 畫面：正在替一個 AI 加額度時，只鎖它的按鈕；另一個可以按，送出時排隊
+import subprocess
+ui = open(r"C:\ciaude\AI討論\app\ui\app.js", encoding="utf-8").read(); part = "const adding = new Set()" + ui.split("const adding = new Set()")[1].split("\n};\n")[0] + "\n};\n"
+assert 'adding.has(`${d.id} ${p.ai}`) ? " disabled>' in ui and "S.adding" not in ui
+js = r'''"use strict"; const box = {}, $ = () => box, AIS = {}, isOut = () => false, tokUsed = () => 0, fmt = String, shortTopic = String, toast = () => {}, tick = () => {}, prompt = () => 5, sent = [], open = [];
+const S = { data: { id: "d", topic: "t", stage: "debate", quota: { mode: "percent", caps: { a: { pct: 10 }, b: { pct: 10 } }, start: { a: 1, b: 1 } } } };
+const api = (u, x) => { sent.push(x.ai); return new Promise((ok, no) => open.push([ok, no])); }, wait = () => new Promise((r) => setTimeout(r, 5)), is = (x, y) => { if (JSON.stringify(x) !== JSON.stringify(y)) throw Error(JSON.stringify([x, y])); };
+''' + part + r'''const click = (ai) => { const b = { dataset: { addq: ai } }; box.onclick({ target: { closest: () => b } }); return b; };
+(async () => { click("a"); click("a"); const b = click("b"); await wait(); is(sent, ["a"]); is([...adding], ["d a", "d b"]); is(b.disabled, true);
+  open[0][1](Error("查不到")); await wait(); is(sent, ["a", "b"]); is([...adding], ["d b"]); open[1][0](); await wait(); is([...adding], []); click("a"); await wait(); is(sent.length, 3); console.log("ok"); })().catch((e) => { console.error(e); process.exit(1); });'''
+r = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=30); assert r.stdout.strip() == "ok", r.stderr; print("PASS adding quota locks only that AI")
+
+# 畫面：修改現有的網站只動到 js 時，也要有「打開網站」
+line = next(x for x in ui.splitlines() if x.startswith("const hasSite = ")); assert "${hasSite(c) ? `<button" in ui
+js = line + r"""
+const f = (path, status = "修改") => ({ path, status }); console.log(JSON.stringify([{ changed: [f("a.js")], site_missed: [] }, { changed: [f("index.html", "新增")] }, { changed: [f("a.js")], site_missed: "" }, { changed: [f("a.js")] }, { changed: [f("a.html", "刪除")] }, { changed: [f("a.html")], site_missed: [], self_dev: true }].map(hasSite)));"""
+r = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=30); assert json.loads(r.stdout) == [True, True, False, False, False, False], r; print("PASS open-site button")
