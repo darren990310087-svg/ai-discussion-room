@@ -30,6 +30,8 @@ HINT = 70   # 到這裡就先放進網站，但要標「待確認」：例如 Ap
 LOT = 10_000    # 整頁讀網頁：一次給 AI 幾個字
 PRIOR = 20   # 一開始的強度抵得過幾格實際比對：太小的話，差一兩格就會把整個網站的資料全部判成不可信
 MAX_WORDS = 60   # 分類用的欄位最多幾種寫法；再多就不是分類
+VOTES = 5   # 推薦、配法：看到幾份以上，「多數人用哪一種」才算數
+MAX_WEIGH = 120   # 有好幾種說法時，一次最多請 AI 判斷幾格
 ASK_WEB = 30   # 名稱是不是同一個，AI 看法不同的最多上網查幾組
 AUDIT = 5   # 只有一個來源的，每幾筆抽一筆去找別的來源比對
 SAID = {"官方": 9, "舊官方": 3, "實測": 6, "網站": 3, "憑記憶": 1.2}   # 討論時 AI 標的證據種類，rules.py 有說明
@@ -464,7 +466,8 @@ def clean_plan(j, files):
         if not fields and src != "table":
             continue
         used.add(name)
-        st = {"name": name, "title": str(x.get("title") or name)[:40], "from": src, "file": file if src != "web" or files.get(file) == "text" else "", "about": str(x.get("about") or "")[:400], "fields": fields,
+        pick = [f for f in x["pick"] if f in fields] if src == "web" and isinstance(x.get("pick"), list) else []
+        st = {"name": name, "title": str(x.get("title") or name)[:40], "from": src, "pick": pick, "file": file if src != "web" or files.get(file) == "text" else "", "about": str(x.get("about") or "")[:400], "fields": fields,
                     "official": sites, "names": [], "listed": False, "rows": {}, "at": 0, "done": False}
         for n in x["names"][:30] if src == "web" and not st["file"] and isinstance(x.get("names"), list) else []:   # 固定就是這幾個的（八大行星）：[名稱, 別種語言的名稱…]
             n = [str(v).strip()[:80] for v in (n if isinstance(n, list) else [n]) if isinstance(v, str) and key(v)]
@@ -521,6 +524,79 @@ def _odds(sides, trust):
     return [p / (1 + p + sum(q for h, q in zip(sides, power) if h is not g and clash(g[0], h[0]))) for g, p in zip(sides, power)]
 
 
+def pick_find(sets):
+    names = "、".join(st["title"] for st in sets if st.get("pick"))
+    return f"「{names}」要數多少人用哪一種：優先找很多人各自分享的網站（玩家配裝、投票、評分清單），再找幾篇不同作者的攻略。" if names else ""
+
+
+def pick_rule(sets):
+    names = "、".join(f"{st['title']}的{st['fields'][f]}" for st in sets for f in st.get("pick", ()))
+    return f"\n{names}：App 要數多少人用。用陣列把每一樣分開列（[\"甲\", \"乙\"]），只寫名稱，不要數量和說明；同一頁是為哪個名稱配的就只記在那個名稱，順帶用到的不算；不同的人分享的要各自找不同的網頁，每頁一列。" if names else ""
+
+
+def votes(st, name, f):
+    """推薦、配法這種沒有標準答案的欄位：每個網頁算一份 → (幾份, [(內容, [用它的網址])] 多的在前, 一份通常有幾個, [(整套, 幾份)])。"""
+    items, pages = {}, {}
+    for v, url, kind in (st["rows"].get(name) or {}).get(f) or []:
+        if url and kind in SEEN:   # App 親眼看到的才算
+            v = _spell(st, f, v)
+            items.setdefault(key(v), (v, []))
+            pages.setdefault(url, set()).add(key(v))
+            if url not in items[key(v)][1]:
+                items[key(v)][1].append(url)
+    sizes, sets = sorted(map(len, pages.values())), {}
+    for p in pages.values():
+        sets[frozenset(p)] = sets.get(frozenset(p), 0) + 1
+    whole = [("、".join(x[0] for k, x in items.items() if k in s), n) for s, n in sorted(sets.items(), key=lambda x: -x[1])]
+    return len(pages), sorted(items.values(), key=lambda x: -len(x[1])), sizes[len(sizes) // 2] if sizes else 0, whole
+
+
+def _chosen(st, name, f):
+    """AI 看過所有說法後選的；之後又查到新的就不算數，要重新判斷。"""
+    c = ((st.get("chose") or {}).get(name) or {}).get(f)
+    return c if c and c["n"] == len((st["rows"].get(name) or {}).get(f) or []) else None
+
+
+def _popular(st, name, f):
+    """推薦類的一格 → 跟 grade 一樣的格式：第一個是採用的，後面是別的選擇和多少 % 的人用。"""
+    n, items, size, _ = votes(st, name, f)
+    if not n:
+        return []
+    c = _chosen(st, name, f) or {}
+    use = [x for x in items if x[0] in c.get("use", ())] or items[:size]
+    urls = list(dict.fromkeys(u for x in use for u in x[1]))
+    ok = n >= VOTES and c.get("sure", True)
+    return [("、".join(x[0] for x in use), PASS if ok else HINT, urls, len(urls)), *((v, int(100 * len(u) / n + .5), u, len(u)) for v, u in items if (v, u) not in use)]
+
+
+def weigh(st):
+    """要請 AI 判斷合不合理的格子 → [(名稱, 欄位, [說法], 給 AI 看的說明)]。推薦類：有人用不同的；其他：查到的互相矛盾，還沒有一個夠可信。"""
+    out, cells = [], grade(st)[0]
+    for n in st["names"]:
+        for f, got in (cells.get(n) or {}).items():
+            if _chosen(st, n, f):
+                continue
+            if f in st.get("pick", ()):
+                total, items, size, whole = votes(st, n, f)
+                if total > 1 and len(items) > size:
+                    out.append((n, f, [v for v, _ in items[:20]], f"看到 {total} 份，每份通常 {size} 個。各有多少人用：" + "；".join(f"{i}. {v}（{int(100 * len(u) / total + .5)}%，{len(u)} 份）" for i, (v, u) in enumerate(items[:20], 1))
+                                + "。最多人用的整套：" + "；".join(f"{s}（{k} 份）" for s, k in whole[:3])))
+            elif got[0][1] < PASS and len(got) > 1 and got[0][2] and any(clash(got[0][0], x[0]) for x in got[1:]):
+                out.append((n, f, [x[0] for x in got[:6]], "查到的說法：" + "；".join(f"{i}. {v[:200]}（{k} 個來源：{'、'.join(dict.fromkeys(map(host, urls)))[:120]}）" for i, (v, _, urls, k) in enumerate(got[:6], 1))))
+    return out[:MAX_WEIGH]
+
+
+def choose(st, name, f, options, answers):
+    """記下判斷結果。answers：[([選第幾個], 理由)]，每個 AI 一份。兩個 AI 各自選的一樣才算；不一樣時，推薦類照最多人用的，其他的留著不採用。"""
+    pick = f in st.get("pick", ())
+    says = [({options[i - 1] for i in use if isinstance(i, int) and 0 < i <= len(options)}, why) for use, why in answers]
+    both, most = set.intersection(*(x[0] for x in says)), max(len(x[0]) for x in says)
+    sure = len(says) > 1 and bool(both) and (2 * len(both) >= most if pick else most == 1)   # 一整套十幾樣不會完全一樣：一半以上相同就算，差的照多少人用補滿
+    use = sorted((v for v in options if any(v in x[0] for x in says)), key=lambda v: v not in both)[:most] if sure else []
+    st.setdefault("chose", {}).setdefault(name, {})[f] = {"use": use, "sure": sure, "n": len(st["rows"][name][f]), "why": str(says[0][1])[:160] if sure else "AI 的判斷不同，先放最多人用的" if pick else ""}
+    return sure
+
+
 def grade(st):
     """整組資料一起算 → ({名稱: {欄位: [(內容, 可信度 %, [網址], 有幾個不同來源)]}}, {來源: (跟別的來源比對過幾格, 一致幾格)})。
     來源可不可靠，看它跟別的來源比對的結果，每個欄位分開算：類型寫得準，不代表說明也準。這個欄位比對得不夠多時，先參考它在其他欄位的表現，但只有它一個這樣寫就不算確認。"""
@@ -530,7 +606,7 @@ def grade(st):
     thin = lambda f, v: f in long and len(key(v)) < (6 if re.search(r"[^\W\d_a-zA-Z]", v) else 24) and not re.search(r"\d", v)   # 說明欄只抄到一個關鍵字「Burn」
     # 看不懂的說明、只有關鍵字的只當參考：排最後，不會放進網站
     far = lambda f, v: thin(f, v) or bool(zh) and _foreign(st["fields"][f], v, f in long)
-    cells = {(n, f): _sides([[_spell(st, f, v), u, k] for v, u, k in ev], functools.partial(far, f)) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"]}
+    cells = {(n, f): _sides([[_spell(st, f, v), u, k] for v, u, k in ev], functools.partial(far, f)) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"] and f not in st.get("pick", ())}
     start = {s: WEIGHT[k] / (1 + WEIGHT[k]) for sides in cells.values() for g in sides for s, k in g[1].items() if k in SEEN}
     seen = lambda g: [s for s, k in g[1].items() if k in SEEN]
     many = [(f, sides, [not thin(f, g[0]) and (len(seen(g)) > 1 or any(h is not g and seen(h) and clash(g[0], h[0]) for h in sides)) for g in sides]) for (_, f), sides in cells.items() if sum(len(seen(g)) for g in sides) > 1]
@@ -550,10 +626,18 @@ def grade(st):
     for (n, f), sides in cells.items():
         ranked = sorted(zip(_odds(sides, trust[f]), sides), key=lambda x: (far(f, x[1][0]), -x[0]))
         out.setdefault(n, {})[f] = [(g[0], min(int(100 * p + .5), HINT - 1 if far(f, g[0]) else PASS - 1 if new(f, g) else 100), g[2], len(g[1])) for p, g in ranked]
+        if (c := _chosen(st, n, f)) and c["sure"] and out[n][f][0][1] < PASS:   # 沒有一個夠可信：用 AI 判斷比較合理的，但還是「待確認」
+            out[n][f].sort(key=lambda x: x[0] not in c["use"])
+            if out[n][f][0][0] in c["use"]:
+                out[n][f][0] = out[n][f][0][0], HINT, *out[n][f][0][2:]
         for g, can in zip(sides, compared.get(id(sides), ())):
             for s in seen(g) if can else []:
                 a, b = met.get(s, (0, 0))
                 met[s] = a + 1, b + (g is ranked[0][1])
+    for n in st["names"]:
+        for f in st.get("pick", ()):
+            if got := _popular(st, n, f):
+                out.setdefault(n, {})[f] = got
     return out, met
 
 
@@ -578,12 +662,13 @@ def saved(o):
             for n, more in st["also"].items() if isinstance(st.get("also"), dict) else ():
                 for v in more[:5] if n in x["names"] else ():
                     alias(x, n, v)
+            x["pick"] = [f for f in x["fields"] if f in st["pick"]] if isinstance(st.get("pick"), list) else []
             x["skip"] = [str(v)[:80] for v in st["skip"][:MAX_ROWS]] if isinstance(st.get("skip"), list) else []
             eq = st["eq"] if isinstance(st.get("eq"), dict) else {}
             x["eq"] = {f: {str(a)[:80]: str(b)[:80] for a, b in list(eq[f].items())[:MAX_WORDS]} for f in x["fields"] if isinstance(eq.get(f), dict)}
             for n in x["names"]:
                 for f in x["fields"]:
-                    for v, url, kind in ((st["rows"].get(n) or {}).get(f) or [])[:40]:
+                    for v, url, kind in ((st["rows"].get(n) or {}).get(f) or [])[:300 if f in x["pick"] else 40]:
                         if kind in WEIGHT and isinstance(url, str) and (not url or host(url)):
                             add(x, n, f, v, url, kind)
             if x["rows"]:
@@ -613,7 +698,7 @@ def alone(st, names, cells=None):
 
 def wrong_official(st, name, field, got):
     """採用的說法跟官方不同 → 官方寫的內容。"""
-    return next((v for v, _, kind in (st["rows"].get(name) or {}).get(field) or [] if kind == "official" and got[0][1] >= PASS and not same(_spell(st, field, v), got[0][0])), "")
+    return field not in st.get("pick", ()) and next((v for v, _, kind in (st["rows"].get(name) or {}).get(field) or [] if kind == "official" and got[0][1] >= PASS and not same(_spell(st, field, v), got[0][0])), "")
 
 
 def table(st):
@@ -632,6 +717,18 @@ def table(st):
         row["_trust"] = min((v[1] for v in ok.values()), default=0)
         row["_unsure"] = [f for f in st["fields"] if f not in ok]
         row["_maybe"] = [f for f, v in ok.items() if v[1] < PASS]
+        row["_why"], row["_other"] = {}, {}
+        for f in ok:
+            why = (_chosen(st, name, f) or {}).get("why") or ""
+            if f in st.get("pick", ()):
+                n, items, *_ = votes(st, name, f)
+                used = ok[f][0].split("、")
+                row["_why"][f] = f"看到 {n} 份：" + "、".join(f"{v} {int(100 * len(u) / n + .5)}% 的人用" for v, u in items if v in used) + (f"。{why}" if why else "")
+                row["_other"][f] = [f"{v}（{p}%）" for v, p, *_ in cells[name][f][1:4]]
+            elif why:
+                row["_why"][f] = why
+        if fold(zh) != zh:
+            row["_why"] = {f: trad(v) for f, v in row["_why"].items()}
         out.append(row)
     return out
 
@@ -668,6 +765,9 @@ def report(folder, sets):
                 got = (cells.get(name) or {}).get(f) or []
                 v, p, urls, n = got[0] if got else ("", 0, [], 0)
                 how = "沒有查到" if not got else "未確認，沒有放進網站" if p < HINT else "待確認，有放進網站並標明" if p < PASS else "採用，但官方寫的不同，官方可能有誤" if wrong_official(st, name, f, got) else "採用，比對過不同來源" if n > 1 else "採用，但只有一個來源"
+                if got and f in st.get("pick", ()):
+                    total = votes(st, name, f)[0]
+                    how, p = ("採用，看多少人用再判斷合不合理" if p >= PASS else "待確認，看到的份數太少，或 AI 的判斷不同") + f"（看到 {total} 份）", int(100 * n / total + .5)
                 w.writerow([safe(x) for x in (st["title"], name, title, v, f"{p}%", how, " ".join(urls), "；".join(f"{a}（{b}%）{' '.join(c)}" for a, b, c, _ in got[1:]))])
     rel = os.path.join(DIR, "核對結果.csv")
     return rel if _put(os.path.join(folder, rel), out.getvalue().encode("utf-8-sig", "replace")) else ""

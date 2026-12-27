@@ -47,6 +47,12 @@ d = run(("claude", "gpt"), "gpt"); seq = [c[0] for c in calls]
 assert d["code"]["status"] == "approved" and seq == ["write", "write", "review", "look", "write", "review", "look"], (d["code"]["status"], seq, d["error"])
 assert "讀不到 a.png" in calls[1][2] and "標題被切掉" in calls[4][2] and calls[3][3] == "read" and "沒有看到反應" in calls[3][2]
 assert "## index.html#/b\n甲的攻擊是九" in calls[2][2] and "兩頁說法不同" in calls[2][2] and e.SITE_RULE in calls[0][2]; print("PASS reviewer sees every page")
+assert "# 網站每一頁" not in calls[5][2] and "標題被切掉" not in calls[5][2] and "# 這是複審" in calls[5][2]   # 複審：文字沒變的頁面不重送；畫面的問題由看畫面的人確認
+s_ = e.Session.from_data(U, d, storage.load_config()); s_.add(agent="user", kind="feedback", body="狀態用三種"); assert "狀態用三種" in s_.later() and "狀態用三種" in s_.answer_for_ai()
+# 真的發生過：看畫面的人不知道使用者後來說了什麼，把照著做的退件
+s.check = lambda f, t, sh, alone=True: check(f, t, sh); calls.clear(); looks[:] = [True]; e.feedback(U, d["id"], "狀態只用三種就好"); end = time.time() + 30
+while (d["id"] in e._running or d["id"] in e._settling) and time.time() < end: time.sleep(.02)
+assert "狀態只用三種就好" in next(c[2] for c in calls if c[0] == "look"); s.check = check
 calls.clear(); probs[:] = [["一直壞"]] * 9; d = run(("gemini", "gpt"), "gpt"); assert d["code"]["status"] == "limit" and not any(c[0] in ("look", "review") for c in calls) and len(calls) <= 9, (d["code"]["status"], [c[0] for c in calls]); print("PASS fixed before review")
 # 寫的人沒額度修了：別人還是要看過，但有錯不能算通過
 calls.clear(); probs[:] = [["一直壞"]] * 9

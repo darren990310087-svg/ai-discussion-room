@@ -14,14 +14,20 @@ import ipaddress
 import json
 import os
 import re
+import select
 import shutil
 import socket
+import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+import syntaxcheck
 
 CREATE_NO_WINDOW = 0x08000000
 MARK = "@@EGO_RESULT@@"
@@ -185,6 +191,7 @@ def search(queries, space="AI協作討論室查資料", per_query=2, chars=2500,
 # ---------------- 核對 AI 引用的網頁：AI 內建的搜尋在它們的伺服器上跑，App 看不到 → 自己打開它引用的網址，比對原文 ----------------
 # 網址是 AI 給的，不能相信：只連公開網路的 80 / 443，每次轉址都重新檢查；不帶 cookie；內容只拿來比對，不交給 AI
 MAX_PAGE, MAX_URL, PAGE_SECS = 3_000_000, 200, 12
+THIN, MAX_RUNS, RUN_SECS = 500, 8, 25   # 看得到的字比這還少就用瀏覽器跑一次；一次最多跑幾頁、一頁最多幾秒
 _pages, _pages_lock = {}, threading.Lock()   # 網址 -> (時間, 結果)；好幾個 AI 會同時核對
 _HIDE = re.compile(r"<(script|style|noscript)\b", re.I)
 _SHOW = {k: re.compile(rf"</{k}\s*>", re.I) for k in ("script", "style", "noscript")}
@@ -286,6 +293,62 @@ def _open_page(url):
     return ("", f"{see}\n{src}") if part else (see, src)   # 沒讀完：找得到原文照樣算，找不到也不能說 AI 造假（gate 看第一個夠不夠長）
 
 
+class _Tunnel(socketserver.StreamRequestHandler):
+    """瀏覽器的每一條連線都從這裡出去，用同一套檢查：網頁裡的程式也連不到這台電腦和家裡的網路。"""
+    timeout = 20
+
+    def handle(self):
+        try:
+            verb, to, _ = self.rfile.readline(4000).decode("latin-1").split(" ", 2)
+            while self.rfile.readline(8000).strip():
+                pass
+            host, _, port = to.rpartition(":")
+            if verb != "CONNECT":   # shortcut: 只走 https，真的遇到 http 又要跑程式的網站再加
+                raise OSError("只能連 https")
+            up = _connect((host.strip("[]"), int(port)), 8)
+        except (OSError, ValueError):
+            self.wfile.write(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+            return
+        self.wfile.write(b"HTTP/1.1 200 OK\r\n\r\n")
+        with up:
+            try:
+                while ready := select.select([self.connection, up], [], [], 20)[0]:
+                    for s in ready:
+                        data = s.recv(65536)
+                        if not data:
+                            return
+                        (up if s is self.connection else self.connection).sendall(data)
+            except OSError:
+                pass
+
+
+class _Tunnels(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+
+    def handle_error(self, *_):   # 瀏覽器關掉時連線會斷，是正常的
+        pass
+
+
+def _run_page(url):
+    """用電腦裡的瀏覽器打開要跑程式才有內容的網頁 → 跑完以後的原始碼；不行就是空的。每次都用全新的空白設定，沒有任何登入。"""
+    exe = syntaxcheck.find_browser("edge") or syntaxcheck.find_browser("chrome")
+    if not exe or not url.startswith("https://"):
+        return ""
+    work = tempfile.mkdtemp(prefix="page_")
+    with _Tunnels(("127.0.0.1", 0), _Tunnel) as srv:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            return subprocess.run([exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--mute-audio",
+                                   "--deny-permission-prompts", "--blink-settings=imagesEnabled=false", f"--proxy-server=http://127.0.0.1:{srv.server_address[1]}", "--proxy-bypass-list=<-loopback>",
+                                   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", f"--user-data-dir={os.path.join(work, 'profile')}", "--virtual-time-budget=3000", "--dump-dom", url],
+                                  capture_output=True, timeout=RUN_SECS, creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL).stdout.decode("utf-8", "replace")[:MAX_PAGE]
+        except (subprocess.TimeoutExpired, OSError):
+            return ""
+        finally:
+            srv.shutdown()
+            shutil.rmtree(work, ignore_errors=True)
+
+
 def open_pages(urls):
     """同時打開幾個網址 → {網址: _open_page 的結果}。10 分鐘內開過的不再開一次。"""
     urls, now = list(dict.fromkeys(urls)), time.time()
@@ -293,7 +356,7 @@ def open_pages(urls):
         for k in [k for k, (t, _) in _pages.items() if now - t > 600]:
             del _pages[k]
         got = {u: _pages[u][1] for u in urls if u in _pages}
-    rest = [u for u in urls if u not in got]
+    rest, runs = [u for u in urls if u not in got], MAX_RUNS
     while rest:   # 一次 8 個：太多一起開，後面的會因為搶不到時間被當成打不開
         todo, rest = rest[:8], rest[8:]
         done, end = {}, time.time() + PAGE_SECS + 8
@@ -303,6 +366,13 @@ def open_pages(urls):
         for t in ts:   # 故意一個字一個字慢慢回的網站：時間到就不等了，當成打不開
             t.join(max(0, end - time.time()))
         new = {u: done.get(u) for u in todo}
+        thin = [u for u, x in new.items() if x and x[0] and len(x[0]) < THIN and "<script" in x[1]][:max(0, runs)]   # 內容是網頁裡的程式另外載入的
+        runs -= len(thin)
+        if thin:
+            with ThreadPoolExecutor(3) as ex:
+                for u, src in zip(thin, ex.map(_run_page, thin)):
+                    if len(see := _visible(src)) > len(new[u][0]):
+                        new[u] = see, _plain(src)
         with _pages_lock:
             _pages.update({u: (now, x) for u, x in new.items() if x})   # 打不開的不記：有的網站斷線幾十秒就好了
         got.update(new)

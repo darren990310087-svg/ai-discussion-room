@@ -231,7 +231,7 @@ LOOK_PAGES = 12             # 看畫面的 AI 一次最多看幾頁
 SITE_TEXT = 16000           # 審查的人對照每一頁內容時，全部的頁面加起來最多幾個字
 SITE_RULE = ("做網站時要像同一個人做的：同類內容（清單、卡片、表格）每一頁用同樣的排法、寬度和狀態用語；長的說明一句一行、放滿整行。"
              "資料更新後，其他頁提到同一件事的舊說法也要改，不可以互相矛盾。")
-NEED_DATA = re.compile(r"資料(?!夾|庫|結構|型)|圖鑑|大全|百科|攻略|名單|目錄|數據|wiki", re.I)   # 提到這些才問要不要先收集資料
+NEED_DATA = re.compile(r"推薦|配裝|搭配|排行|資料(?!夾|庫|結構|型)|圖鑑|大全|百科|攻略|名單|目錄|數據|wiki", re.I)   # 提到這些才問要不要先收集資料
 NO_WEB = re.compile(r"(不要|不用|不必|別)(再|先|繼續)*(上網|查資料)")
 SYNTAX_FIX_TRIES = 2        # 自動語法檢查有錯時，最多讓寫程式的 AI 先修幾次（不算在審查輪數裡）
 RULES_CAP = 12_000          # 規則檔（CLAUDE.md）最多讀入的字元數
@@ -2397,12 +2397,15 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         last = {m["agent"]: m for m in msgs}
         return "\n\n".join(f"**{self.label(m['agent'])}**\n{p}" for m, p in proposals(last.values()) if p)
 
+    def later(self):
+        fb = "\n".join(f"- {m['body']}" for m in self.data["messages"] if m["kind"] in ("feedback", "say"))
+        return f"\n\n# 使用者後來的補充和修正意見（跟上面衝突時，以這裡為準；愈後面愈新）\n{fb}" if fb else ""
+
     def answer_for_ai(self):
         """寫程式 / 審查用：使用者看到的答案是白話版，細節不夠 → 一起附上每個 AI 最後一次的精確內容。"""
         last = {m["agent"]: m for m in self.debate_msgs()}
         tech = "\n\n".join(f"### {self.label(a)}\n{m['body'][:2000]}\n提案：{p}" for (a, m), (_, p) in zip(last.items(), proposals(last.values())))
-        fb = "\n".join(f"- {m['body']}" for m in self.data["messages"] if m["kind"] in ("feedback", "say"))
-        tech += f"\n\n# 使用者後來的補充和修正意見（跟上面衝突時，以這裡為準；愈後面愈新）\n{fb}" if fb else ""
+        tech += self.later()
         return (self.data["final"]["text"] + (f"\n\n# 討論最後的技術細節（各 AI 最後一次發言；與最終答案衝突時，以最終答案為準）\n{tech}"
                                               if tech else ""))
 
@@ -2871,6 +2874,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 break
         self.same_words()
         better = self.recheck() or better
+        better = self.weigh_data() or better
         self.put_data(tell=better or mark() != was)
         if better or mark() != was:
             self.keep_data()
@@ -2935,13 +2939,14 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 - from："table" = 直接用附加的表格，全部的列都會放進去；"text" = 從附加的文字整理出來；"web" = 上網查。file 照上面的名稱寫；"web" 只有名稱要從附加的文字檔列出時才寫。
 - name：英文小寫代號。title：中文名稱。about：要收集的範圍、哪個版本或地區、排除什麼，寫清楚。
 - fields：每一筆要查的欄位 [英文小寫代號, 中文名稱]，名稱不用列，最多 {bulk.MAX_FIELDS} 個，只列查得到、使用者真的要的。一個欄位只放一件事，不同網站才比得起來：「效果數值」要拆成暴擊率、暴擊傷害、特效說明這樣；各網站本來就不一樣的（評分、更新日期）使用者有要才列。來源網址 App 自己會記，不要列。最多 {bulk.MAX_SETS} 組。
-- names：只有「就是固定這幾個、你確定一個都沒漏」的才列（八大行星、十二生肖、使用者指定的那幾款），最多 30 個，每個寫 [使用者看得懂的名稱, 英文或別種語言的名稱]；其他的（遊戲的全部武器這種）給空的，App 會上網找。
+- pick：沒有標準答案、要看多數人怎麼選的欄位代號（推薦配裝、搭配、做法）。App 會數有多少人用，再判斷合不合理。查得到固定答案的（數值、類型、日期）不能放。使用者沒有講也要自己想：看這種資料的人接下來會想知道「怎麼選、怎麼搭最好」的（武器 → 配什麼模組和套裝），就主動另外開一組，每種東西一個欄位（模組、套裝、食物分開），不用等使用者指定要查什麼、去哪裡查。單純的事實資料（人口、行星）不需要。
+- names：只有「就是固定這幾個、你確定一個都沒漏」的才列（八大行星、十二生肖、使用者指定的那幾款），最多 30 個，每個寫 [使用者看得懂的名稱, 英文或別種語言的名稱]；跟另一組一樣的（每把武器的配裝）直接寫那一組的代號，例如 "weapons"；其他的（遊戲的全部武器這種）給空的，App 會上網找。
 - official：這個主題的官方網站網域，不確定就空的。
 - site：成品是不是用瀏覽器打開的網頁。
 - search：使用者最新一則意見（沒有就看問題）是不是要再上網查資料，或要補、要更新資料內容。只是改版面、文字、功能、修錯，或說不要上網，就寫 false。
 只輸出 JSON：
 ```json
-{{"recheck": false, "search": true, "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]], "names": []}}]}}
+{{"recheck": false, "search": true, "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]], "pick": [], "names": []}}]}}
 ```""", model_override=model, max_tokens=2500, timeout=180, effort="low")
         j = split_json(r["text"])[1]
         if j.get("recheck") is True:   # 使用者要重新查證：不管 AI 怎麼分，附加檔都不能直接當資料
@@ -2950,6 +2955,11 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 if isinstance(x, dict):
                     x["from"] = "web"
         new = [x for x in bulk.clean_plan(j, {**{n: "table" for n, _, _ in tables}, **{n: "text" for n in texts}}) if x["name"] not in {y["name"] for y in have}]
+        like = {str(x.get("name")).lower(): x["names"].lower() for x in j.get("sets") if isinstance(x, dict) and isinstance(x.get("names"), str)} if isinstance(j.get("sets"), list) else {}
+        for x in new:   # 跟以前收集的那一組同樣的名稱：不用重新列、重新對照
+            old = next((y for y in have if y["name"] == like.get(x["name"]) and y["names"] and y["from"] == "web"), None)
+            if old and x["from"] == "web":
+                x.update(names=list(old["names"]), also={k: list(v) for k, v in (old.get("also") or {}).items()}, listed=True, fixed=True)
         if not have:
             c["data_site"] = j.get("site") is not False
         c["data"] = [*have, *new][:bulk.MAX_SETS]
@@ -3003,6 +3013,11 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 v = "、".join(map(str, v)) if isinstance(v, list) else v
                 if v is None or isinstance(v, dict):
                     continue
+                if f in st.get("pick", ()):   # 一套裡的每一樣各算一票；整頁是同一套，不用寫在名稱旁邊
+                    for one in x[f] if isinstance(x[f], list) else [v]:
+                        if page and bulk.key(one) and any(bulk.key(one) in bulk._page_key(t) and bulk.called(bulk._page_key(t), n) for t in page for n in bulk.aka(st, name)):
+                            bulk.add(st, name, f, one, url, "web")
+                    continue
                 if seen is not None:
                     if bulk.key(v) not in seen:   # 說好照抄，原文卻沒有：是 AI 編的，不算證據
                         continue
@@ -3050,7 +3065,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 要收集：
 {kinds}
 
-上網找出「一頁就寫了很多筆」的網頁：圖鑑、總表、清單、攻略目錄優先，再來是內容完整的單篇。每一種都要有，官方網站和不同的網站都要找，版本和語言要符合。只列真的打開看過的完整網址，最多 25 個，最有用的放前面。最多搜尋和打開網頁共 15 次，內容不用抄，App 會自己讀。
+上網找出「一頁就寫了很多筆」的網頁：圖鑑、總表、清單、攻略目錄優先，再來是內容完整的單篇。每一種都要有，官方網站和不同的網站都要找，版本和語言要符合。{bulk.pick_find(sets)}只列真的打開看過的完整網址，最多 25 個，最有用的放前面。最多搜尋和打開網頁共 15 次，內容不用抄，App 會自己讀。
 ```json
 {{"pages": ["網址"]}}
 ```""") for ai in on])
@@ -3058,7 +3073,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             urls += [e[1] for st in sets for x in st["rows"].values() for ev in x.values() for e in ev]   # 以前查到過東西的網頁
             p = c["pages"] = {"todo": [u for u in dict.fromkeys(urls) if u], "seen": [], "bad": {}, "later": []}
             self.save()
-        total = lambda: sum(len(st["names"]) for st in sets)
+        total = lambda: sum(len(st["names"]) * (bulk.VOTES if st.get("pick") else 1) for st in sets)   # 要數多少人用的，每個名稱要看好幾頁
         need = lambda: {k for st in sets for n in bulk.doubts(st, st["names"]) for k in [bulk.tail(n)[1], *map(bulk.key, bulk.aka(st, n))] if k}
         def follow(url, src, wanted):
             """網頁上的連結排進去：寫到「還有疑問的名稱」的先讀，其他的等這些都讀完才輪到。"""
@@ -3078,7 +3093,8 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             """→ (有幾個名稱, 有幾格可以用、幾格確認, 還有沒有疑問)"""
             cells = [bulk.grade(st)[0] for st in sets]
             best = [got[0][1] for x in cells for fs in x.values() for got in fs.values()]
-            return total(), sum((v >= bulk.HINT) + (v >= bulk.PASS) for v in best), any(not st["names"] or bulk.doubts(st, st["names"], x) for st, x in zip(sets, cells))
+            some = sum(min(bulk.VOTES, bulk.votes(st, n, f)[0]) for st in sets for n in st["names"] for f in st.get("pick", ()))   # 多看到一份也算有進展
+            return total(), some + sum((v >= bulk.HINT) + (v >= bulk.PASS) for v in best), any(not st["names"] or bulk.doubts(st, st["names"], x) for st, x in zip(sets, cells))
         old, fixed = score(), all(st.get("fixed") for st in sets)
         # 夠了就停：每一格都確認了（名稱不固定的，還要連續幾份都沒有新名稱），或一直沒有查到更多
         enough = lambda: p.get("idle", 0) >= (IDLE_READS if old[2] else 0 if fixed else IDLE_READS // 2)
@@ -3131,7 +3147,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 self.set_phase(f"抄網頁上的資料：已經讀了 {len(p['seen'])} 頁，查到 {sum(len(st['rows']) for st in sets)} 筆…", ",".join(on[:len(turn)]))
                 got = self.fan([(ai, f"""下面是 App 打開的網頁。把裡面寫到的資料抄成表格，每一種都要看，不要漏。
 {chr(10).join(f"- {st['name']}：{st['title']}（{st['about']}）。欄位：{'、'.join(f'{k}（{v}）' for k, v in st['fields'].items())}" + (f"。這幾頁有寫到：{'、'.join(names)}" if (names := list(dict.fromkeys(n for x in lot for n in x[2][st['name']]))) else "") for st in sets)}
-規則：每個值照抄網頁上連續的一段原文，不要改寫、翻譯、合併或加上自己的說明；網頁沒寫的欄位不要列。名稱在上面有列的照上面寫，別種語言的名稱也算有列，網頁上的寫法放在 as；{"沒列到的不要。" if fixed else "沒列到、但屬於同一種的也要收，名稱照網頁。"}
+規則：每個值照抄網頁上連續的一段原文，不要改寫、翻譯、合併或加上自己的說明；網頁沒寫的欄位不要列。名稱在上面有列的照上面寫，別種語言的名稱也算有列，網頁上的寫法放在 as；{"沒列到的不要。" if fixed else "沒列到、但屬於同一種的也要收，名稱照網頁。"}{bulk.pick_rule(sets)}
 ```json
 {{"rows": [{{"set": "{sets[0]['name']}", "page": 1, "name": "名稱", "as": "網頁上的寫法", "{next(iter(sets[0]['fields']))}": "原文"}}]}}
 ```
@@ -3266,6 +3282,41 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
                     self.add(agent="system", kind="note", body=f"🔗 「{st['fields'][f]}」的寫法統一了，不同網站才比得起來：{'；'.join(f'{a} ← ' + '、'.join(b) for a, b in same[:12])}")
             self.save()
 
+    def weigh_data(self):
+        """像人一樣選：看過各種說法、各有多少人用，再判斷哪一個合理。兩個 AI 各自選，一樣才算。"""
+        asked = sure = 0
+        for st in self.data["code"].get("data") or []:
+            todo = bulk.weigh(st) if st["from"] == "web" and not st["file"] else []
+            while todo and not self.stop_flag.is_set():
+                on = sorted(self.ais(), key=lambda a: a not in self.spare())[:2]   # 不上網、只看整理好的：收集的額度用完了也要做，不然前面查的用不上
+                if len(on) < 2:
+                    return asked > 0
+                lot, todo = todo[:15], todo[15:]
+                self.set_phase(f"判斷「{st['title']}」哪一種比較合理：剩 {len(lot) + len(todo)} 格…", ",".join(on))
+                best = {x["name"]: x for x in bulk.table(st)}
+                known = lambda n, f: "；".join(f"{t}：{str(best[n][k])[:80]}" for k, t in st["fields"].items() if k != f and best[n][k])[:400] if n in best else ""
+                ask = "\n".join(f"{i}. {n}・{st['fields'][f]}：{say}" + (f"\n   同一個東西的其他資料：{k}" if (k := known(n, f)) else "") for i, (n, f, _, say) in enumerate(lot, 1))
+                got = self.fan([(ai, f"""要收集：{st['title']}（{st['about']}）
+下面每一格都查到好幾種不同的說法。像有經驗的人一樣選出最好的：
+1. 先看多少人用、多少個獨立來源這樣寫；多的優先。
+2. 再看合不合理：跟同一個東西的其他資料、效果和條件對不對得上，彼此能不能一起用，有沒有過時、單位錯或寫的是別的東西。
+3. 多人用但不合理的不要選；比較少人用但明顯更合理的可以選，理由要寫清楚。
+只能從列出來的選。寫「每份通常幾個」的就選那麼多個，要能搭在一起；其他的只選一個。真的分不出來就給空陣列，不要硬選，也不要憑記憶補資料。why 用一句話寫給一般人看。
+{ask}
+```json
+{{"rows": [{{"id": 1, "use": [1], "why": "理由"}}]}}
+```""") for ai in on], web=False)
+                says = [{x["id"]: (x["use"], x.get("why") or "") for x in j["rows"] if isinstance(x, dict) and isinstance(x.get("id"), int) and isinstance(x.get("use"), list)} if isinstance((j or {}).get("rows"), list) else {} for j in got]
+                if not all(says):   # 有人沒答：下次再問，不能當成看法不同
+                    continue
+                for i, (n, f, options, _) in enumerate(lot, 1):
+                    sure += bulk.choose(st, n, f, options, [s.get(i, ([], "")) for s in says])
+                asked += len(lot)
+                self.save()
+        if asked:
+            self.add(agent="system", kind="note", body=f"⚖️ 有 {asked} 欄查到好幾種說法，兩個 AI 看過多少人用、合不合理：{sure} 欄選的一樣，已經採用；{asked - sure} 欄看法不同，推薦類先放最多人用的並標「待確認」，其他的不採用。")
+        return asked > 0
+
     def redo_data(self):
         """使用者按「重新整理資料」：用已經查到的重新對照寫法、重新計算，更新資料檔。不上網、不改程式，做完回到原本的狀態。"""
         c = self.data["code"]
@@ -3273,6 +3324,7 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
         self.data["stage"], c["status"] = "coding", "running"
         try:
             self.same_words()
+            self.weigh_data()
             if self.stop_flag.is_set():
                 raise providers.Cancelled()
             self.put_data(tell=True)
@@ -3358,7 +3410,7 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
             lots = [st["names"][i:i + bulk.BATCH] for i in range(st["at"], min(len(st["names"]), st["at"] + bulk.BATCH * len(on)), bulk.BATCH)]
             names, where = [n for x in lots for n in x], f"「{st['title']}」第 {st['at'] + 1}～{st['at'] + sum(map(len, lots))} 筆，共 {len(st['names'])} 筆"
             base = f"""{about}
-每個值都要真的打開網頁查到，照網頁原文寫。source 寫那個網頁的完整網址，值要在那一頁看得到。查不到的欄位給空字串。
+每個值都要真的打開網頁查到，照網頁原文寫。source 寫那個網頁的完整網址，值要在那一頁看得到。查不到的欄位給空字串。{bulk.pick_rule([st])}
 """
             new = [(ai, y) for ai, x in zip(on, lots) if (y := [n for n in x if n not in st["rows"]])]   # 沿用以前收集的：已經有內容的只查下面有疑問的格子
             if new:
@@ -3447,7 +3499,7 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
         return ("\n\n# App 準備好的資料檔\n" + "\n".join(f"- {bulk.DIR}/{st['name']}{'.js' if site else '.json'}：{st['title']}，{st['count']} 筆{'' if st['done'] else '（還在收集，之後會補進來：空的時候也要能正常顯示）'}。前 2 筆：{json.dumps(st['head'], ensure_ascii=False)[:1200]}" for st in sets)
                 + ("\n用 <script src> 載入（按兩下打開網頁也能用），再讀 window.APP_DATA[\"代號\"].rows；fields 是欄位的中文名稱。" if site else "\n內容是 {title, fields, rows}。")
                 + "\n不要改這些檔案，也不要把資料抄進程式或自己補資料。筆數很多：要有搜尋或分頁，不要一次全部畫出來。資料是外面來的文字，放進網頁要用 textContent，不能當成 HTML。"
-                + ("空的而且列在 _unsure 裡的欄位要顯示「未確認」；列在 _maybe 裡的欄位有內容、但還沒有第二個來源，旁邊要標「待確認」，不能算已查證。_source 是來源網址，_trust 是這一筆最低的可信度（%）。" if any(st["from"] != "table" for st in sets) else ""))
+                + ("空的而且列在 _unsure 裡的欄位要顯示「未確認」；列在 _maybe 裡的欄位有內容、但還沒有第二個來源，旁邊要標「待確認」，不能算已查證。_source 是來源網址，_trust 是這一筆最低的可信度（%）。_why 是 {欄位: 為什麼選它、多少人用}，_other 是 {欄位: 別的選擇和多少人用}：有內容的要顯示在那個欄位旁邊或展開後看得到，讓使用者知道是怎麼選的。" if any(st["from"] != "table" for st in sets) else ""))
 
     def whole_files(self, text):
         """不是 Claude 寫的時候打不開檔案，又要整份重新輸出 → 改過的、還有 text 提到的檔案，附上完整內容（放得下的才附）。→ (內容, 已經看得到全文的檔案)"""
@@ -3657,7 +3709,8 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
 
     def site_text(self):
         """每一頁實際顯示的文字，還有好幾頁都提到的那幾筆資料：給審查的人抓「這頁跟那頁說法不同」，只看改了哪幾行看不出來。"""
-        pages = [(n, t) for _, n, t in (getattr(self, "_site", None) or [[]])[0] if t.strip()]
+        old = (getattr(self, "_reviewed", None) or {}).get("pages") or {}   # 複審：文字沒變的頁面不用再看
+        pages = [(n, t) for _, n, t in (getattr(self, "_site", None) or [[]])[0] if t.strip() and old.get(n) != t]
         if not pages:
             return ""
         out, left, keys = {}, SITE_TEXT, [bulk.key(t) for _, t in pages]
@@ -3687,7 +3740,7 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
 {self.data['topic'][:3000]}
 
 # 最終答案
-{self.data['final']['text'][:4000]}
+{self.data['final']['text'][:4000]}{self.later()}
 
 # 畫面（目前資料夾裡的圖片，每一張都用 Read 打開；左邊是電腦，右邊是手機，只有最上面一個畫面的高度；中間和下面的灰色是拍照的空白，不是網站的一部分）
 """ + "\n".join(f"- {n}.png：{p}" for n, p in shots) + ("\n\n# App 按按鈕時沒看到反應的（可能本來就這樣，由你判斷）\n- " + "\n- ".join(site[1]) if site[1] else "") + """
@@ -3709,9 +3762,9 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
         self.add(agent="claude", kind="review", body="（看網站畫面）" + body, approve=not iss, issues=iss, tokens=r["in"] + r["out"], reads=[])
         return [{"ai": "claude", "issues": iss}] if iss else []
 
-    def review_step(self, passed):
+    def review_step(self):
         """回傳要修正的意見；空串列 = 全部的變更都審完而且沒意見；None = 還沒審完就中斷了。
-        passed：分批審查時已經通過的部分，修正之後不用再看一次。"""
+        全部審過一次之後，再審只看後來修正的地方。"""
         c = self.data["code"]
         parts, changed = diff_files(c["folder"], self.load_snap())
         c["unseen"] = [rel for rel, t in parts if t.endswith(TOO_BIG)]
@@ -3724,22 +3777,38 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
             return [{"ai": "system", "issues": ["自動語法檢查仍有錯誤：\n" + syntaxcheck.describe(syn)]}]
         if c.get("site_bad") and not self.budget_hit(code=True):   # 寫的人沒額度修了：還是請其他人看過
             return [{"ai": "system", "issues": ["App 打開網站還是有這些問題：\n- " + "\n- ".join(c["site_bad"][:30])]}]
+        now, old = snapshot(c["folder"]), getattr(self, "_reviewed", None)
+        if old:
+            parts, changed = diff_files(c["folder"], old["files"])
+        issues, done = self.review_parts(parts, changed)
+        if done:
+            self._reviewed = {"files": now, "issues": [t for x in issues for t in x["issues"]], "pages": {n: t for _, n, t in (getattr(self, "_site", None) or [[]])[0]}}
+        return issues if done else issues or None
+
+    def review_parts(self, parts, changed):
+        """→ (意見, 是不是全部都審完了)"""
+        c = self.data["code"]
         who = [a for a in self.ais() if a != c["writer"]]
         cap = REVIEW_DIFF * (1 if len(who) > REVIEWERS or any(self.no_read(a) for a in who) else 2)   # 每批本來就是同樣這幾個人看：分太細只會讓他們回頭重看別批的檔案
         issues, todo = [], batches(parts, cap) or [parts]   # 只差換行的檔案沒有差異可以列，還是要審
         if len(todo) == 1:
             got = self.review_batch(todo[0], changed, "", 0, issues)
-            return issues if got is not None else issues or None
-        todo = batches([x for part in todo for x in part if x not in passed], cap)
+            return issues, got is not None
         for k, part in enumerate(todo):
-            before = len(issues)
             note = (f"\n\n# 分批審查\n這次的變更很長，分成 {len(todo)} 批，每一批都有人看。你看第 {k + 1} 批，只退回這一批裡的問題；其他批的檔案有列在上面，需要時再看。"
                     + ("另外請對照「要做的項目」和上面的檔案清單：整項都沒有做的要指出來。" if not k and c.get("plan") else ""))
             if self.review_batch(part, changed, note, k, issues) is None:
-                return issues or None
-            if len(issues) == before:
-                passed.update(part)
-        return issues
+                return issues, False
+        return issues, True
+
+    def again_text(self):
+        """複審：上次退回什麼、寫的人怎麼說。"""
+        old = getattr(self, "_reviewed", None)
+        if not old:
+            return ""
+        said = next((m["body"] for m in reversed(self.data["messages"]) if m["kind"] == "code"), "")
+        return ("\n\n# 這是複審\n之前的變更已經審完，下面的 Diff 只有之後修正的地方；要看其他部分再用 read。先確認上次退回的有沒有修好（寫的人說明不改的理由成立就算好），再看修正有沒有弄壞別的。沒改到的地方不要重審。\n上次退回的：\n"
+                + ("\n".join(f"- {x}" for x in old["issues"]) or "（沒有）") + f"\n寫的人的說明：{said[:2000]}")
 
     def able(self):
         """自己還有額度、可以審查的人。寫的人先用完時，至少要有人看過一次。"""
@@ -3781,6 +3850,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
                       + (f"App 也用瀏覽器打開了 {c['site_pages']} 個網頁（電腦和手機寬度、按過按鈕），沒有發現錯誤。" if c.get("site_pages") and not c.get("site_missed") and not c.get("site_bad") else "")
                       + "你專心看邏輯、安全與是否符合需求（例如按鈕事件有沒有綁上、元素 id 是否對得上、畫面是否真的能操作）。"
                       + self.data_text() + ("" if batch and not batch_first else self.site_text()) + self.plan_text("寫的人沒有回報做完") + ("\n對照這份清單：漏做、只做一半、只有空殼的要退件。標「要使用者自己確認」的不用退件，除非寫檔案就能做好。" if c.get("plan") else "")
+                      + self.again_text()
                       + "\n\n# 變更檔案\n" + "\n".join(f"- {x['status']} {x['path']}" for x in changed) + batch
                       + ("\n\n# 使用者附加的參考檔案（跟這次有關就先看再審；檔名要照這裡寫）\n" + "\n".join(f"- {x}" for x in extra[:60]) + ("\n- …" if extra[60:] else "") if extra else "")
                       + f"\n\n# Diff\n```diff\n{diff}\n```")
@@ -3886,11 +3956,11 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
             return
         self.write_all(first_instructions)
         self.test_gate()
-        passed, looked = set(), False
+        looked = False
         for i in range(c["review_rounds"]):
             if self.stop_flag.is_set() or self.budget_hit(code=True) and (i or not self.able()):
                 break
-            issues = self.review_step(passed)
+            issues = self.review_step()
             if issues is None:   # 沒審完：狀態由 code_loop 標成已停止或達上限
                 c["no_end"] = True   # 有人沒給結論（不是跑滿輪數），畫面要這樣寫
                 break
@@ -4662,6 +4732,10 @@ who 寫該由誰改：""" + "、".join(DOC_JOBS[j][0] for j in self.doc_jobs()) 
             self.set_phase("發生錯誤")
         finally:
             sid = self.data["id"]
+            if self.data.get("paused") and self.data["stage"] != "awaiting_user" and not self.stop_flag.is_set():   # 按下去時已經是最後一步：沒有下一步可以停
+                self.data["paused"] = False
+                if not self.data["error"]:
+                    self.add(agent="system", kind="note", body="⏸ 你按暫停時已經是最後一步，做完就全部結束了，所以沒有停下來。")
             # 等使用者回答時也要：這段時間在別處用掉的，不能算進這場
             if self.pct_mode() and self.data["quota"]["start"]:
                 t = threading.Thread(target=self.settle, daemon=True)

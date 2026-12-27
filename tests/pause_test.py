@@ -142,5 +142,12 @@ engine.start_coding(user, sid, folder, "gpt", 1, 50000); d = wait(sid)
 check("gpt output not applied over outside edit", R(folder, "ai.py") == "user typed this\n" and d["code"]["status"] == "paused", (R(folder, "ai.py"), d["code"].get("status")))
 shutil.rmtree(folder, ignore_errors=True)
 
+# 7. 最後一步才按暫停：沒有下一步可以停，要告訴使用者，不能悄悄結束又留著「暫停」
+folder = tempfile.mkdtemp(); W(folder, "mine.py", "a = 1\n"); sid = new_session(folder)
+hook["during_review"] = lambda kw: engine.pause(sid, True)
+engine.start_coding(user, sid, folder, "gpt", 1, 50000); d = wait(sid)
+check("pause on the last step is explained", d["code"]["status"] == "approved" and not d["paused"] and any("已經是最後一步" in m["body"] for m in d["messages"]), (d["code"]["status"], d["paused"]))
+shutil.rmtree(folder, ignore_errors=True)
+
 shutil.rmtree(os.path.join(storage.APP_DIR, "users", hashlib.sha256(b"pausetest").hexdigest()[:16]), ignore_errors=True)
 print("ALL OK" if ok else "SOME FAILED"); sys.exit(0 if ok else 1)

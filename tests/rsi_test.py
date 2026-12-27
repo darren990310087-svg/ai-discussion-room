@@ -22,7 +22,7 @@ def fake(ai, system, prompt, cfg, **k):
     ph = "worth" if "你負責把關" in system else "list" if "轉成 JSON" in system else "final" if "會議書記" in system else "write" if "實際修改" in system else "review" if "程式碼審查" in system else "debate"
     log.append((ph, system + prompt)); used.append((ph, ai, cfg["gpt_cli_model"], cfg["gpt_effort"]))
     if hook[0]: hook[0](ph)
-    b = {"worth": lambda: WJ[0], "list": lambda: LIST, "final": lambda: "改進a\n需要寫程式：" + ("否" if not plan or "項目丙" in prompt.split("這一輪只處理")[-1][:60] else "是"), "review": lambda: '```json\n{"approve":%s,"issues":["不行"]}\n```' % ("false" if "NOPE" in prompt else "true"),
+    b = {"worth": lambda: WJ[0], "list": lambda: LIST, "final": lambda: "改進a\n需要寫程式：" + ("否" if not plan or "項目丙" in prompt.split("這一輪只處理")[-1][:60] else "是"), "review": lambda: '```json\n{"approve":%s,"issues":["不行"]}\n```' % ("false" if "NOPE" in prompt.replace("-NOPE", "") else "true"),
          "write": lambda: "<<<FILE %s>>>\n%s\n<<<END>>>\n好" % plan.pop(0)}.get(ph, lambda: '論點\n```json\n{"stance":"disagree","proposal":"%s"}\n```' % os.urandom(12).hex())()
     return {"text": b, "in": 1, "out": 1, "cost": 0}
 p.call = fake; AIS = [{"ai": "gpt"}, {"ai": "gemini"}]

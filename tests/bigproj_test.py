@@ -107,6 +107,8 @@ total = int(re.search(r"分成 (\d+) 批", H["rev"][0][1])[1]); one = H["rev"][:
 assert total >= 3 and [re.search(r"你看第 (\d+) 批", q)[1] for _, q in one] == [str(k // 2 + 1) for k in range(total * 2)] and len({a for a, _ in one}) == 3 and all(one[k][0] != one[k + 1][0] for k in range(0, len(one), 2))
 assert all(any(f"LAST_{t} " in q for _, q in one) for t in "abc") and all(any(f"v{x} = {x}  # {t}" in q for _, q in one) for t in "abc" for x in range(0, 2500, 50))
 assert len(H["w"]) == 2 and 0 < len(H["rev"]) - len(one) < len(one) and "fixed" in H["rev"][-1][1] and c["status"] == "approved" and c["unseen"] == [] and "（第 1 批）看過" in body(d), (len(one), len(H["rev"]), c["status"])
+# 複審只看修正的地方：沒改的檔案和已經看過的內容不重送，但看得到上次退回什麼、寫的人怎麼說
+again = H["rev"][len(one):]; assert len(again) == 3 and all("+fixed = 1" in q and "c.py 少了 fixed" in q.split("# 這是複審")[1] and "LAST_a" not in q and "- 修改 c.py" in q and "a.py" not in q.split("# 變更檔案")[1] and len(q) < 20000 for _, q in again) and "# 這是複審" not in one[0][1], [(len(q), q[-600:]) for _, q in again][:1]
 # 只有兩個人審查：分批也是同樣這兩個人看，10 萬字以內一次看完
 i, F, d = code(lambda cwd, q: ([wr(os.path.join(cwd, f"{t}.py"), long(1500, t)) for t in "abc"], "好")[1]); assert len(H["rev"]) == 2 and all(e.REVIEW_DIFF < len(q) < e.REVIEW_DIFF * 2.2 and all(f"LAST_{t} " in q for t in "abc") for _, q in H["rev"]) and d["code"]["status"] == "approved", [len(q) for _, q in H["rev"]]
 # 看到一半停止：不算通過

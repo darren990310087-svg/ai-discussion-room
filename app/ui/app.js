@@ -813,8 +813,9 @@ function drawClock(d) {
   const all = rest.map(([, s]) => s), same = Math.max(...all) - Math.min(...all) < 3 && (all.length > 1 || d.phase.includes(rest[0]?.[0]));   // 只剩一個、前面又沒寫是誰：寫出名字
   const one = rest.every((x) => x[2] === rest[0][2]);   // 總時間都一樣：最後寫一次就好
   const left = !rest.length ? "" : `，這一步最多再等 ${one && same ? mmss(Math.max(...all)) : rest.map(([n, s, t]) => `${n} ${mmss(s)}${one ? "" : t}`).join("、")}${one ? rest[0][2] : ""}`;
+  const busy = (d.phase_ai || "").split(",").filter((k) => d.until?.[k] > 0).map((k) => AIS[k]?.name || k);   // 超過預計時間也還在做，不能說已經停了
   const ran = d.ran ? Math.round(d.ran[0] + (d.running && d.ran[1] ? now - d.ran[1] : 0)) : 0;
-  const text = (d.running && d.paused ? (rest.length ? `準備暫停，等目前的 AI 做完${left}` : "已暫停，現在不會用到額度。按「繼續」會從這裡接著跑") : d.running ? d.phase + (secs ? `　已經 ${mmss(secs)}${left}` : "") : waiting(d) ? (d.paused ? "已暫停。可以先回答，按「繼續」後 AI 才會開始" : "等你回答") : d.phase) + (ran ? `　整個案子${d.running ? "已" : "共"}執行 ${mmss(ran)}` : "");
+  const text = (d.running && d.paused ? (busy.length ? `準備暫停：等 ${busy.join("、")} 做完手上這一步才會停${left}。要馬上停請按「停止」` : "已暫停，現在不會用到額度。按「繼續」會從這裡接著跑") : d.running ? d.phase + (secs ? `　已經 ${mmss(secs)}${left}` : "") : waiting(d) ? (d.paused ? "已暫停。可以先回答，按「繼續」後 AI 才會開始" : "等你回答") : d.phase) + (ran ? `　整個案子${d.running ? "已" : "共"}執行 ${mmss(ran)}` : "");
   if ($("phase").textContent !== text) $("phase").textContent = text;
   S.clock = secs ? mmss(secs) : ""; const live = $("liveCode"); if (live) live.querySelector(".lc-clock").textContent = S.clock;
 }
@@ -849,7 +850,7 @@ $("rerunBtn").onclick = async () => {
 };
 $("pauseBtn").onclick = async () => {
   if (!S.current || !S.data) return; const on = !S.data.paused;
-  try { await api(`/api/debate/${S.current}/pause`, { on }); toast(waiting(S.data) ? (on ? "已暫停：可以先回答，按「繼續」後 AI 才會開始" : "已取消暫停：送出回答後 AI 就會開始") : on ? "目前的 AI 做完這一步就會暫停" : "繼續執行"); } catch (e) { toast(e.message, true); }
+  try { await api(`/api/debate/${S.current}/pause`, { on }); toast(waiting(S.data) ? (on ? "已暫停：可以先回答，按「繼續」後 AI 才會開始" : "已取消暫停：送出回答後 AI 就會開始") : on ? "AI 做完手上這一步才會暫停，審查可能要好幾分鐘。要馬上停請按「停止」" : "繼續執行"); } catch (e) { toast(e.message, true); }
   S.sig = ""; S.tickAt = 0; tick();
 };
 $("stopBtn").onclick = async () => {
