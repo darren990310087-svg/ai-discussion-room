@@ -232,6 +232,7 @@ SITE_TEXT = 16000           # 審查的人對照每一頁內容時，全部的�
 SITE_RULE = ("做網站時要像同一個人做的：同類內容（清單、卡片、表格）每一頁用同樣的排法、寬度和狀態用語；長的說明一句一行、放滿整行。"
              "資料更新後，其他頁提到同一件事的舊說法也要改，不可以互相矛盾。")
 NEED_DATA = re.compile(r"資料(?!夾|庫|結構|型)|圖鑑|大全|百科|攻略|名單|目錄|數據|wiki", re.I)   # 提到這些才問要不要先收集資料
+NO_WEB = re.compile(r"(不要|不用|不必|別)(再|先|繼續)*(上網|查資料)")
 SYNTAX_FIX_TRIES = 2        # 自動語法檢查有錯時，最多讓寫程式的 AI 先修幾次（不算在審查輪數裡）
 RULES_CAP = 12_000          # 規則檔（CLAUDE.md）最多讀入的字元數
 MAX_RULES = 5               # 常駐規則檔最多幾個
@@ -2824,15 +2825,29 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         if c.get("self_dev"):
             return
         said = [m["body"] for m in self.data["messages"] if m["kind"] in ("feedback", "say")]
+        fixes, asked = sum(m["kind"] == "feedback" for m in self.data["messages"]), c.get("data_for") == len(said)   # 舊紀錄接著做：照原本的繼續查
         if c.get("data_for") != len(said):
             tables, texts = self.given()
             if any(len(r) >= 20 for _, _, r in tables) or NEED_DATA.search("\n".join([self.data["topic"], self.data["final"]["text"], *self.old_talks(), *said])):
                 try:
-                    self.plan_data(tables, texts, said)
+                    asked = self.plan_data(tables, texts, said)
                 except providers.SlowError as e:   # 只是判斷要不要先準備資料，太慢就先寫程式
                     self.add(agent="system", kind="note", body=f"⚠️ 沒有判斷出要先準備哪些資料：{e}。先直接寫程式。")
             c["data_for"] = len(said)
-            self.save()
+        if fixes != c.get("search_for", 0):   # 修正意見不是要查資料的：直接改，不能因為上次還有沒查完的就接著查
+            c["search"], c["search_for"] = asked, fixes
+        if said and "繼續查" in said[-1]:
+            c["search"] = True
+        elif said and NO_WEB.search(said[-1]):
+            c["search"] = False
+        self.save()
+        if not c.get("search", True):
+            if any(st["from"] == "web" and not st["done"] for st in c.get("data") or []):
+                self.add(agent="system", kind="note", body="📚 這次不上網查，用已經查到的資料直接改。還沒查完的，結束後按「繼續查資料」再查。")
+            for st in c.get("data") or []:
+                if st["from"] != "web" and not st["done"] and not self.stop_flag.is_set():
+                    (self.fill_text if st["from"] == "text" else self.fill_table)(st)
+            return self.put_data()
         mark = lambda: [(len(st["names"]), st["at"], st["done"]) for st in c.get("data") or []]
         was = mark()
         self.seed_names()
@@ -2923,9 +2938,10 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 - names：只有「就是固定這幾個、你確定一個都沒漏」的才列（八大行星、十二生肖、使用者指定的那幾款），最多 30 個，每個寫 [使用者看得懂的名稱, 英文或別種語言的名稱]；其他的（遊戲的全部武器這種）給空的，App 會上網找。
 - official：這個主題的官方網站網域，不確定就空的。
 - site：成品是不是用瀏覽器打開的網頁。
+- search：使用者最新一則意見（沒有就看問題）是不是要再上網查資料，或要補、要更新資料內容。只是改版面、文字、功能、修錯，或說不要上網，就寫 false。
 只輸出 JSON：
 ```json
-{{"recheck": false, "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]], "names": []}}]}}
+{{"recheck": false, "search": true, "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]], "names": []}}]}}
 ```""", model_override=model, max_tokens=2500, timeout=180, effort="low")
         j = split_json(r["text"])[1]
         if j.get("recheck") is True:   # 使用者要重新查證：不管 AI 怎麼分，附加檔都不能直接當資料
@@ -2945,6 +2961,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             self.add(agent="system", kind="note", body="📚 寫程式之前，App 會先準備這些資料：\n" + "\n".join(
                 f"- {x['title']}：" + {"web": f"上網查，每一筆查 {len(x['fields'])} 個欄位" + (f"（「{x['file']}」只用來列名稱，內容全部重新查）" if x["file"] else ""), "text": f"從「{x['file']}」整理", "table": f"直接用「{x['file']}」全部的列"}[x["from"]] for x in new)
                 + ("\n上網查的資料會逐格算可信度，" + f"{bulk.PASS}% 以上才算確認；{bulk.HINT}～{bulk.PASS - 1}% 的會放進去，但標「待確認」；再低的不放。筆數多時很花額度，隨時可以按停止，做好的會留著。" if any(x["from"] == "web" for x in new) else ""))
+        return j.get("search") is True or any(x["from"] == "web" for x in new)
 
     def fan(self, jobs, web=True):
         """同時問好幾個 AI：[(AI, 內容)] → [JSON 或 None]。太慢、答不出來的是 None；額度用完或停止照一般流程處理。"""
@@ -3862,7 +3879,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         c = self.data["code"]
         self.collect()
         web = [st for st in c.get("data") or [] if st["from"] == "web"]
-        if (c.get("changed") or any(st.get("kept") for st in web)) and web and not all(st["done"] for st in web) and not any(st.get("count") for st in web) and not self.stop_flag.is_set():
+        if c.get("search", True) and (c.get("changed") or any(st.get("kept") for st in web)) and web and not all(st["done"] for st in web) and not any(st.get("count") for st in web) and not self.stop_flag.is_set():
             # 網站已經有了、要換的資料卻一筆都沒有：再寫也是空的，把額度留給收集
             self.add(agent="system", kind="note", body="⏸ 收集資料的額度用到上限了，但還沒有查到能用的資料，所以先不改程式，省下額度。替 AI 加額度再繼續，會接著查，查到才改網站。")
             c["status"] = "limit"

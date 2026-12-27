@@ -278,4 +278,12 @@ FAIL.clear(); calls.clear(); e.redo_data(U, d["id"]); x = wait(d["id"]); assert 
 assert {r["name"]: r["t"] for r in data("armor", F9)["rows"]}["乙"] == "衝鋒槍" and any(m["body"].startswith("📚 資料準備好了") for m in x["messages"][-2:])
 calls.clear(); e.redo_data(U, d["id"]); x = wait(d["id"]); assert not calls and "檔案沒有變" in x["messages"][-1]["body"]   # 再按一次不花額度
 print("PASS redo data")
+# 16 真的發生過（2026-12-27）：上次還沒查完，使用者只要改版面、也寫了不要上網，App 還是花 18 分鐘先去查
+providers.call = fake; plan.update(sets=[], search=False); SEARCH = {"pages", "copy", "seed", "tidy", "ask", "fill", "again", "official", "audit", "miss", "slow"}
+def fix(text): calls.clear(); e.feedback(U, d["id"], text); x = wait(d["id"]); assert not x["error"], x["error"]; return [z[0] for z in calls], x
+def undone(): x = storage.load_debate("t", d["id"]); x["code"]["data"][0] = {"at": 0, "listed": True, "official": [], "about": "", "file": "", **x["code"]["data"][0], "done": False}; x["code"].pop("pages", None); storage.save_debate("t", x)
+undone(); did, x = fix("把每一頁的版面弄成一樣"); assert not SEARCH & set(did) and "write" in did and any("這次不上網查" in m["body"] for m in x["messages"]) and not any(z[2] for z in calls), did
+undone(); plan["search"] = True; did, x = fix("這次不要上網查資料，只整理網站"); assert not SEARCH & set(did) and "write" in did, did   # AI 判斷錯也不能查
+undone(); plan["search"] = False; did, x = fix("繼續查資料"); assert SEARCH & set(did) and x["code"]["search"], did
+undone(); plan["search"] = True; did, x = fix("更新武器類型"); assert SEARCH & set(did), did; print("PASS no search unless asked")
 print("ALL OK")
