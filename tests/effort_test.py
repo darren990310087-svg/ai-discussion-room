@@ -1,5 +1,5 @@
 import os, sys, tempfile
-os.environ["APPDATA"] = tempfile.mkdtemp(); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+os.environ["APPDATA"] = tempfile.mkdtemp(); sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import providers as p
 # 型號名稱已經帶思考強度時不能再加 --effort，沒帶的要加
 p.find_agy = lambda *a: "agy.exe"

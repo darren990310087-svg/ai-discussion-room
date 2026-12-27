@@ -1,6 +1,6 @@
 import os, sys, tempfile
 T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"])
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import storage, engine
 assert storage.APP_DIR.startswith(T)
 U = {"sub": "t", "email": "", "name": "t", "picture": ""}; P = [{"ai": a, "role": "general"} for a in ("claude", "gpt", "gemini")]

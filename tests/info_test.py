@@ -1,7 +1,7 @@
 from unittest import mock
 # 額度更新要快：模型清單和額度同時查、模型清單記一小時；其中一個逾時不影響另一個
-import sys, json, subprocess, threading, types
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+import os, sys, json, subprocess, threading, types
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import providers as p, storage
 p.find_cli = lambda a, c: a; p.cli_mode = lambda *a: True; p.logged_in = lambda *a, **k: True
 cfg, ran, late, both = storage.load_config(), [], set(), threading.Barrier(2)

@@ -1,5 +1,5 @@
 import sys, os, tempfile, shutil, time
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import syntaxcheck as sc
 
 ok = True

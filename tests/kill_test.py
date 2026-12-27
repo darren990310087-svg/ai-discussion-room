@@ -1,7 +1,7 @@
 """寫程式途中 App 被強制關掉、比對紀錄被鎖住或壞掉：還原不能蓋掉使用者的修改，也不能說謊。用假 AI，不花額度。"""
 import ctypes, json, os, subprocess, sys, tempfile, threading, time
 T = os.environ.get("KILL_T") or tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"], exist_ok=True)
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import devmode, engine as e, providers as p, rsi, storage
 assert storage.APP_DIR.startswith(T)
 p.configured = lambda *a: True; p.quota_left = lambda *a, **k: None

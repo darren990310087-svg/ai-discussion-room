@@ -1,5 +1,5 @@
 import sys, time, os, shutil, hashlib, tempfile, threading
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import engine, providers, storage
 providers.quota_left = lambda *a, **k: None   # 不讀真實帳號的額度
 folder = tempfile.mkdtemp()

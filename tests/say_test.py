@@ -1,6 +1,6 @@
 # AI 工作途中使用者補充：下一個 AI 看得到、沒看過的人要再說一次、寫程式和做文件會照著改
 import sys, os, time, json, tempfile, zipfile
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import engine as e, providers as p, storage, office
 T = tempfile.mkdtemp(); e.documents_dir = lambda: T
 def png(svg, path, bg=""):

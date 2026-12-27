@@ -1,5 +1,5 @@
 import sys, os, json, tempfile, hashlib
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import storage
 tmp = tempfile.mkdtemp()
 storage.APP_DIR = tmp

@@ -1,5 +1,5 @@
 import os, sys, tempfile
-os.environ["APPDATA"] = tempfile.mkdtemp(); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+os.environ["APPDATA"] = tempfile.mkdtemp(); sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import providers as p
 b = lambda *w: {"groups": [{"buckets": [{"id": "gemini-" + x, "window": x, "name": ""} for x in w]}]}
 assert p.agy_plan(b("weekly"))[0] == "免費版或 Plus"

@@ -1,6 +1,6 @@
 import os, sys, json, tempfile, threading, urllib.request, urllib.error
 T = tempfile.mkdtemp(); os.environ["APPDATA"] = T
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import storage, engine, main
 from http.server import ThreadingHTTPServer
 assert storage.APP_DIR.startswith(T)

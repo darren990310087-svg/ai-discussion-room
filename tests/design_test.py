@@ -1,6 +1,6 @@
 """AI 自己設計每一頁：固定的是風格，不是版型。App 量得出重疊、放不下、漏重點、擺法重複；使用者要別種風格時整套換掉。"""
 import json, os, re, sys, tempfile, zipfile
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import engine, office
 
 T = tempfile.mkdtemp()

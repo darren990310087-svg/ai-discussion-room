@@ -1,0 +1,38 @@
+# 在 GitHub 的 Windows 主機跑全部測試。測試只用假的 AI（tests/guard 會擋下真的 AI 程式），不需要任何帳號或金鑰
+name: 測試
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: 換行照原樣取出（跟 tools/save_version.ps1 的設定一樣）
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: 準備 .venv（features_test 用裡面的 pyflakes 檢查未定義的名稱）
+        run: |
+          py -3.13 -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install -q --disable-pip-version-check pyflakes
+      - name: 跑全部測試
+        shell: powershell
+        env:
+          PY_PYTHON: "3.13"
+          CMA_JOBS: "3"   # 主機只有 4 核心，同時跑太多會逾時
+        run: .\tests\run.ps1

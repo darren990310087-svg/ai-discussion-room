@@ -1,6 +1,6 @@
 # AI 工作途中替 AI 加額度：退出的會回來、一定說到話才結束；沒退出的不會到上限停下
 import sys, os, time, json, tempfile
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import engine as e, providers as p, storage
 p.configured = lambda *a: True; U = {"sub": "topup", "email": "", "name": "T", "picture": ""}
 LEFT, calls, hook, got = {}, [], {}, []

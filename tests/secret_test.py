@@ -2,7 +2,7 @@
 import ctypes, os, sys, tempfile, threading, time
 from unittest import mock
 T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"])
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import engine as e, providers as p, storage
 assert storage.APP_DIR.startswith(T)
 

@@ -1,6 +1,6 @@
 # 附專案時：AI 要求看哪裡，App 就讀給它；只讀得到專案裡的文字檔；Claude 的額度看 5 小時內，每週快用光也會停
 import sys, os, time, tempfile
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import engine as e, providers as p, storage
 T = tempfile.mkdtemp(); F = os.path.join(T, "proj"); os.makedirs(os.path.join(F, "sub"))
 def w(name, text):

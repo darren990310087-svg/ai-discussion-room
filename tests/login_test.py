@@ -1,5 +1,5 @@
 import sys,os,time
-sys.path.insert(0,r"C:\ciaude\AI討論\app"); import providers, loginwin
+sys.path.insert(0,os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")); import providers, loginwin
 from unittest import mock
 real_show=loginwin.show; shown=[]; loginwin.show=lambda u,own=True,before=(): shown.append((u,own))   # 測試時不要真的開網頁
 L=os.path.join(os.path.dirname(os.path.abspath(__file__)),"lg"); bad=0

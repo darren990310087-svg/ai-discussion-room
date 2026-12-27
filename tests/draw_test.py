@@ -1,6 +1,6 @@
 """繪圖模式：討論繪圖（各畫一張 → 不看是誰畫的投票 → 平手再投 → 還是平手由使用者選）、直接繪圖。AI 都是假的，圖是真的用瀏覽器畫。"""
 import json, os, sys, tempfile, time
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import engine as e, office, phone, providers, storage
 assert storage.APP_DIR.startswith(T); e.documents_dir = lambda: os.path.join(T, "docs")
 providers.configured = lambda *a: True; providers.quota_left = lambda *a, **k: None

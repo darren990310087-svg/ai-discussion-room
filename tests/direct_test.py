@@ -1,6 +1,6 @@
 """直接製作（跳過討論）、Excel 檔、這次審查修好的問題。AI 都是假的。"""
 import json, os, sys, tempfile, time, zipfile
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import convert, engine as e, office, providers, sheets, storage, syntaxcheck
 assert storage.APP_DIR.startswith(T); e.documents_dir = lambda: os.path.join(T, "docs")
 providers.configured = lambda *a: True; providers.quota_left = lambda *a, **k: None
