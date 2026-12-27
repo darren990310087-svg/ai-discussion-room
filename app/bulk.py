@@ -315,6 +315,34 @@ def _spell(st, field, v):
     return ((st.get("eq") or {}).get(field) or {}).get(key(v), v)
 
 
+def _told(st, field, v):
+    """外文說明 → 翻好的中文；沒翻過就是空的。只拿來顯示，核對一律用原文。"""
+    return ((st.get("zh") or {}).get(field) or {}).get(key(v), "")
+
+
+def untold(st):
+    """只因為是外文，才沒放進中文網站的內容 → [(欄位, 原文)]。"""
+    if not _zh(st):
+        return []
+    out = {}
+    for n, x in grade(st)[0].items():
+        for f, got in x.items():
+            if f not in st.get("pick", ()) and got[0][1] < HINT:
+                for v, p, *_ in got:
+                    if _foreign(st["fields"][f], v, True) and not _told(st, f, v) and (p == HINT - 1 or _seen(st, n, f, v)):
+                        out[f, key(v)] = f, v
+    return list(out.values())
+
+
+def tell(st, field, v, said):
+    """記下翻譯。要是中文，而且數字一個都不能變。"""
+    nums = lambda s: sorted(re.findall(r"\d+(?:\.\d+)?", s.replace(",", "")))
+    ok = isinstance(said, str) and re.search(r"[\u4e00-\u9fff]", said) and not _foreign(field, said) and nums(said) == nums(v)
+    if ok:
+        st.setdefault("zh", {}).setdefault(field, {})[key(v)] = said.strip()[:600]
+    return bool(ok)
+
+
 def merge(st):
     """同一個東西列了兩次（「絕響」和「SN700（M700）－絕響」）：併成一個，查到的也併在一起。留短的：各網站前半的寫法不同，後半才一樣。"""
     for n in sorted(st["names"], key=len, reverse=True):
@@ -641,7 +669,7 @@ def grade(st):
     long = {f for f, x in long.items() if x and x[len(x) // 2] >= 20}   # 這一欄多半是整段說明
     thin = lambda f, v: f in long and len(key(v)) < (6 if re.search(r"[^\W\d_a-zA-Z]", v) else 24) and not re.search(r"\d", v)   # 說明欄只抄到一個關鍵字「Burn」
     # 看不懂的說明、只有關鍵字的只當參考：排最後，不會放進網站
-    far = lambda f, v: thin(f, v) or bool(zh) and _foreign(st["fields"][f], v, f in long)
+    far = lambda f, v: thin(f, v) or bool(zh) and not _told(st, f, v) and _foreign(st["fields"][f], v, f in long)
     cells = {(n, f): _sides([[_spell(st, f, v), u, k] for v, u, k in ev], functools.partial(far, f)) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"] and f not in st.get("pick", ())}
     start = {s: WEIGHT[k] / (1 + WEIGHT[k]) for sides in cells.values() for g in sides for s, k in g[1].items() if k in SEEN}
     seen = lambda g: [s for s, k in g[1].items() if k in SEEN]
@@ -712,6 +740,8 @@ def saved(o):
             x["skip"] = [str(v)[:80] for v in st["skip"][:MAX_ROWS]] if isinstance(st.get("skip"), list) else []
             eq = st["eq"] if isinstance(st.get("eq"), dict) else {}
             x["eq"] = {f: {str(a)[:80]: str(b)[:80] for a, b in list(eq[f].items())[:MAX_WORDS]} for f in x["fields"] if isinstance(eq.get(f), dict)}
+            zh = st["zh"] if isinstance(st.get("zh"), dict) else {}
+            x["zh"] = {f: {str(a)[:2000]: str(b)[:600] for a, b in list(zh[f].items())[:MAX_ROWS]} for f in x["fields"] if isinstance(zh.get(f), dict)}
             for n in x["names"]:
                 for f in x["fields"]:
                     for v, url, kind in ((st["rows"].get(n) or {}).get(f) or [])[:300 if f in x["pick"] else 40]:
@@ -758,6 +788,7 @@ def table(st):
         ok = {f: got[0] for f, got in (cells.get(name) or {}).items() if got[0][1] >= HINT}
         if st["from"] == "web" and (not ok or len(ok) == 1 and len(st["fields"]) > 3 and not st.get("fixed")):   # 只有名稱、幾乎什麼都還沒查到：不放進網站
             continue
+        ok = {f: (_told(st, f, v[0]) or v[0], *v[1:]) for f, v in ok.items()}
         row = {"name": name, **{f: (trad(ok[f][0]) if fold(zh) != zh else ok[f][0]) if f in ok else "" for f in st["fields"]}}
         row["_source"] = next((v[2][0] for v in ok.values() if v[2]), "")
         row["_trust"] = min((v[1] for v in ok.values()), default=0)
@@ -814,6 +845,7 @@ def report(folder, sets):
                 if got and f in st.get("pick", ()):
                     total = votes(st, name, f)[0]
                     how, p = ("採用，看多少人用再判斷合不合理" if p >= PASS else "待確認，看到的份數太少，或 AI 的判斷不同") + f"（看到 {total} 份）", int(100 * n / total + .5)
+                v = f"{zh}（原文：{v}）" if (zh := _told(st, f, v)) else v
                 w.writerow([safe(x) for x in (st["title"], name, title, v, f"{p}%", how, " ".join(urls), "；".join(f"{a}（{b}%）{' '.join(c)}" for a, b, c, _ in got[1:]))])
     rel = os.path.join(DIR, "核對結果.csv")
     return rel if _put(os.path.join(folder, rel), out.getvalue().encode("utf-8-sig", "replace")) else ""

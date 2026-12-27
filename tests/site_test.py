@@ -45,7 +45,7 @@ def run(ais, writer, **o):
     return storage.load_debate("t", i)
 d = run(("claude", "gpt"), "gpt"); seq = [c[0] for c in calls]
 assert d["code"]["status"] == "approved" and seq == ["write", "write", "review", "look", "write", "review", "look"], (d["code"]["status"], seq, d["error"])
-assert "讀不到 a.png" in calls[1][2] and "標題被切掉" in calls[4][2] and calls[3][3] == "read" and "沒有看到反應" in calls[3][2]
+assert "讀不到 a.png" in calls[1][2] and "標題被切掉" in calls[4][2] and calls[3][3] == "read" and "沒有看到反應" in calls[3][2] and "不可以要求補滿數量" in calls[3][2]
 assert "## index.html#/b\n甲的攻擊是九" in calls[2][2] and "兩頁說法不同" in calls[2][2] and e.SITE_RULE in calls[0][2]; print("PASS reviewer sees every page")
 assert "# 網站每一頁" not in calls[5][2] and "標題被切掉" not in calls[5][2] and "# 這是複審" in calls[5][2]   # 複審：文字沒變的頁面不重送；畫面的問題由看畫面的人確認
 s_ = e.Session.from_data(U, d, storage.load_config()); s_.add(agent="user", kind="feedback", body="狀態用三種"); assert "狀態用三種" in s_.later() and "狀態用三種" in s_.answer_for_ai()

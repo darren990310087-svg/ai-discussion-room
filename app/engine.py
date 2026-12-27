@@ -3332,8 +3332,32 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
                     self.add(agent="system", kind="note", body=f"🔗 「{st['fields'][f]}」的寫法統一了，不同網站才比得起來：{'；'.join(f'{a} ← ' + '、'.join(b) for a, b in same[:12])}")
             self.save()
 
+    def tell_data(self):
+        """查到的說明是英文、日文 → 翻成中文才放得進網站。不然整批查到了卻是空的。"""
+        for st in self.data["code"].get("data") or []:
+            todo, n = bulk.untold(st) if st["from"] == "web" and not st["file"] else [], 0
+            while todo and not self.stop_flag.is_set():
+                on = sorted(self.ais(), key=lambda a: a not in self.spare())[:2]   # 跟判斷合理一樣，額度用完也要做
+                lots = [todo[i * 40:i * 40 + 40] for i in range(len(on)) if todo[i * 40:]]
+                todo = todo[40 * len(on):]
+                self.set_phase(f"把「{st['title']}」查到的外文翻成中文：剩 {sum(map(len, lots)) + len(todo)} 句…", ",".join(on[:len(lots)]))
+                got = self.fan([(ai, f"""這是查到的「{st['title']}」（{st['about'][:300]}）。把下面每一句翻成繁體中文，照原意翻，不要補充、省略或改寫。
+數字、百分比、秒數一個都不能變，也要用阿拉伯數字寫。專有名詞確定有通用的中文名稱才翻，不確定就保留原文。不要上網，看完直接回答。
+{chr(10).join(f"{i}. {v}" for i, (_, v) in enumerate(lot, 1))}
+```json
+{{"rows": [{{"id": 1, "zh": "中文"}}]}}
+```""") for ai, lot in zip(on, lots)], web=False)
+                for lot, j in zip(lots, got):
+                    for x in j["rows"] if isinstance((j or {}).get("rows"), list) else []:
+                        if isinstance(x, dict) and isinstance(i := x.get("id"), int) and 0 < i <= len(lot):
+                            n += bulk.tell(st, *lot[i - 1], x.get("zh"))
+                self.save()
+            if n:
+                self.add(agent="system", kind="note", body=f"🌏 「{st['title']}」有 {n} 句查到的是外文，已經翻成中文；原文在核對結果裡。")
+
     def weigh_data(self):
         """像人一樣選：看過各種說法、各有多少人用，再判斷哪一個合理。兩個 AI 各自選，一樣才算。"""
+        self.tell_data()
         asked = sure = 0
         for st in self.data["code"].get("data") or []:
             todo = bulk.weigh(st) if st["from"] == "web" and not st["file"] else []
@@ -3834,7 +3858,9 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
 """ + "\n".join(f"- {n}.png：{p}" for n, p in shots) + ("\n\n# App 按按鈕時沒看到反應的（可能本來就這樣，由你判斷）\n- " + "\n- ".join(site[1]) if site[1] else "") + """
 
 只提真的要修的（最多 8 點）：文字重疊或被切掉、看不清楚、版面跑掉、一大片空白、圖沒出來、手機上不能用、跟使用者要的不一樣。
-也把每一頁放在一起比：同類內容排法不同、左右寬度或對齊不一樣、同一種狀態用好幾種標籤、卡片高低差很多、最顯眼的地方放的是「沒有資料」，看起來不像同一個網站的也要提。喜好問題不要提，圖片以下看不到的部分不要猜。沒有就核准。
+也把每一頁放在一起比：同類內容排法不同、左右寬度或對齊不一樣、同一種狀態用好幾種標籤、卡片高低差很多、最顯眼的地方放的是「沒有資料」，看起來不像同一個網站的也要提。
+寫「還沒查到」「未確認」的地方是真的沒有資料，這樣寫才對：只能說它擺的位置太搶眼，不可以要求補滿數量、補上名稱或數字。反過來，拿「武器傷害向」「燃燒傷害提高」這種方向代替真名稱的要提，請他整項拿掉。
+喜好問題不要提，圖片以下看不到的部分不要猜。沒有就核准。
 先用 80 字內、日常用語告訴使用者看到什麼。issues 寫明是哪一頁、哪個位置、怎麼改。最後附上 JSON：
 ```json
 {"approve": true 或 false, "issues": []}

@@ -97,4 +97,16 @@ st["chose"]["甲"]["pop"]["use"] = ["2,417,792"]; assert bulk.grade(st)[0]["甲"
 col = lambda t, *v: (lambda w: (w["columns"][1], [r[1] for r in w["rows"]]))(sheets.whole({"name": "z", "fields": {"n": t}}, [{"name": "a", "n": x, "_why": {}, "_other": {}, "_maybe": [], "_unsure": [], "_source": ""} for x in v]))
 assert col("人口", "2,485,387 人", "2,417,792", "") == ({"name": "人口", "kind": "number"}, ["2,485,387", "2,417,792", ""]) and col("重量", "5 kg", "7.5kg") == ({"name": "重量（kg）", "kind": "number"}, ["5", "7.5"])
 for v in (("5 kg", "5000"), ("5 kg", "3 g"), ("5%", "6%"), ("5～10 人", "3 人"), ("10 以上", "3")): assert col("重量", *v) == ({"name": "重量", "kind": "text"}, list(v)), v
-print("PASS unseen not offered, numbers"); print("ALL OK")
+print("PASS unseen not offered, numbers")
+
+# 9 真的發生過：44 種食物都查到效果，只因為是英文就一個都沒放進網站。翻成中文再放；數字變了、沒翻的不收；原文留在核對結果
+en = "Weakspot DMG +25% while Sanity is above 80%"; st = {"name": "food", "title": "食物", "about": "", "from": "web", "file": "", "official": [], "fields": {"effect": "效果"}, "names": ["甲", "乙"], "done": True, "listed": True, "at": 2, "rows": {"甲": {"effect": [[en, W, "web"]]}, "乙": {"effect": [["最大生命 +10%", W, "web"]]}}}
+assert [r["name"] for r in bulk.table(st)] == ["乙"] and bulk.untold(st) == [("effect", en)]
+for bad in ("弱點傷害 +20%，理智高於 80% 時", en, None, "弱點傷害提高"): assert not bulk.tell(st, "effect", en, bad) and bulk.untold(st), bad
+s = e.Session.from_data(U, d, storage.load_config()); s.data["code"]["data"] = [st]; s.spare = lambda part=1: ["gpt"]; s.save = lambda *x: None; asked = []
+s.fan = lambda jobs, web=True: asked.append((len(jobs), web, jobs[0][1])) or [{"rows": [{"id": 1, "zh": "理智高於 80% 時，弱點傷害 +25%"}, {"id": 9, "zh": "多的 1"}, "x"]}]
+s.weigh_data(); s.weigh_data(); assert len(asked) == 1 and asked[0][:2] == (1, False) and en in asked[0][2] and "最大生命" not in asked[0][2], asked
+row = next(r for r in bulk.table(st) if r["name"] == "甲"); assert row["effect"] == "理智高於 80% 時，弱點傷害 +25%" and row["_maybe"] == ["effect"]
+f = tempfile.mkdtemp(); bulk.report(f, [st]); assert f"理智高於 80% 時，弱點傷害 +25%（原文：{en}）" in open(os.path.join(f, bulk.DIR, "核對結果.csv"), encoding="utf-8-sig").read()
+back = bulk.saved({"at": 1, "sets": [st]})["sets"][0]; assert next(r for r in bulk.table(back) if r["name"] == "甲")["effect"] == row["effect"]
+print("PASS foreign text translated"); print("ALL OK")
