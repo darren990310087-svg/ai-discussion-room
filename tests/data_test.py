@@ -143,7 +143,7 @@ def wait(i):
     end = time.time() + 60
     while (i in e._running or i in e._settling) and time.time() < end: time.sleep(.02)
     assert i not in e._running; return storage.load_debate("t", i)
-def go(folder, **o): calls.clear(); return e.start(U, "做一個遊戲圖鑑網站", folder, [{"ai": a} for a in ("gpt", "gemini")], {"direct": {"kind": "code", "writer": "gpt", "rounds": 1}, "quota_mode": "tokens", "token_budget": 900000, "files": e.load_attachments([{"path": big}, {"path": story}], "t"), "web": True, **o})
+def go(folder, more="", **o): calls.clear(); return e.start(U, "做一個遊戲圖鑑網站" + more, folder, [{"ai": a} for a in ("gpt", "gemini")], {"direct": {"kind": "code", "writer": "gpt", "rounds": 1}, "quota_mode": "tokens", "token_budget": 900000, "files": e.load_attachments([{"path": big}, {"path": story}], "t"), "web": True, **o})
 i = go(F); d = wait(i); assert d["code"]["status"] == "approved", (d["code"]["status"], d["error"], d["messages"][-3:])
 def data(n, folder=F):
     t = open(os.path.join(folder, "app-data", n + ".js"), encoding="utf-8").read(); assert t.startswith(bulk.MARK), t[:50]
@@ -161,8 +161,8 @@ rev = [c for c in calls if c[0] == "review"][-1][3]; assert "不用審查" in re
 assert "window.APP_DATA" in next(c[3] for c in calls if c[0] == "write"); r = open(os.path.join(F, "app-data", "核對結果.csv"), encoding="utf-8-sig").read(); assert "未確認" in r and "%" in r and "只有一個來源" in r and "武器1" not in r
 n = sum(c[0] == "text" for c in calls); assert n == 2, n; print("PASS whole run")
 assert bulk.report(F, [{"title": "=1+1", "name": "z", "from": "web", "names": ["甲"], "fields": {"a": "@x"}, "rows": {"甲": {"a": [["=cmd", A, "web"]]}}}]) and "'=cmd" in open(os.path.join(F, "app-data", "核對結果.csv"), encoding="utf-8-sig").read()
-# 5 沒開上網：不查，也要說；還原會把資料檔一起拿掉；刪掉紀錄時存的大檔案也刪掉
-F2 = os.path.join(T, "p2"); os.mkdir(F2); i2 = go(F2, web=False); d = wait(i2); assert not any(c[0] == "names" for c in calls) and any("沒有打開「上網查資料」" in x["body"] for x in d["messages"]) and open(os.path.join(F2, "app-data", "armor.js"), encoding="utf-8").read().strip() == "壞掉"   # 假的 AI 自己寫的，App 沒有寫
+# 5 說了不要上網：不查，也要說；還原會把資料檔一起拿掉；刪掉紀錄時存的大檔案也刪掉
+F2 = os.path.join(T, "p2"); os.mkdir(F2); i2 = go(F2, "，不要上網", web=False); d = wait(i2); assert not any(c[0] == "names" for c in calls) and any("你說過不要上網" in x["body"] for x in d["messages"]) and open(os.path.join(F2, "app-data", "armor.js"), encoding="utf-8").read().strip() == "壞掉"   # 假的 AI 自己寫的，App 沒有寫
 e.revert(U, i2); assert not os.path.exists(os.path.join(F2, "app-data", "mine.js"))
 root = e._big_root("t"); mine = d["files"][0]["big"]; assert os.path.isdir(os.path.join(root, mine)); e.delete(U, i2); assert not os.path.exists(os.path.join(root, mine)) and not os.path.exists(os.path.join(root, mine + ".raw")); print("PASS no web, revert, delete")
 # 6 很大的附加檔：後面的也搜尋得到、對得到原文；別人給的編號不能指到別的地方

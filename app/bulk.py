@@ -764,7 +764,7 @@ def report(folder, sets):
             for f, title in st["fields"].items():
                 got = (cells.get(name) or {}).get(f) or []
                 v, p, urls, n = got[0] if got else ("", 0, [], 0)
-                how = "沒有查到" if not got else "未確認，沒有放進網站" if p < HINT else "待確認，有放進網站並標明" if p < PASS else "採用，但官方寫的不同，官方可能有誤" if wrong_official(st, name, f, got) else "採用，比對過不同來源" if n > 1 else "採用，但只有一個來源"
+                how = "沒有查到" if not got else "未確認，沒有採用" if p < HINT else "待確認，有採用並標明" if p < PASS else "採用，但官方寫的不同，官方可能有誤" if wrong_official(st, name, f, got) else "採用，比對過不同來源" if n > 1 else "採用，但只有一個來源"
                 if got and f in st.get("pick", ()):
                     total = votes(st, name, f)[0]
                     how, p = ("採用，看多少人用再判斷合不合理" if p >= PASS else "待確認，看到的份數太少，或 AI 的判斷不同") + f"（看到 {total} 份）", int(100 * n / total + .5)

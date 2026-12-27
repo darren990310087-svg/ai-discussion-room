@@ -1,0 +1,65 @@
+"""做簡報、Word、Excel 之前，App 自己上網查、數有多少人用；沒打開上網時由 App 判斷要不要開。AI 和網頁都是假的。"""
+import json, os, sys, tempfile, time, zipfile
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+import bulk, engine as e, office, providers, sheets, storage, websearch
+assert storage.APP_DIR.startswith(T)
+U = {"sub": "t", "email": "", "name": "t", "picture": ""}; e.documents_dir = lambda: T
+providers.configured = lambda *a: True; providers.quota_left = lambda *a, **k: None; websearch.available = lambda: False
+J = lambda o: f"說明\n```json\n{json.dumps(o, ensure_ascii=False)}\n```"
+calls, state = [], {"web": False, "fill": 0}
+URLS = [f"https://b{i}.net/p" for i in range(6)]
+websearch.open_pages = lambda us: {u: ("配裝 冰槍 模組 寒爆 全能 =1+1 " + "字" * 600 + " 火槍 模組 燃燒", "") for u in us if u in URLS}
+plan = {"official": [], "sets": [{"name": "guns", "title": "武器配裝", "from": "web", "about": "推薦", "fields": [["mod", "模組"]], "pick": ["mod"], "names": ["冰槍", "火槍", *(f"槍{i}" for i in range(20))]},
+                                 {"name": "food", "title": "食物", "from": "web", "fields": [["mod", "模組"]], "names": "guns"}, {"name": "all", "title": "全部圖鑑", "from": "web", "fields": [["mod", "模組"]], "names": []}]}
+DECK = {"title": "配裝推薦", "subtitle": "", "pages": [{"n": 1, "title": "冰槍怎麼配", "points": ["模組：寒爆"], "text": "冰槍的說明", "image": ""}]}
+SHEET = {"title": "配裝", "sheets": [{"name": "全部配裝", "data": "guns"}, {"name": "統計", "columns": [{"name": "幾把", "kind": "number"}], "rows": [["=COUNTA('全部配裝'!A2:A2)"]]}]}
+def fake(ai, system, prompt, cfg, web=False, **k):
+    ph = ("plan" if "要先準備哪些資料" in system else "copy" if "你負責文案" in system else "sheet" if "你負責表格" in system else "review" if "現在是審稿" in system else "weigh" if "像有經驗的人一樣選" in prompt
+          else "pages" if "一頁就寫了很多筆" in prompt else "read" if "下面是 App 打開的網頁" in prompt else "collect" if "收集和核對資料" in system else "talk")
+    calls.append((ph, ai, bool(web), prompt, system))
+    row = lambda u: {"name": "冰槍", "source": u, "mod": ["寒爆", "全能"]}
+    b = {"plan": lambda: J(plan), "copy": lambda: J(DECK), "sheet": lambda: J(SHEET), "review": lambda: J({"approve": True, "issues": []}), "weigh": lambda: J({"rows": [{"id": i, "use": [1], "why": "最合理"} for i in range(1, 16)]}),
+         "pages": lambda: J({"pages": []}), "read": lambda: J({"rows": []}), "collect": lambda: J({"rows": [row(u) for u in URLS]}), "talk": lambda: J({"stance": "agree", "proposal": "推薦冰槍", **({"needs_web": True} if state["web"] and ai == "gpt" else {})})}[ph]()
+    return {"text": b, "in": 1, "out": 1, "cost": 0}
+providers.call = fake
+def wait(i):
+    end = time.time() + 60
+    while (i in e._running or i in e._settling) and time.time() < end: time.sleep(.02)
+    assert i not in e._running; return storage.load_debate("t", i)
+def talk(topic, **o): calls.clear(); return e.start(U, topic, "", [{"ai": a} for a in ("gpt", "gemini")], {"clarify": False, "quota_mode": "tokens", "token_budget": 900000, **o})
+def doc(i, *kinds): calls.clear(); e.start_doc(U, i, list(kinds), {}); return wait(i)
+seen = lambda ph: [c for c in calls if c[0] == ph]
+notes = lambda d: "\n".join(m["body"] for m in d["messages"] if m["agent"] == "system")
+
+# 1 討論：沒打開上網，有 AI 說這題要查就打開這一場，不另外多問一次；說了不要上網、或本來就開著，就不用判斷
+d = wait(talk("七日世界冰槍怎麼配最好")); assert all("needs_web" in c[4] for c in seen("talk")[:2]) and not d["web"] and not any(c[2] for c in seen("talk"))
+state["web"] = True; i = talk("七日世界冰槍怎麼配最好", web_engine="ego"); d = wait(i); assert d["web"] and d["web_ok"] and d["web_engine"] == "builtin" and not any(c[2] for c in seen("talk")[:2]) and any(c[2] for c in seen("talk")) and notes(d).count("App 已經自己打開上網") == 1 and "ChatGPT 判斷" in notes(d), notes(d)
+for topic, o in (("推薦配裝，不要上網", {}), ("推薦配裝", {"web": True}), ("推薦配裝", {"ask": False})): d = wait(talk(topic, **o)); assert not any("needs_web" in c[4] for c in seen("talk")) and d["web"] is bool(o.get("web")), (topic, o)
+for t, no in (("不要上網", 1), ("請勿上網", 1), ("不能上網查", 1), ("能不能上網查", 0), ("要不要上網查", 0), ("可不可以上網查資料", 0), ("幫我上網查", 0)): assert bool(e.NO_WEB.search(t)) == bool(no), t
+s = e.Session.from_data(U, d, storage.load_config()); s.data.update(topic="不要上網", ask=True); assert s.web_no(); s.data["messages"].append({"kind": "say", "agent": "user", "body": "還是上網查好了"}); assert not s.web_no(); print("PASS App decides web")
+
+# 2 簡報：沒打開上網也會自己打開來查；最多 15 筆，沒列名稱的那組不查；有比例和理由，寫的和審的都看得到；不放網站用的資料檔
+state["web"] = False; i = talk("推薦配裝"); wait(i); d = doc(i, "docx"); c = d["code"]; assert not d["error"] and c["status"] == "approved", (d["error"], c["status"], notes(d))
+assert [st["name"] for st in c["data"]] == ["guns", "food"] and all(len(st["names"]) == e.DOC_ROWS == 15 for st in c["data"]) and d["web_ok"] and not d["web"] and "App 已經自己打開上網" in notes(d) and "做文件之前" in notes(d), notes(d)
+assert "這次的成品是Word" in seen("plan")[0][3] and "最多 15 個" in seen("plan")[0][3] and any(x[2] for x in seen("collect"))
+for ph in ("copy", "review"): p = seen(ph)[-1][3]; assert "App 上網查好並核對過的資料" in p and "看到 6 份" in p and "寒爆 100% 的人用" in p and "全部圖鑑" not in p, (ph, p[-1500:])
+assert os.listdir(os.path.join(c["folder"], "app-data")) == ["核對結果.csv"] and not os.path.exists(e._data_file("t", c["folder"])) and calls.index(seen("copy")[0]) > calls.index(seen("collect")[-1])
+# 修正意見跟資料無關：不再查；寫的人不會被叫去改資料
+plan["search"] = False; plan["sets"], old = [], plan["sets"]; calls.clear(); e.feedback(U, i, "標題改短"); d = wait(i); assert not any(x[2] for x in calls) and "有更新" not in seen("copy")[0][3] and d["code"]["status"] == "approved"
+plan["sets"] = old; print("PASS doc collects by itself")
+
+# 3 Excel：整份由 App 放，不用 AI 抄；網頁來的字不會變成公式；給 AI 看的只有前幾列
+del plan["search"]; i = talk("推薦配裝"); wait(i); d = doc(i, "xlsx"); book = d["code"]["doc"]["sheets"]; assert not d["error"], d["error"]
+assert "代號 guns" in seen("sheet")[0][3] and "第 2～2 列，欄位：A 名稱、B 模組、C 怎麼選的" in seen("sheet")[0][3] and book["sheets"][0]["data"] == "guns" and book["sheets"][0]["rows"][0][:2] == ["冰槍", "寒爆、全能"] and "看到 6 份" in book["sheets"][0]["rows"][0][2], book
+x = zipfile.ZipFile(os.path.join(d["code"]["folder"], d["code"]["doc"]["files"][0])).read("xl/worksheets/sheet1.xml").decode(); assert "寒爆" in x and "<f>" not in x
+st = {"name": "z", "fields": {"n": "數值", "t": "文字"}}; R = lambda n, a, b: {"name": n, "n": a, "t": b, "_why": {}, "_other": {}, "_maybe": ["t"], "_unsure": ["n"], "_source": "https://a.tw"}
+w = sheets.whole(st, [R("甲", "1,250", "= =cmd()"), R("乙", "", "5%")] * 5); assert [x["kind"] for x in w["columns"][:3]] == ["text", "number", "text"] and w["rows"][0][2] == "cmd()" and w["rows"][0][5:] == ["文字", "數值", "https://a.tw"], w
+b = sheets.clean({"sheets": [{"name": "一", "data": "z"}, {"name": "二", "data": "沒有", "columns": [{"name": "a"}], "rows": [["x"]]}]}, {"z": w}); assert b["sheets"][0]["rows"][0][1] == 1250 and len(b["sheets"][0]["rows"]) == 10 and "data" not in b["sheets"][1]
+s = e.Session.from_data(U, d, storage.load_config()); s.data["code"]["doc"]["sheets"] = b; assert "共 10 列" in s.doc_sheets() and s.doc_sheets().count("cmd()") == 2; print("PASS excel whole set")
+
+# 4 沿用：專案收集過、又跟這次有關的直接用，不重查，也不能蓋掉專案那一份；無關的不帶；說了不要上網還是用得到
+F = os.path.join(T, "p"); os.mkdir(F); one = next(x for x in d["code"]["data"] if x["name"] == "guns"); far = {**one, "name": "far", "title": "氣象站", "names": ["臺中站"], "rows": {"臺中站": one["rows"]["冰槍"]}, "also": {}}
+p = e._data_file("t", F); os.makedirs(os.path.dirname(p), exist_ok=True); json.dump({"at": 1.7e9, "site": True, "sets": [one, far]}, open(p, "w", encoding="utf-8")); was = open(p, "rb").read()
+calls.clear(); i = e.start(U, "冰槍的推薦，不要上網", F, [{"ai": a} for a in ("gpt", "gemini")], {"clarify": False, "quota_mode": "tokens", "token_budget": 900000}); wait(i); d = doc(i, "docx")
+assert "沿用" in notes(d) and [x["name"] for x in d["code"]["data"]] == ["guns"] and not seen("plan") and not any(x[2] for x in calls) and "看到 6 份" in seen("copy")[0][3] and open(p, "rb").read() == was and not d["web_ok"], notes(d)
+print("PASS reuse"); print("ALL OK")

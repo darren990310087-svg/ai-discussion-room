@@ -97,11 +97,26 @@ def _check(f, at, sheet, sizes):
         bad("看不懂，或少了括號、參數。範圍要寫成 B2:B10，不能寫整欄 B:B")
 
 
-def clean(j):
+def whole(st, rows):
+    """App 收集的一組資料 → 一整張工作表，不用 AI 抄。rows：bulk.table 的結果。"""
+    names = {"name": "名稱", **st["fields"]}
+    plain = lambda v: re.sub(r"^[=\s]+", "", str(v))   # 網頁來的文字不能變成公式
+    number = lambda f: any(r[f] for r in rows) and all(isinstance(_cell(r[f], "number"), (int, float)) and "%" not in r[f] for r in rows if r[f])
+    more = {"怎麼選的": lambda r: "\n".join(r["_why"].values()), "別的選擇": lambda r: "\n".join("；".join(v) for v in r["_other"].values() if v),
+            "待確認的欄位": lambda r: "、".join(names[f] for f in r["_maybe"]), "沒有查到的欄位": lambda r: "、".join(names[f] for f in r["_unsure"]), "來源": lambda r: r["_source"]}
+    return {"columns": [*({"name": t, "kind": "number" if number(f) else "text"} for f, t in names.items()), *({"name": t, "kind": "text"} for t in more)],
+            "rows": [[*(plain(r[f]) for f in names), *(plain(get(r)) for get in more.values())] for r in rows]}
+
+
+def clean(j, ready=()):
+    """ready：{代號: whole() 的結果}，工作表寫 data 的由 App 整份放進去。"""
     if not isinstance(j, dict) or not isinstance(j.get("sheets"), list):
         raise ValueError("最後沒有附上格式正確的 JSON")
     out, used = [], set()
     for s in j["sheets"][:10]:
+        code = str(s.get("data") or "") if isinstance(s, dict) else ""
+        if code in ready:
+            s = {**s, **ready[code]}
         if not isinstance(s, dict) or not isinstance(s.get("rows"), list) or not isinstance(s.get("columns"), list):
             continue
         cols = [{"name": office._str(c.get("name"), 80), "kind": c.get("kind") if c.get("kind") in KINDS else "text"}
@@ -118,7 +133,7 @@ def clean(j):
             rows.pop()
         if cols and rows:
             used.add(name.lower())
-            out.append({"name": name, "columns": cols, "rows": rows})
+            out.append({"name": name, "columns": cols, "rows": rows, **({"data": code} if code in ready else {})})
     if not out:
         raise ValueError("沒有任何有資料的工作表")
     sizes = {s["name"].lower(): (len(s["rows"]) + 1, len(s["columns"])) for s in out}

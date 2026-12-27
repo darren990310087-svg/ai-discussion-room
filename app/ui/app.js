@@ -194,8 +194,7 @@ function webUI() {
     const w = $("optWeb").checked, e = getRadio("webEng");
     if (P.get("web", true) !== w) P.set("web", w);
     if (e && P.get("webEng", "builtin") !== e && (ego || e !== "ego")) P.set("webEng", e);
-    $("webEngSeg").classList.toggle("off", !w);
-    $("webHint").innerHTML = !w ? "" : !S.config.ego ? `這台電腦沒有安裝 ego，只能用 AI 內建搜尋 <button class="link-btn link" type="button" data-open="https://lite.ego.app/">安裝 ego</button>` : e === "ego" ? "由 App 用 ego 查好再交給 AI" : "";
+    $("webHint").innerHTML = (w ? "" : "由 App 判斷，需要時才自己打開。完全不要上網，在問題裡寫「不要上網」。") + (!S.config.ego ? `這台電腦沒有安裝 ego，只能用 AI 內建搜尋 <button class="link-btn link" type="button" data-open="https://lite.ego.app/">安裝 ego</button>` : e === "ego" ? "由 App 用 ego 查好再交給 AI" : "");
   };
   $("optWeb").onchange = sync; document.querySelectorAll('input[name="webEng"]').forEach((r) => (r.onchange = sync)); sync();
 }
