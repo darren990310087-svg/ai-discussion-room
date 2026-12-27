@@ -35,4 +35,6 @@ jobs:
         env:
           PY_PYTHON: "3.13"
           CMA_JOBS: "3"   # 主機只有 4 核心，同時跑太多會逾時
+          TEMP: ${{ runner.temp }}   # 預設的暫存位置是縮寫（C:\Users\RUNNER~1），PowerShell 會展開，rsi_test 比對位置會不一樣
+          TMP: ${{ runner.temp }}
         run: .\tests\run.ps1
