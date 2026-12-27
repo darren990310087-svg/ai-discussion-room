@@ -171,10 +171,11 @@ def h(ph):
     if ph == "write" and not hits:
         hits.append(1); refuse(lambda: rsi.add(U, "claude", 5), "沒有參加"); refuse(lambda: rsi.add(U, "gpt", 0), "沒有填")
         c = e._running[rsi.S["sid"]].data["code"]["caps"]["gpt"]; was = c["pct"]; rsi.add(U, "gpt", 40); assert c["pct"] >= was + 40, c
+        high, now = rsi.S["totals"]["gpt"], c["pct"]; rsi.add(U, "gpt", -5); assert rsi.S["totals"]["gpt"] == high - 5 and c["pct"] == now - 5, (high, rsi.S["totals"], c)
 left.update(gpt=90, gemini=90); cost = {"gpt": 2, "gemini": 1}; p.quota_left = lambda ai, *a, **k: left[ai]; p.call = lambda ai, *a, **k: spend(ai, *a, **k); hook[0] = h
 plan[:] = [("b.py", "v = %d" % (k + 40)) for k in range(9)]; rsi.start(U, [{"ai": a, "cap_pct": 20} for a in ("gpt", "gemini")], 2, "", {"quota_mode": "percent", "totals": {"gpt": 9, "gemini": 50}, "code_caps": {x: {"pct": 20} for x in cost}}); t = time.time() + 60
 while rsi.status()["on"] and time.time() < t: time.sleep(.05)
-hook[0] = None; p.call = real_call; s = rsi.status(); assert hits and s["totals"] == {"gpt": 49, "gemini": 50} and len(s["log"]) == 2 and "都跑完了" in s["end"], (s["end"], s["used"], s["totals"], s["log"]); print("PASS top up during rsi")
+hook[0] = None; p.call = real_call; s = rsi.status(); assert hits and s["totals"] == {"gpt": 44, "gemini": 50} and len(s["log"]) == 2 and "都跑完了" in s["end"], (s["end"], s["used"], s["totals"], s["log"]); print("PASS top up during rsi")
 # 19 RSI 暫停：寫程式途中暫停，審查不會開始；繼續後照樣跑完。暫停中按停止也停得下來
 refuse(lambda: rsi.pause(True), "沒有在跑"); p.quota_left = lambda *a, **k: 90; rsi.discard()
 for end in ("go", "stop"):

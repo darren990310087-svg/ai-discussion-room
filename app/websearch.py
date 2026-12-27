@@ -212,7 +212,7 @@ def _visible(text):
 
 
 def _plain(text):
-    return re.sub(r"\s+", " ", html.unescape(text))
+    return re.sub(r"[\s\0]+", " ", html.unescape(text))   # 攻略網頁真的夾過 NUL，交給 AI 時整場會停掉
 
 
 def _connect(address, timeout=None, source=None):

@@ -873,15 +873,19 @@ $("sayBar").onsubmit = async (e) => {
     toast("收到，下一個發言的 AI 就會看到"); S.sig = ""; S.tickAt = 0; tick(); } catch (x) { toast(x.message, true); } finally { btn.disabled = false; }
 };
 
+// 填的是新的上限 → 要加（正）或減（負）多少；已經超用時，加是從目前用量往上算（跟引擎一樣）
+const capDiff = (v, cap, used) => { const n = parseFloat(v); return !(n >= 0) ? 0 : Math.round((n > cap ? Math.max(n - Math.max(cap, used), 0) : n - cap) * 10) / 10; };
 const adding = new Set(); let addLine = Promise.resolve();   // 只鎖正在加的那個 AI；送出排隊，等使用者回答時電腦一次只收一個
 $("crew").onclick = async (e) => {
-  const ai = e.target.closest("[data-addq]")?.dataset.addq, d = S.data, key = `${d?.id} ${ai}`; if (!ai || !d || adding.has(key)) return;
+  const btn = e.target.closest("[data-addq]"), ai = btn?.dataset.addq, d = S.data, key = `${d?.id} ${ai}`; if (!ai || !d || adding.has(key)) return;
   const q = d.quota, coding = d.stage === "coding", cap = ((coding && d.code.caps) || q.caps)[ai] || {}, out = isOut(d, ai), name = AIS[ai]?.name || ai;
   const pct = q.mode === "percent" && cap.pct && (out || ai in (q.start || {}));   // 查不到 % 的 AI 用 tokens 算
-  const v = prompt(`要替 ${name} 加多少${pct ? " %" : " tokens"}？\n\n這場已用 ${pct ? `${q.used?.[ai] || 0}%，上限 ${cap.pct}%` : `${fmt(tokUsed(d, ai, coding))}，上限 ${fmt(cap.tok || 0)}`}。${out ? `\n${name} 已經退出，加了就會回來。` : ""}${pct && shortTopic(d.topic) !== d.topic ? "\nRSI「整次最多」的上限也會一起加。" : ""}`, pct ? 5 : 30000);
+  const used = pct ? q.used?.[ai] || 0 : tokUsed(d, ai, coding), now = (pct ? cap.pct : cap.tok) || 0, u = pct ? "%" : " tokens";
+  const v = prompt(`${name} 的額度上限要改成多少${pct ? " %" : " tokens"}？\n\n現在上限 ${pct ? now : fmt(now)}${u}，這場已用 ${pct ? used : fmt(used)}${u}。${out ? `\n${name} 已經退出，填比 ${pct ? Math.max(now, used) : fmt(Math.max(now, used))}${u} 高就會回來。` : "\n填高就是加，填低就是減。降到已經用掉的量，它就會停下來。"}${pct && shortTopic(d.topic) !== d.topic ? "\nRSI「整次最多」的上限也會一起改。" : ""}`, now);
   if (v === null) return;
-  adding.add(key); Object.assign(e.target.closest("[data-addq]"), { disabled: true, textContent: "加入中…" }); toast(`正在替 ${name} 加額度，要先查剩餘額度…`);   // 電腦要問官方工具還剩多少，可能要好幾秒
-  try { await (addLine = addLine.catch(() => {}).then(() => api(`/api/debate/${d.id}/add-quota`, { ai, [pct ? "pct" : "tok"]: +v || 0 }))); toast(`已替 ${name} 加額度`); } catch (x) { toast(x.message, true); }
+  const by = capDiff(v, now, used); if (!by) return toast(+v > now ? `要填比已經用掉的 ${pct ? used : fmt(used)}${u} 高` : "上限沒有改變", true);
+  adding.add(key); Object.assign(btn, { disabled: true, textContent: "處理中…" }); if (by > 0) toast(`正在替 ${name} 加額度，要先查剩餘額度…`);   // 電腦要問官方工具還剩多少，可能要好幾秒
+  try { await (addLine = addLine.catch(() => {}).then(() => api(`/api/debate/${d.id}/add-quota`, { ai, [pct ? "pct" : "tok"]: by }))); toast(`已${by < 0 ? "降低" : "提高"} ${name} 的額度上限`); } catch (x) { toast(x.message, true); }
   adding.delete(key); S.sig = S.crew = ""; S.tickAt = 0; tick();   // crew 清掉才一定會重畫，按鈕不會卡在鎖住
 };
 
@@ -971,7 +975,7 @@ function render(d) {
   const who = d.running && !d.phase_ai ? (d.phase.match(/Claude|ChatGPT|Gemini/) || [""])[0] : "";
   const speaking = !d.running || d.paused ? [] : Object.keys(AIS).filter((k) => (d.phase_ai ? d.phase_ai.split(",").includes(k) : AIS[k].name === who));
   const canAdd = (d.running || waiting(d)) && ["analysis", "awaiting_user", "debate", "coding"].includes(d.stage) && d.quota?.caps && (d.quota.mode !== "percent" || Object.keys(d.quota.start || {}).length);
-  const crew = d.participants.map((p) => { const u = d.usage[p.ai] || { in: 0, out: 0 }; const out = isOut(d, p.ai); return `<div class="mem ${speaking.includes(p.ai) ? "speaking" : ""}${out ? " out" : ""}"${out ? ` title="${esc(d.left[p.ai])}"` : ""}><div class="avatar ${p.ai}">${(AIS[p.ai] || LEGACY[p.ai] || { L: "?" }).L}</div><div><b>${esc(label(d, p.ai, d.stage === "coding"))}</b><small>${out ? "已退出 · " : ""}${fmt(u.in + u.out)} tokens${out ? "" : quotaShort(p.ai, d)}</small>${canAdd ? `<button type="button" class="btn ghost tiny" data-addq="${p.ai}" aria-label="替 ${esc(label(d, p.ai, false))} 加額度"${adding.has(`${d.id} ${p.ai}`) ? " disabled>加入中…" : ">加額度"}</button>` : ""}</div></div>`; }).join("");
+  const crew = d.participants.map((p) => { const u = d.usage[p.ai] || { in: 0, out: 0 }; const out = isOut(d, p.ai); return `<div class="mem ${speaking.includes(p.ai) ? "speaking" : ""}${out ? " out" : ""}"${out ? ` title="${esc(d.left[p.ai])}"` : ""}><div class="avatar ${p.ai}">${(AIS[p.ai] || LEGACY[p.ai] || { L: "?" }).L}</div><div><b>${esc(label(d, p.ai, d.stage === "coding"))}</b><small>${out ? "已退出 · " : ""}${fmt(u.in + u.out)} tokens${out ? "" : quotaShort(p.ai, d)}</small>${canAdd ? `<button type="button" class="btn ghost tiny" data-addq="${p.ai}" aria-label="調整 ${esc(label(d, p.ai, false))} 的額度"${adding.has(`${d.id} ${p.ai}`) ? " disabled>處理中…" : ">調整額度"}</button>` : ""}</div></div>`; }).join("");
   if (S.crew !== crew) $("crew").innerHTML = S.crew = crew;   // 沒變就不重畫：剛好按下去時按鈕才不會被換掉
   const [sc, scText] = consensusScore(d); $("meterFill").style.width = sc + "%"; $("meterLabel").textContent = scText;
   drawClock(d);
@@ -1262,7 +1266,7 @@ function codeDoneCard(d) {
     ${syn.length ? `<div class="warnbox">自動語法檢查還有 <b>${syn.length}</b> 個錯誤沒修好，檔案可能打不開或按了沒反應：${syn.slice(0, 3).map((e) => `<br><code>${esc(e.path)}</code> 第 ${esc(e.line)} 行：${esc(e.msg)}`).join("")}<br>可以在下面送出「修正語法錯誤」讓 AI 再修一次。</div>` : ""}
     ${you.length ? `<div class="warnbox"><b>有 ${you.length} 件事要請你自己確認</b><ul>${you.map((x) => `<li>${esc(x.text)}</li>`).join("")}</ul></div>` : ""}
     ${planBox({ plan: rest })}
-    ${c.has_data ? `<div class="acts"><div><button class="btn ghost" id="redoBtn">重新整理資料</button><small>用已經查到的資料重新比對，不花 AI 額度</small></div><div><button class="btn ghost" id="moreDataBtn">繼續查資料</button><small>請 AI 上網補還沒確認的，會花 AI 額度</small></div></div>` : ""}
+    ${c.has_data ? `<div class="acts"><div><button class="btn ghost" id="redoBtn">重新整理資料</button><small>用已經查到的資料重新比對，不上網；有疑問的才請 AI 判斷，只花一點額度</small></div><div><button class="btn ghost" id="moreDataBtn">繼續查資料</button><small>請 AI 上網補還沒確認的，會花 AI 額度</small></div></div>` : ""}
     ${selfDevBox(c)}
     <label for="fbText"><b>還想修改什麼？</b></label><textarea data-keep="fb" id="fbText" rows="3" placeholder="例如：按鈕改成藍色、字放大一點、首頁加上搜尋。AI 會照著改，再檢查一次"></textarea>
     <div class="attach-list hidden" id="cardFiles"></div>
@@ -1514,13 +1518,14 @@ function rsiUI() {
   $("rsiStart").classList.toggle("hidden", r.on); $("rsiStop").classList.toggle("hidden", !r.on); $("rsiPause").classList.toggle("hidden", !r.on); $("rsiPause").textContent = r.paused ? "繼續" : "暫停";
   $("rsiOut").innerHTML = rsiItems(r) + (r.on ? `<p><b>${r.round ? `第 ${r.round}/${r.rounds} 輪` : "準備中"}</b>　${r.paused ? "暫停中，做完手上這一步就會停在這裡：" : ""}${esc(r.phase)}</p>` : r.end ? `<p>${done.length ? `<b>${ok} 輪通過，${done.length - ok} 輪作廢。</b>` : ""}停下原因：${esc(r.end)}</p>` : "") +
     (r.log.length ? `<ul class="rsi-log">${r.log.map((x) => `<li><b class="${x.ok ? "ok-t" : "low-t"}">第 ${x.n} 輪${x.skip ? "不用改" : x.talk ? "只討論" : x.dull ? "沒有意義，跳過" : x.ok ? "通過" : x.halt ? "中斷" : "作廢"}</b> ${x.gain ? `<b>${esc(x.gain)}</b><br>` : ""}${esc(x.what)}${x.why ? `<small>${esc(x.why)}</small>` : ""}<button class="link-btn" type="button" data-rsid="${esc(x.sid)}">看過程</button></li>`).join("")}</ul>` : "") +
-    (r.on ? `<p>${Object.entries(r.totals || {}).map(([a, t]) => `${AIS[a]?.name || a} 已用 ${r.used?.[a] || 0}% / ${t}% <button class="btn ghost tiny" type="button" data-radd="${a}" aria-label="替 ${AIS[a]?.name || a} 加 RSI 額度">加額度</button>`).join("　")}</p>` : Object.keys(r.used || {}).length ? `<p>這次已用：${Object.entries(r.used).map(([a, u]) => `${AIS[a]?.name || a} ${u}% / ${r.totals?.[a] ?? 100}%`).join("，")}</p>` : "") +
+    (r.on ? `<p>${Object.entries(r.totals || {}).map(([a, t]) => `${AIS[a]?.name || a} 已用 ${r.used?.[a] || 0}% / ${t}% <button class="btn ghost tiny" type="button" data-radd="${a}" aria-label="調整 ${AIS[a]?.name || a} 的 RSI 額度">調整額度</button>`).join("　")}</p>` : Object.keys(r.used || {}).length ? `<p>這次已用：${Object.entries(r.used).map(([a, u]) => `${AIS[a]?.name || a} ${u}% / ${r.totals?.[a] ?? 100}%`).join("，")}</p>` : "") +
     (!r.on && r.files.length ? `<div class="rsi-pick"><b>通過測試、還沒安裝${r.steps.length > 1 ? "：勾選要安裝的" : ""}</b>${r.steps.map((x) => `<label class="check"><input type="checkbox" data-step="${x.id}" checked><span>${x.id}. ${esc(x.gain || x.what)}<small>${x.files.map(esc).join("、")}</small></span></label>`).join("") || `<small class="dim">${r.files.map(esc).join("、")}</small>`}<div class="row end"><button class="btn ghost tiny" id="rsiDrop" type="button">全部捨棄</button><button class="btn primary tiny" id="rsiApply" type="button">安裝並重開</button></div></div>` : "");
   $("rsiOut").querySelectorAll("[data-rsid]").forEach((b) => (b.onclick = () => { $("settingsModal").classList.add("hidden"); openSession(b.dataset.rsid); }));
   $("rsiOut").querySelectorAll("[data-radd]").forEach((b) => (b.onclick = async () => {
-    const ai = b.dataset.radd, v = prompt(`要替 ${AIS[ai]?.name || ai} 加多少 %？\n\n這次 RSI 已用 ${r.used?.[ai] || 0}%，整次最多 ${r.totals[ai]}%。正在跑的那一場也會一起加。`, 5); if (v === null) return;
-    b.disabled = true; toast("正在加額度，要先查剩餘額度…");
-    try { await api("/api/rsi", { act: "add", ai, pct: +v || 0 }); toast(`已替 ${AIS[ai]?.name || ai} 加額度`); } catch (e) { toast(e.message, true); } rsiPoll();
+    const ai = b.dataset.radd, used = r.used?.[ai] || 0, now = r.totals[ai], v = prompt(`${AIS[ai]?.name || ai} 這次 RSI 整次最多要改成多少 %？\n\n現在 ${now}%，已用 ${used}%。填高就是加，填低就是減，正在跑的那一場也會一起改。`, now); if (v === null) return;
+    const by = capDiff(v, now, used); if (!by) return toast(+v > now ? `要填比已經用掉的 ${used}% 高` : "上限沒有改變", true);
+    b.disabled = true; if (by > 0) toast("正在加額度，要先查剩餘額度…");
+    try { await api("/api/rsi", { act: "add", ai, pct: by }); toast(`已${by < 0 ? "降低" : "提高"} ${AIS[ai]?.name || ai} 的額度上限`); } catch (e) { toast(e.message, true); } rsiPoll();
   }));
   if ($("rsiDrop")) $("rsiDrop").onclick = async () => { if (!confirm("捨棄全部通過測試、還沒安裝的改進？\n\n這個 App 不會有任何改變，但要再修一次就得重新花額度。")) return; try { await api("/api/rsi", { act: "discard" }); } catch (e) { toast(e.message, true); } rsiPoll(); };
   if ($("rsiApply")) $("rsiApply").onclick = () => {

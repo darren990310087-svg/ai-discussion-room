@@ -531,14 +531,15 @@ def start(user, parts, rounds, focus, opts):
 
 
 def add(user, ai, pct):
-    """跑到一半替一個 AI 加額度：正在跑的那一場和整次上限一起加，只加一邊會被另一邊擋住。"""
-    pct = engine._num(pct, 0, 100, 0)
+    """跑到一半替一個 AI 加額度（負的就是降低）：正在跑的那一場和整次上限一起改，只加一邊會被另一邊擋住。"""
+    pct = engine._num(pct, -100, 100, 0)
     if not status()["on"] or ai not in S["totals"] or not pct:
-        raise ValueError("RSI 沒有在跑、這個 AI 沒有參加，或沒有填要加多少")
+        raise ValueError("RSI 沒有在跑、這個 AI 沒有參加，或沒有填要加減多少")
     s = engine._running.get(S["sid"])
     if s and ai in s.all_ais() and s.data["stage"] in ("debate", "coding"):   # 兩步之間沒有討論在跑：只加整次上限，下一步就用得到
         engine.add_quota(user, S["sid"], ai, pct, 0)
-    S["totals"][ai] = min(100, round(max(S["totals"][ai], S["used"].get(ai, 0)) + pct, 1))
+    used = S["used"].get(ai, 0)
+    S["totals"][ai] = min(100, round(max(max(S["totals"][ai], used) + pct, used, 0.5), 1))   # 最低降到已經用掉的
     _save()
 
 

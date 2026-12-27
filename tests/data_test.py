@@ -303,4 +303,27 @@ undone(); plan["search"] = True; did, x = fix("更新武器類型"); assert SEAR
 O1, N1 = "https://old.com/a", "https://db.com/b"; cell = lambda ev, **x: [v[:2] for v in bulk.grade({"names": ["甲"], "title": "t", "about": "", "fields": {"e": "效果"}, "rows": {"甲": {"e": ev}}, **x})[0]["甲"]["e"]]
 two = [["換彈後前三次命中，弱點傷害+30%", O1, "web"], ["換彈後前三次命中，弱點傷害+50%", N1, "web"]]; assert cell(two)[0][1] < bulk.HINT; got = cell(two, dates={O1: "2024-08-24", N1: ""}); assert "+50%" in got[0][0] and got[0][1] >= bulk.HINT > got[1][1], got
 assert cell(two[:1], dates={O1: "2024-08-24"}) == cell(two[:1]); assert websearch.dated('"datePublished":"2024-07-23T01","dateModified":"2024-08-24T05"') == "2024-08-24" and websearch.dated("2024-08-24") == ""; print("PASS newer page wins")
+# 17 查不到詳細資料的：整筆寫 0 的是網站沒填；兩個 AI 都說不需要才拿掉，需要的留著下次先查，使用者說的最大
+ev = lambda t, z=None: {"type": [[t, A, "web"], [t, B, "web"]], **({f: [[z, B, "web"]] for f in ("a", "b", "c")} if z else {})}
+def bare(**k): return {"names": ["真槍", "皮膚", "少資料", "怪名", "還沒查"], "rows": {"真槍": ev("步槍", "5%"), "皮膚": ev("步槍", "0.0%"), "少資料": ev("手槍"), "怪名": ev("手槍")}, "fields": {"type": "類型", "a": "暴擊率", "b": "暴擊傷害", "c": "弱點傷害"}, "name": "guns", "title": "槍", "about": "", "from": "web", "file": "", "official": [], "at": 4, "listed": True, "done": True, **k}
+x = bare(); assert bulk._unfilled(x["rows"]["皮膚"]) and set(bulk.grade(x)[0]["皮膚"]) == {"type"} and len(bulk.grade(x)[0]["真槍"]) == 4 and bulk.sift(x) == ["皮膚", "少資料", "怪名"] and [r["name"] for r in bulk.table(x)] == ["真槍"], bulk.sift(x)
+x["rows"]["皮膚"]["a"].append(["0%", A, "web"]); assert not bulk._unfilled(x["rows"]["皮膚"])   # 別的網站也寫 0：就是真的 0
+assert bulk.sift(bare(fixed=True)) == bulk.sift(bare(file="a.txt")) == bulk.sift(bare(names=["少資料", "怪名"])) == []   # 使用者指定的、整組都還沒查到的不判斷
+s.data["code"].update(data=[x := bare()], folder=F9); s.spare = lambda part=1: []; asked = []; SAY = [["no", "need", "no"], ["no", "need", "unsure"]]
+s.fan = lambda jobs, web=True: asked.append((len(jobs), web, jobs[0][1])) or [{"rows": [{"id": i, "is": k, "why": "只是外觀"} for i, k in enumerate(z, 1)]} for z in SAY]
+assert s.sift_data() and asked[0][:2] == (2, False) and "1. 皮膚｜步槍" in asked[0][2] and "還沒查" not in asked[0][2].split("# 要判斷的")[1].split("```")[0] and x["names"] == ["真槍", "少資料", "怪名", "還沒查"] and x["at"] == 3 and x["done"], x   # 寫程式途中不能自己又重查
+z = json.loads(json.dumps(x)); bulk.reopen(z); assert z["names"] == ["真槍", "怪名", "少資料", "還沒查"] and z["at"] == 2 and not z["done"], z   # 使用者說要繼續查才先查需要的
+assert "皮膚（只是外觀）" in (m := s.data["messages"][-1]["body"]) and "不確定 1 個" in m and "加回來" in m and not s.sift_data() and len(asked) == 1, m   # 判斷過的不再問
+assert [(r["name"], r["a"], r["_why"].get("a")) for r in bulk.table(x)] == [("真槍", "5%", None), ("少資料", "", "還沒查到")]
+y = bulk.saved({"at": 1, "sets": [json.loads(json.dumps(x))]})["sets"][0]; assert bulk.sift(y) == [] and bulk._said(y, "少資料") == "need"; bulk.again(y); assert y["names"][:2] == ["少資料", "還沒查"], y["names"]   # 需要的先查
+s.keep_data = lambda: None; s.user_says([x], {"drop": ["怪名", "真槍"], "back": ["皮膚"]}, ["把皮膚加回來，怪名不要"]); assert "皮膚" in x["names"] and "怪名" not in x["names"] and "真槍" in x["names"] and bulk._said(x, "皮膚") == "keep" and "皮膚" not in bulk.sift(x), x   # 使用者沒寫到的（真槍）不能拿掉
+bulk.add(x, "少資料", "type", "手槍", "https://c.io/x", "web"); assert bulk.sift(x) == ["少資料"]; s.fan = lambda jobs, web=True: [{"rows": []}, None]; assert not s.sift_data() and "少資料" in x["names"]   # 查到新的再判斷；沒人答就不動
+print("PASS sift names without details")
+# 18 真的發生過（2026-12-27）：攻略網頁的文字夾了看不見的 NUL 字元，交給 Gemini 時整場「embedded null character」停掉
+assert websearch._visible("<p>贪欲巨锲】 \0位置\0（5945</p>") == websearch._plain(" 贪欲巨锲】 \0位置\0（5945 ") == " 贪欲巨锲】 位置 （5945 "
+import importlib, subprocess, unittest.mock as mock; importlib.reload(providers); sent = []
+with mock.patch.object(providers, "find_agy", lambda p="": sys.executable), mock.patch.object(providers, "_exec", lambda args, *a, **k: sent.append(args) or subprocess.CompletedProcess(args, 0, '{"type":"result","response":"好"}', "")):
+    try: providers.call("gemini", "系\0統", "位置\0代頓", {**storage.load_config(), "gemini_auth": "cli"})
+    except providers.ProviderError: pass   # 只看送出去的內容
+assert sent and "代頓" in sent[0][-1] and not any("\0" in a for a in sent[0]), sent; print("PASS no NUL to AIs")
 print("ALL OK")

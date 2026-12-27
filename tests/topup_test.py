@@ -41,6 +41,14 @@ try: e.add_quota(U, d["id"], "gpt", 5, 0); assert 0
 except ValueError as x: assert "繼續討論" in str(x)
 print("PASS bad input and finished talks refused")
 
+# 降低額度：照新的上限停下；最低只到已經用掉的量；自動續加不能把它加回去
+d = go(FULL, {"gemini": 4}, {("talk", 4): ("gemini", -3, 0)}, stance="disagree"); assert says(d, "gemini") == [1, 2] and d["quota"]["caps"]["gemini"]["pct"] == 7 and "上限 10% → 7%" in notes(d) and not got, (says(d, "gemini"), notes(d), got)
+d = go(FULL, {"gemini": 4}, {("talk", 4): ("gemini", -99, 0), ("talk", 5): ("gemini", -1, 0)}, stance="disagree"); assert says(d, "gemini") == [1] and d["quota"]["caps"]["gemini"]["pct"] == 4 and got, (says(d, "gemini"), got)
+d = go({}, {}, {("talk", 2): ("gpt", 0, -90000)}, 3, "tokens", 100000, "disagree", ais=("claude", "gpt")); assert d["quota"]["caps"]["gpt"]["tok"] == 10000 and d["quota"]["caps"]["claude"]["tok"] == 100000, d["quota"]["caps"]
+d = go(FULL, {"gemini": 11}, {("talk", 5): ("gemini", -1, 0)}, stance="disagree"); assert "已經退出" in got[0]
+real = e.make_auto; e.make_auto = lambda a: {"on": True, "pct": 5, "tok": 30000, "max": 5, "count": 0}
+d = go(FULL, {"gemini": 4}, {("talk", 4): ("gemini", -6, 0)}, stance="disagree"); e.make_auto = real; assert says(d, "gemini") == [1] and "自動續加也關掉了" in notes(d) and "⚡" not in notes(d), (says(d, "gemini"), notes(d)); print("PASS lowering a quota")
+
 # 等使用者回答時也能加，回答完照新的上限跑
 i = go(FULL, {}, {})["id"]; d = storage.load_debate("topup", i); d.update(stage="awaiting_user", status="waiting", paused=True, final=None, questions=[{"q": "哪一種？", "options": []}], answers=[]); storage.save_debate("topup", d)
 e.add_quota(U, i, "gemini", 5, 0); d = storage.load_debate("topup", i); assert d["quota"]["caps"]["gemini"]["pct"] == 15 and d["stage"] == "awaiting_user" and d["paused"] and "加額度：+5%" in notes(d)
@@ -53,14 +61,15 @@ assert r.count("gemini") == 2 and d["code"]["total"]["pct"] == 72 and d["code"][
 
 # 畫面：正在替一個 AI 加額度時，只鎖它的按鈕；另一個可以按，送出時排隊
 import subprocess
-ui = open(r"C:\ciaude\AI討論\app\ui\app.js", encoding="utf-8").read(); part = "const adding = new Set()" + ui.split("const adding = new Set()")[1].split("\n};\n")[0] + "\n};\n"
+ui = open(r"C:\ciaude\AI討論\app\ui\app.js", encoding="utf-8").read(); part = next(x for x in ui.splitlines() if x.startswith("const capDiff = ")) + "\nconst adding = new Set()" + ui.split("const adding = new Set()")[1].split("\n};\n")[0] + "\n};\n"
 assert 'adding.has(`${d.id} ${p.ai}`) ? " disabled>' in ui and "S.adding" not in ui
-js = r'''"use strict"; const box = {}, $ = () => box, AIS = {}, isOut = () => false, tokUsed = () => 0, fmt = String, shortTopic = String, toast = () => {}, tick = () => {}, prompt = () => 5, sent = [], open = [];
+js = r'''"use strict"; const box = {}, $ = () => box, AIS = {}, isOut = () => false, tokUsed = () => 0, fmt = String, shortTopic = String, toast = () => {}, tick = () => {}, prompt = () => fill, sent = [], open = [];
 const S = { data: { id: "d", topic: "t", stage: "debate", quota: { mode: "percent", caps: { a: { pct: 10 }, b: { pct: 10 } }, start: { a: 1, b: 1 } } } };
-const api = (u, x) => { sent.push(x.ai); return new Promise((ok, no) => open.push([ok, no])); }, wait = () => new Promise((r) => setTimeout(r, 5)), is = (x, y) => { if (JSON.stringify(x) !== JSON.stringify(y)) throw Error(JSON.stringify([x, y])); };
-''' + part + r'''const click = (ai) => { const b = { dataset: { addq: ai } }; box.onclick({ target: { closest: () => b } }); return b; };
+let last, fill; const api = (u, x) => { sent.push(x.ai); last = x; return new Promise((ok, no) => open.push([ok, no])); }, wait = () => new Promise((r) => setTimeout(r, 5)), is = (x, y) => { if (JSON.stringify(x) !== JSON.stringify(y)) throw Error(JSON.stringify([x, y])); };
+''' + part + r'''const click = (ai, v = 15) => { fill = v; const b = { dataset: { addq: ai } }; box.onclick({ target: { closest: () => b } }); return b; };
 (async () => { click("a"); click("a"); const b = click("b"); await wait(); is(sent, ["a"]); is([...adding], ["d a", "d b"]); is(b.disabled, true);
-  open[0][1](Error("查不到")); await wait(); is(sent, ["a", "b"]); is([...adding], ["d b"]); open[1][0](); await wait(); is([...adding], []); click("a"); await wait(); is(sent.length, 3); console.log("ok"); })().catch((e) => { console.error(e); process.exit(1); });'''
+  open[0][1](Error("查不到")); await wait(); is(sent, ["a", "b"]); is([...adding], ["d b"]); open[1][0](); await wait(); is([...adding], []); click("a"); await wait(); is(sent.length, 3); is(last.pct, 5); open[2][0](); await wait(); click("b", 4); await wait(); is(last.pct, -6);
+  is([capDiff("15", 10, 3), capDiff("20", 10, 12), capDiff("11", 10, 12), capDiff("7.5", 10, 3), capDiff("0", 10, 3), capDiff("10", 10, 3), capDiff("", 10, 3), capDiff("x", 10, 3), capDiff("-5", 10, 3)], [5, 8, 0, -2.5, -10, 0, 0, 0, 0]); console.log("ok"); })().catch((e) => { console.error(e); process.exit(1); });'''
 r = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=30); assert r.stdout.strip() == "ok", r.stderr; print("PASS adding quota locks only that AI")
 
 # 畫面：修改現有的網站只動到 js 時，也要有「打開網站」

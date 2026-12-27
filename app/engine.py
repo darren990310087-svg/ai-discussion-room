@@ -2738,6 +2738,17 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             return f"+{tok:,} tokens"
         return ""
 
+    def cut_allowance(self, ai, caps, pct=0, tok=0, code=False):
+        """降低某個 AI 的額度上限，最低到它已經用掉的量（輪到它時就會停）。回傳說明文字；不能再降就回傳空的。"""
+        cap = caps.setdefault(ai, {})
+        k, used, least = ("pct", self.data["quota"]["used"].get(ai, 0), 0.5) if self.pct_mode() and ai in self.data["quota"]["start"] and cap.get("pct") else ("tok", self.ai_tokens(ai, code), 2000)
+        old, by = cap.get(k) or 0, pct if k == "pct" else tok
+        new = max(old - by, used, least)
+        if not by or new >= old:
+            return ""
+        cap[k] = round(new, 1) if k == "pct" else int(new)
+        return f"上限 {old:g}% → {cap[k]:g}%" if k == "pct" else f"上限 {old:,} → {cap[k]:,} tokens"
+
     def code_seg_used(self):
         c = self.data["code"]
         return c.get("used", 0) - c.get("seg_used", 0)
@@ -2872,12 +2883,16 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             c["data_for"] = len(said)
             if not web and any(st["from"] == "web" and not st["done"] for st in c.get("data") or []) and not self.web_no() and asked:
                 self.open_web("這次要用到真實的資料")
-        if fixes != c.get("search_for", 0):   # 修正意見不是要查資料的：直接改，不能因為上次還有沒查完的就接著查
+        new = fixes != c.get("search_for", 0)
+        if new:   # 修正意見不是要查資料的：直接改，不能因為上次還有沒查完的就接著查
             c["search"], c["search_for"] = asked, fixes
         if said and "繼續查" in said[-1]:
             c["search"] = True
         elif said and NO_WEB.search(said[-1]):
             c["search"] = False
+        for st in c.get("data") or [] if new and c["search"] and web else ():
+            if st["from"] == "web":
+                bulk.reopen(st)
         self.save()
         if not c.get("search", True):
             if any(st["from"] == "web" and not st["done"] for st in c.get("data") or []):
@@ -2912,6 +2927,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         better = self.recheck() or better
         self.page_dates()
         better = self.weigh_data() or better
+        better = self.sift_data() or better
         self.put_data(tell=better or mark() != was)
         if not doc and (better or mark() != was):   # 文件的記在這場紀錄就好，不能蓋掉專案資料夾收集的
             self.keep_data()
@@ -2986,9 +3002,10 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 - official：這個主題的官方網站網域，不確定就空的。
 - site：成品是不是用瀏覽器打開的網頁。
 - search：使用者最新一則意見（沒有就看問題）是不是要再上網查資料，或要補、要更新資料內容。只是改版面、文字、功能、修錯，或說不要上網，就寫 false。
+- drop、back：使用者最新一則意見明白說「整個東西」要從資料拿掉（例如「A 是皮膚，拿掉」）的放 drop，要加回來或留下的放 back，照使用者寫的名稱抄；只是改它的說明、欄位或版面就都給空陣列。
 只輸出 JSON：
 ```json
-{{"recheck": false, "search": true, "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]], "pick": [], "names": []}}]}}
+{{"recheck": false, "search": true, "drop": [], "back": [], "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]], "pick": [], "names": []}}]}}
 ```"""
         for more in ("", "\n\n你上一次列的資料，App 一組都沒收下：JSON 不完整、代號不對，或 names 沒有真的列出名稱（只能寫這次也有列的那一組的代號）。照規則重新列一次。"):
             r = self.ccall(ai, f"你負責判斷做這{'份文件' if doc else '個程式'}之前要先準備哪些資料。使用繁體中文。", ask + more, model_override=model, max_tokens=2500, timeout=180, effort="low")
@@ -3011,6 +3028,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             given = [x for x in j["sets"] if isinstance(x, dict) and str(x.get("name")).lower() not in {y["name"] for y in have}] if isinstance(j.get("sets"), list) else not j and '"sets"' in r["text"]
             if new or not given:
                 break
+        self.user_says(have, j, said)
         if not have and not doc:
             c["data_site"] = j.get("site") is not False
         c["data"] = [*have, *new][:bulk.MAX_SETS]
@@ -3244,9 +3262,8 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 now = score()
                 p["idle"], old = 0 if now[:2] != old[:2] else p.get("idle", 0) + len(turn), now
                 self.save()
-        for st in sets:   # 已經確認的排前面，再來是什麼都沒查到的，最後是有內容但還不夠確定的
+        for st in sets:   # 已經確認的排前面，後面的還要查
             bulk.again(st)
-            st["names"][st["at"]:] = sorted(st["names"][st["at"]:], key=lambda n: n in st["rows"])
         self.save()
 
     def fill_table(self, st):
@@ -3422,6 +3439,54 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
             self.add(agent="system", kind="note", body=f"⚖️ 有 {asked} 欄查到好幾種說法，兩個 AI 看過多少人用、合不合理：{sure} 欄選的一樣，已經採用；{asked - sure} 欄看法不同，推薦類先放最多人用的並標「待確認」，其他的不採用。")
         return asked > 0
 
+    def user_says(self, sets, j, said):
+        """使用者在意見裡說某些東西不要、或要加回來：直接改資料清單。"""
+        now = bulk.key(said[-1]) if said else ""
+        drop, back = ([x.strip()[:80] for x in j[k] if isinstance(x, str) and bulk.key(x) and bulk.key(x) in now] if isinstance(j.get(k), list) else [] for k in ("drop", "back"))   # 使用者真的有寫到的才算
+        for st in sets if drop or back else ():
+            gone, kept = bulk.user_says(st, drop, back) if st["from"] == "web" else ([], [])
+            if gone or kept:
+                self.add(agent="system", kind="note", body=f"📚 「{st['title']}」照你說的改：" + "；".join(x for x in (f"拿掉 {'、'.join(gone)}" if gone else "", f"留下 {'、'.join(kept)}" if kept else "") if x) + "。")
+                if not self.data["code"].get("doc"):
+                    self.keep_data()
+
+    def sift_data(self):
+        """查過了還是沒有詳細資料的：可能是皮膚、活動道具這種不需要的，也可能是真的但沒查到。兩個 AI 看已經查到的內容判斷，不上網。"""
+        hit = False
+        for st in self.data["code"].get("data") or []:
+            todo, out = bulk.sift(st), {}
+            while todo and not self.stop_flag.is_set():
+                on = sorted(self.ais(), key=lambda a: a not in self.spare())[:2]
+                if len(on) < 2:
+                    break
+                lot, todo = todo[:25], todo[25:]
+                self.set_phase(f"判斷「{st['title']}」沒有詳細資料的要不要留：剩 {len(lot) + len(todo)} 個…", ",".join(on))
+                got = self.fan([(ai, f"""要收集：{st['title']}（{st['about']}）
+下面這些名稱查過了，還是沒有詳細資料。每一個判斷它是不是要收集的東西：
+- no：不是。只是別的東西換外觀、皮膚或自訂的版本，或是別類的東西、活動道具、一整類的總稱、同一個東西寫了兩次。一定要說得出是哪一種。
+- need：是真的要收集的東西，只是還沒查到資料。
+- unsure：看不出來。
+沒有資料不能當成 no 的理由。不要猜，沒有把握就寫 unsure。why 用 20 個字以內寫給一般人看。
+# 這一組的全部名稱（對照用）
+{'、'.join(st['names'])}
+# 要判斷的（｜後面是查到的內容，數字全是 0 通常是網站沒有填）
+{chr(10).join(f'{i}. {x}' for i, x in enumerate(bulk.hints(st, lot).splitlines(), 1))}
+```json
+{{"rows": [{{"id": 1, "is": "unsure", "why": "理由"}}]}}
+```""") for ai in on], web=False)
+                says = [{x["id"]: (x["is"], str(x.get("why") or "").strip()[:60]) for x in j["rows"] if isinstance(x, dict) and isinstance(x.get("id"), int) and x.get("is") in ("no", "need", "unsure")} if isinstance((j or {}).get("rows"), list) else {} for j in got]
+                for k, v in bulk.sifted(st, lot, says).items() if all(says) else ():   # 有人沒答：下次再問
+                    out.setdefault(k, []).extend(v)
+                self.save()
+            if any(out.values()):
+                hit, why = True, lambda k: "；".join("、".join(n for n, x in out[k] if x == w) + (f"（{w}）" if w else "") for w in dict.fromkeys(x for _, x in out[k]))
+                self.add(agent="system", kind="note", body=f"🧹 「{st['title']}」有 {sum(map(len, out.values()))} 個查不到詳細資料，兩個 AI 判斷過：" + "".join(f"\n- {x}" for x in (
+                    f"不需要，已經拿掉 {len(out['no'])} 個：{why('no')}" if out["no"] else "",
+                    f"需要但還沒查到 {len(out['need'])} 個，留著寫「還沒查到」，下次先查：{'、'.join(n for n, _ in out['need'])}" if out["need"] else "",
+                    f"不確定 {len(out['unsure'])} 個，先不放進{'文件' if self.data['code'].get('doc') else '網站'}，請你看看：{why('unsure')}" if out["unsure"] else "") if x)
+                    + "\n判斷錯的話，在修正意見寫「把 ○○ 加回來」或「把 ○○ 拿掉」。")
+        return hit
+
     def redo_data(self):
         """使用者按「重新整理資料」：用已經查到的重新對照寫法、重新計算，更新資料檔。不上網、不改程式，做完回到原本的狀態。"""
         c = self.data["code"]
@@ -3431,6 +3496,7 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
             self.same_words()
             self.page_dates()
             self.weigh_data()
+            self.sift_data()
             if self.stop_flag.is_set():
                 raise providers.Cancelled()
             self.put_data(tell=True)
@@ -5806,7 +5872,7 @@ def say(user, sid, text, items=None, folder=""):
 
 
 def add_quota(user, sid, ai, pct, tok):
-    """AI 工作途中或等使用者回答時，替一個 AI 加額度；已經退出的會回來，輪到它時就會發言或審查。"""
+    """AI 工作途中或等使用者回答時，替一個 AI 加額度（填負的就是降低）；已經退出的會回來，輪到它時就會發言或審查。"""
     s = _running.get(sid)
     if not s:
         return _add_waiting(user, sid, ai, pct, tok)
@@ -5821,11 +5887,13 @@ def _add_waiting(user, sid, ai, pct, tok):
 
 def _add_quota(s, ai, pct, tok):
     if not s or getattr(s, "closing", False) or s.stop_flag.is_set() or s.data["stage"] not in ("analysis", "awaiting_user", "debate", "coding"):
-        raise ValueError("現在加不了額度：AI 還沒開始討論，或已經停下來了。停下來之後，按「繼續討論」就能加")
+        raise ValueError("現在改不了額度：AI 還沒開始討論，或已經停下來了。停下來之後，按「繼續討論」就能加")
     d, name, coding = s.data, s.name(ai), s.data["stage"] == "coding"
-    pct, tok = _num(pct, 0, 100, 0), int(_num(tok, 0, 1_000_000, 0))
+    pct, tok = _num(pct, -100, 100, 0), int(_num(tok, -1_000_000, 1_000_000, 0))
     if ai not in s.all_ais() or not (pct or tok):
-        raise ValueError("請填要加多少（要大於 0）")
+        raise ValueError("請填要加或減多少（要大於 0）")
+    if pct < 0 or tok < 0:
+        return _cut_quota(s, ai, max(-pct, 0), max(-tok, 0), coding)
     now, out, q = providers.quota_left(ai, s.cfg, 60) if pct else None, ai in (d.get("left") or {}), d["quota"]
     if now is not None and min(now, providers.low_left.get(ai, 100)) <= 2:
         raise ValueError(f"{name} 的帳號額度只剩 {min(now, providers.low_left.get(ai, 100)):g}%，加了也不能用，要等額度重置")
@@ -5845,6 +5913,23 @@ def _add_quota(s, ai, pct, tok):
     try:
         s.add(agent="system", kind="note", body=f"➕ 使用者替 {name} 加額度：{txt}" + (f"。{name} 回來了，{'下一次審查會一起看' if coding else '輪到它時就會發言'}。" if out else ""))
     except RuntimeError:   # 同 say()：AI 那邊馬上會自己存檔
+        pass
+
+
+def _cut_quota(s, ai, pct, tok, coding):
+    d, auto = s.data, s.data.get("auto_extend") or {}
+    if ai in (d.get("left") or {}):
+        raise ValueError(f"{s.name(ai)} 已經退出，不用再降低")
+    with storage._lock:
+        txt = s.cut_allowance(ai, s.caps(coding), pct, tok, coding)
+        if not txt:
+            raise ValueError(f"{s.name(ai)} 不能再降低了：上限已經跟用掉的量差不多")
+        if auto.get("on"):   # 不關的話，一到上限又自動加回去
+            auto["on"] = False
+            txt += "。這場的自動續加也關掉了"
+    try:
+        s.add(agent="system", kind="note", body=f"➖ 使用者降低 {s.name(ai)} 的額度：{txt}")
+    except RuntimeError:   # 同 say()
         pass
 
 

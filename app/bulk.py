@@ -227,7 +227,15 @@ def _take(st, n):
     """從清單拿掉一個名稱 → 它查到的東西。"""
     st["at"] -= st["names"].index(n) < st["at"]
     st["names"] = [x for x in st["names"] if x != n]
+    (st.get("sift") or {}).pop(n, None)
     return st["rows"].pop(n, {})
+
+
+def _drop(st, n):
+    """不屬於這一組：拿掉，之後查到同樣的名稱也不會再加回來。"""
+    _take(st, n)
+    (st.get("also") or {}).pop(n, None)
+    st.setdefault("skip", []).append(key(n))
 
 
 def _into(st, n, to):
@@ -240,10 +248,10 @@ def _into(st, n, to):
         alias(st, to, x)
 
 
-def hints(st):
+def hints(st, names=None):
     """每個名稱一行，後面接已經查到的內容：名稱翻譯不同時，看內容才分得出是不是同一個。"""
     out = []
-    for n in st["names"]:
+    for n in names or st["names"]:
         got = [re.sub(r"\s+", " ", v)[:60] for f in st["fields"] for v in dict.fromkeys(e[0] for e in (st["rows"].get(n) or {}).get(f) or [])]
         out.append(n + ("｜" + "；".join(sorted(got, key=len)[:6]) if got else ""))
     return "\n".join(out)
@@ -287,11 +295,77 @@ def tidy(st, answers):
                 alias(st, to, x)
     if not st.get("fixed"):
         for n in [n for n in st["names"] if outs and all(key(n) in o for o in outs)]:
-            _take(st, n)
-            (st.get("also") or {}).pop(n, None)
-            st.setdefault("skip", []).append(key(n))
+            _drop(st, n)
             gone.append(n)
     return joined, gone
+
+
+def _said(st, n):
+    """AI 或使用者對這個名稱的判斷：need、unsure、keep（使用者說要留）。之後又查到新的就不算數。"""
+    s = (st.get("sift") or {}).get(n)
+    return s[1] if s and (s[1] == "keep" or s[0] == sum(map(len, (st["rows"].get(n) or {}).values()))) else ""
+
+
+def _bare(st, ok):
+    """查到能用的欄位是這些：是不是只有名稱、幾乎什麼都還沒查到。"""
+    return st["from"] == "web" and (not ok or len(ok) == 1 and len(st["fields"]) > 3 and not st.get("fixed"))
+
+
+def sift(st):
+    """查過了還是沒有詳細資料、還沒判斷過的名稱：可能是皮膚、活動道具這種不需要的，也可能是真的但沒查到。"""
+    if st["from"] != "web" or st["file"] or st.get("fixed"):
+        return []
+    cells = grade(st)[0]
+    bare = {n for n in st["names"] if _bare(st, [f for f, got in (cells.get(n) or {}).items() if got[0][1] >= HINT])}
+    if len(bare) == len(st["names"]):   # 整組都還沒查到：是還沒查好，不是東西不對
+        return []
+    return [n for i, n in enumerate(st["names"]) if n in bare and (i < st["at"] or n in st["rows"]) and not _said(st, n)][:MAX_WEIGH]
+
+
+def sifted(st, lot, says):
+    """每個 AI 對這幾個名稱的判斷 [{第幾個: ("no"／"need"／"unsure", 理由)}] → {判斷: [(名稱, 理由)]}。都說不需要才拿掉，都說需要才算需要，其他的是不確定。"""
+    out = {"no": [], "need": [], "unsure": []}
+    for i, n in enumerate(lot, 1):
+        if not all(i in s for s in says):   # 有人漏答：下次再問
+            continue
+        got = {s[i][0] for s in says}
+        say = got.pop() if len(got) == 1 else "unsure"
+        why = next((s[i][1] for s in says if s[i][0] != "need" and s[i][1]), "")
+        out[say].append((n, why))
+        if say == "no":
+            _drop(st, n)
+        else:
+            st.setdefault("sift", {})[n] = [sum(map(len, (st["rows"].get(n) or {}).values())), say, why]
+    return out
+
+
+def reopen(st):
+    """使用者說要繼續查：需要但還沒查到的排到還沒查的最前面。"""
+    need = [n for n in doubts(st, st["names"]) if _said(st, n) in ("need", "keep")]
+    if need:
+        st["at"] -= sum(n in need for n in st["names"][:st["at"]])
+        rest = [n for n in st["names"] if n not in need]
+        st["names"], st["done"] = rest[:st["at"]] + need + rest[st["at"]:], False
+
+
+def user_says(st, drop, back):
+    """使用者說這幾個不要、這幾個要留 → (拿掉的, 留下或加回來的)。"""
+    gone, kept = [], []
+    for x in back:
+        n = known(st, x)
+        if not n and key(x) in (st.get("skip") or []):
+            n = x
+            st["skip"].remove(key(x))
+            st["names"].append(x)
+            st["done"] = False
+        if n:
+            st.setdefault("sift", {})[n] = [0, "keep", ""]
+            kept.append(n)
+    for x in drop:
+        if (n := known(st, x)) and n not in kept:
+            _drop(st, n)
+            gone.append(n)
+    return gone, kept
 
 
 def words(st, field):
@@ -670,6 +744,22 @@ def choose(st, name, f, options, answers):
     return sure
 
 
+_ZERO = re.compile(r"[+-]?0+(?:[.,]0+)?\s*[%％]?")
+
+
+def _unfilled(x):
+    """這一筆只有一個網站寫 0，而且它把這一筆的數字全部寫 0 → 那個網站：是還沒填資料，不是真的 0。"""
+    zero, real = {}, set()
+    for f, ev in x.items():
+        for v, url, _ in ev:
+            if _ZERO.fullmatch(v.strip()):
+                zero.setdefault(host(url), set()).add(f)
+            elif re.search(r"\d", v):
+                real.add(host(url))
+    [site, *more] = list(zero) or [""]
+    return site if not more and len(zero.get(site, ())) > 1 and site not in real else ""
+
+
 def grade(st):
     """整組資料一起算 → ({名稱: {欄位: [(內容, 可信度 %, [網址], 有幾個不同來源)]}}, {來源: (跟別的來源比對過幾格, 一致幾格)})。
     來源可不可靠，看它跟別的來源比對的結果，每個欄位分開算：類型寫得準，不代表說明也準。這個欄位比對得不夠多時，先參考它在其他欄位的表現，但只有它一個這樣寫就不算確認。"""
@@ -679,7 +769,9 @@ def grade(st):
     thin = lambda f, v: f in long and len(key(v)) < (6 if re.search(r"[^\W\d_a-zA-Z]", v) else 24) and not re.search(r"\d", v)   # 說明欄只抄到一個關鍵字「Burn」
     # 看不懂的說明、只有關鍵字的只當參考：排最後，不會放進網站
     far = lambda f, v: thin(f, v) or bool(zh) and not _told(st, f, v) and _foreign(st["fields"][f], v, f in long)
-    cells = {(n, f): _stale(st, ev, _sides([[_spell(st, f, v), u, k] for v, u, k in ev], functools.partial(far, f))) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"] and f not in st.get("pick", ())}
+    empty = {n: _unfilled(x) for n, x in st["rows"].items()}
+    filled = lambda n, ev: [e for e in ev if not (empty[n] and host(e[1]) == empty[n] and _ZERO.fullmatch(e[0].strip()))]
+    cells = {(n, f): _stale(st, ev, _sides([[_spell(st, f, v), u, k] for v, u, k in ev], functools.partial(far, f))) for n in st["names"] for f, all_ in (st["rows"].get(n) or {}).items() if f in st["fields"] and f not in st.get("pick", ()) and (ev := filled(n, all_))}
     start = {s: WEIGHT[k] / (1 + WEIGHT[k]) for sides in cells.values() for g in sides for s, k in g[1].items() if k in SEEN}
     seen = lambda g: [s for s, k in g[1].items() if k in SEEN]
     many = [(f, sides, [not thin(f, g[0]) and (len(seen(g)) > 1 or any(set(seen(h)) - set(seen(g)) and clash(g[0], h[0]) for h in sides)) for g in sides]) for (_, f), sides in cells.items() if sum(len(seen(g)) for g in sides) > 1]
@@ -761,6 +853,7 @@ def saved(o):
                     alias(x, n, v)
             x["pick"] = [f for f in x["fields"] if f in st["pick"]] if isinstance(st.get("pick"), list) else []
             x["skip"] = [str(v)[:80] for v in st["skip"][:MAX_ROWS]] if isinstance(st.get("skip"), list) else []
+            x["sift"] = {n: [int(s[0]), s[1], str(s[2])[:200]] for n, s in st["sift"].items() if n in x["names"] and s[1] in ("need", "unsure", "keep")} if isinstance(st.get("sift"), dict) else {}
             eq = st["eq"] if isinstance(st.get("eq"), dict) else {}
             x["eq"] = {f: {str(a)[:80]: str(b)[:80] for a, b in list(eq[f].items())[:MAX_WORDS]} for f in x["fields"] if isinstance(eq.get(f), dict)}
             zh = st["zh"] if isinstance(st.get("zh"), dict) else {}
@@ -780,7 +873,7 @@ def saved(o):
 
 def again(st):
     """沿用以前收集的：已經沒有疑問的排前面、算查完了，剩下的再查。"""
-    todo = doubts(st, st["names"])
+    todo = sorted(doubts(st, st["names"]), key=lambda n: (_said(st, n) not in ("need", "keep"), n in st["rows"]))   # 需要但沒查到的先查，再來是什麼都沒有的
     st["names"] = [n for n in st["names"] if n not in todo] + list(todo)
     st["at"] = len(st["names"]) - len(todo)
     st["done"] = st["listed"] and not todo
@@ -810,7 +903,8 @@ def table(st):
         if name in far:
             continue
         ok = {f: got[0] for f, got in (cells.get(name) or {}).items() if got[0][1] >= HINT}
-        if st["from"] == "web" and (not ok or len(ok) == 1 and len(st["fields"]) > 3 and not st.get("fixed")):   # 只有名稱、幾乎什麼都還沒查到：不放進網站
+        need = _said(st, name) in ("need", "keep")
+        if _bare(st, ok) and not need:   # 只有名稱、幾乎什麼都還沒查到：不放進網站
             continue
         ok = {f: (_told(st, f, v[0]) or v[0], *v[1:]) for f, v in ok.items()}
         row = {"name": name, **{f: (trad(ok[f][0]) if fold(zh) != zh else ok[f][0]) if f in ok else "" for f in st["fields"]}}
@@ -818,7 +912,7 @@ def table(st):
         row["_trust"] = min((v[1] for v in ok.values()), default=0)
         row["_unsure"] = [f for f in st["fields"] if f not in ok]
         row["_maybe"] = [f for f, v in ok.items() if v[1] < PASS]
-        row["_why"], row["_other"] = {}, {}
+        row["_why"], row["_other"] = dict.fromkeys(row["_unsure"] if need else (), "還沒查到"), {}
         for f in ok:
             why = (_chosen(st, name, f) or {}).get("why") or ""
             if f in st.get("pick", ()):

@@ -1627,7 +1627,7 @@ def call(agent, system, prompt, cfg, cwd=None, tools="", max_tokens=1500, model_
     if agent not in AI:
         raise ProviderError(f"{agent} 已從程式移除，這筆舊紀錄無法繼續，請按「＋ 新的問題」重新開始。")
     effort = effort or cfg.get(f"{agent}_effort") or ("low" if agent == "mistral" else "high")
-    system, prompt = (x.encode("utf-8", "replace").decode("utf-8") for x in (system, prompt))   # 半個表情符號寫不進檔案，會讓整次發言失敗
+    system, prompt = (x.encode("utf-8", "replace").decode("utf-8").replace("\0", " ") for x in (system, prompt))   # 半個表情符號寫不進檔案、NUL 字元不能放進指令，都會讓整次發言失敗
     if agent == "claude":
         return call_claude(prompt, system, model_override or cfg["claude_model"], cwd, tools,
                            cfg.get("claude_path", ""), timeout, web=web, cancel=cancel, edited=edited, effort=effort, hide=hide, see=see)
