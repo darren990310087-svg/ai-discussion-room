@@ -1,7 +1,7 @@
 """全功能測試：討論、程式、HTML、表格資料、上網查資料、PPT、Word、Excel、製圖，從按下開始跑到做出成品，再打開成品檢查。
-平常（run.ps1、打包）用假的 AI，不花額度。用真的 AI：py tests\\all_test.py --real [項目…] [--ai=claude,gpt] [--calls=60]
+平常（run.ps1、打包）用假的 AI，不花額度：它會寫錯、會意見不同，要 App 把錯誤傳到了才會改。用真的 AI：py tests\\all_test.py --real [項目…] [--ai=claude,gpt] [--calls=60]
 成品和報告放在 ..\\AI討論-測試結果\\時間；不碰使用者的紀錄和設定。"""
-import ast, json, os, re, struct, subprocess, sys, tempfile, threading, time, zipfile, zlib
+import ast, json, os, random, re, struct, subprocess, sys, tempfile, threading, time, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
 from xml.etree import ElementTree as ET
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True); sys.dont_write_bytecode = True
@@ -34,8 +34,8 @@ def go(topic, folder="", files=(), **o):
     caps = {} if REAL else {"quota_mode": "tokens", "token_budget": 900000}
     return e.start(U, topic, folder, P, {"clarify": False, "files": [{"name": n, "content": t} for n, t in files], **caps, **o})
 def new(name): p = os.path.join(OUT, name); os.makedirs(p, exist_ok=True); return p
-def code(topic, folder, writer=0, **o): return go(topic, folder, direct={"kind": "code", "writer": AIS[writer], "rounds": 3 if REAL else 1}, **o)   # Claude 直接改檔案、別的 AI 交出檔案內容：兩種都要測到
-def doc(topic, kind, pages=None, **o): return wait(go(topic, direct={"kind": "doc", "kinds": [kind], "roles": {}, "rounds": 2 if REAL else 1, "pages": {kind: pages} if pages else {}}, files=[("資料.txt", FACTS)], **o))
+def code(topic, folder, writer=0, **o): return go(topic, folder, direct={"kind": "code", "writer": AIS[writer], "rounds": 3}, **o)   # Claude 直接改檔案、別的 AI 交出檔案內容：兩種都要測到
+def doc(topic, kind, pages=None, **o): return wait(go(topic, direct={"kind": "doc", "kinds": [kind], "roles": {}, "rounds": 3, "pages": {kind: pages} if pages else {}}, files=[("資料.txt", FACTS)], **o))
 def made(d, ext): return next((os.path.join(d["code"]["folder"], n) for n in d["code"]["doc"]["files"] if n.endswith(ext)), "")
 def done(d): assert d["code"]["status"] in ("approved", "fixed", "solo", "drawn"), f"沒有做完：{d['code']['status']} {d.get('limit_reason') or ''}"
 
@@ -119,7 +119,7 @@ def table():
 def web():
     f = new("上網查資料"); d = wait(code("做一個太陽系八大行星的圖鑑網頁 index.html。八顆行星的直徑和衛星數量都要上網查證，並列出來源。", f, web=True)); done(d)
     rows = app_data(f, 6); no = [r["name"] for r in rows if not str(r.get("_source")).startswith("http")]; assert not no, f"沒有來源：{no}"; assert any(re.search("地球|Earth", r["name"]) for r in rows), "少了地球"; full = sum(v != "" for r in rows for k, v in r.items() if k != "name" and k[0] != "_"); assert full >= len(rows), f"{len(rows)} 筆只放進 {full} 格"; assert len(d["code"]["pages"]["seen"]) <= 60 and count[0] <= MOST, "讀太多網頁"
-    if not REAL: assert len(d["code"]["pages"]["seen"]) <= 10 and not any(r["_unsure"] or r["_maybe"] for r in rows), (len(d["code"]["pages"]["seen"]), rows[0]); assert planet[0] <= 12, f"叫了 {planet[0]} 次 AI"; assert [r["name"] for r in rows] == PLANETS   # 都查到了就要停；英文網頁上的 Jupiter 就是木星
+    if not REAL: assert len(d["code"]["pages"]["seen"]) <= 10 and not any(r["_unsure"] or r["_maybe"] for r in rows), (len(d["code"]["pages"]["seen"]), rows[0]); assert planet[0] <= 12, f"叫了 {planet[0]} 次 AI"; assert [(r["name"], re.sub(r"\D", "", r["size"])) for r in rows] == [(n, f"5{i:03}") for i, n in enumerate(PLANETS)], "舊網頁的數字或抄錯的數字混進去了"   # 都查到了就要停；英文網頁上的 Jupiter 就是木星
     empty = [r["name"] for r in rows if len(r.get("_unsure") or []) and all(r.get(k) == "" for k in r["_unsure"]) and not [v for k, v in r.items() if k != "name" and k[0] != "_" and v]]; assert not empty, f"只有名稱沒有內容：{empty}"; browse(f, "return 1")
 def ppt(): d = doc("用附加的資料做一份圖書館年度回顧簡報。", "pptx", 5); done(d); check_ppt(made(d, ".pptx"), 5); catches("要 6 張", check_ppt, made(d, ".pptx"), 6)
 def word(): d = doc("用附加的資料寫一份圖書館年度報告。", "docx", 1); done(d); check_word(made(d, ".docx"), 300 if REAL else 20)
@@ -135,29 +135,74 @@ ITEMS = {"討論": talk, "程式": program, "HTML": html, "表格資料": table,
 
 
 # ---------- 假的 AI ----------
+# 像真的 AI 一樣會出錯：第一次交的東西有毛病；審查的人真的去執行、去比對，講出哪裡錯；寫的人在提示裡看到那句話才會改。
+# 所以 App 只要漏傳一樣東西（程式碼、審查意見、別人的說法），成品就是錯的，上面的檢查就不會過。
 J = lambda o, say="好": f"{say}\n```json\n{json.dumps(o, ensure_ascii=False)}\n```"; FILE = lambda n, t: f"<<<FILE {n}>>>\n{t}\n<<<END>>>\n好"
-PLANETS = "水星 金星 地球 火星 木星 土星 天王星 海王星".split(); ENGLISH = "Mercury Venus Earth Mars Jupiter Saturn Uranus Neptune".split(); SITE, SITE2 = "https://planets.example.org/", "https://facts.example.com/"
+PLANETS = "水星 金星 地球 火星 木星 土星 天王星 海王星".split(); ENGLISH = "Mercury Venus Earth Mars Jupiter Saturn Uranus Neptune".split(); SITE, SITE2, OLD = "https://planets.example.org/", "https://facts.example.com/", ("https://old.example.net/", "https://older.example.info/")
 MEDIAN = "def median(nums):\n    s = sorted(nums)\n    n = len(s)\n    return None if not n else s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2\n"
 ADD = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>加法</title></head><body><h1>兩個數字相加</h1><input id="a"><input id="b"><button id="add">相加</button><p id="out">還沒算</p><script>const $=i=>document.getElementById(i);$("add").onclick=()=>{const x=$("a").value.trim(),y=$("b").value.trim();$("out").textContent=x&&y&&!isNaN(x)&&!isNaN(y)?+x+ +y:"請輸入數字"}</script></body></html>'
 LIST = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>清單</title></head><body><h1>資料清單</h1><ul id="l"></ul><script src="app-data/%s.js"></script><script>for(const r of window.APP_DATA["%s"].rows){const i=document.createElement("li");i.textContent=r["name"]||r["品名"];document.getElementById("l").append(i)}</script></body></html>'
 SVG = lambda n: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900"><rect width="1200" height="900" fill="#223344"/>' + "".join(f'<circle cx="{150 * k}" cy="{100 * k}" r="{40 + n}" fill="#ffcc00"/>' for k in range(1, 8)) + '<text x="300" y="820" font-size="60" fill="#fff">說故事時間</text></svg>'
+SEED = int(opt("seed", str(time.time_ns() % 10000))); dice = random.Random(SEED)   # 每次快慢、先後不同；沒過時用 --seed= 重跑同一種
+slips, caught = set(), set()   # 故意犯的錯、有被講出來的錯：兩邊要一樣
+def slip(name, seen, bad, good):
+    """第一次寫錯；提示裡有人講出這個錯才改對。"""
+    if seen: caught.add(name); return good
+    slips.add(name); return bad
+WHY = {"偶數": "median([4,1,3,2]) 應該是 2.5", "原清單": "median 改到了傳進來的清單", "空清單": "spread([]) 應該是 None，現在會當掉", "相加": "輸入 2 和 40 得到 240：是字串相連，不是相加", "比例": "童書寫 37%，附加檔是 73%", "公式": "合計寫死成 49000，買書、活動、設備加起來不是這個數，要用公式"}
+def coder(all_, title, cwd):
+    told = lambda k: WHY[k] in all_
+    if title: return FILE("index.html", slip(title + "網頁", "boom" in all_, "<script>boom()</script>", "") + LIST % (("planets",) * 2 if title == "行星" else ("goods",) * 2))   # 這個錯是 App 自己打開網頁抓到的
+    if "加法網頁" in all_: return FILE("index.html", slip("相加", told("相加"), ADD.replace("+x+ +y", "x+y"), ADD))
+    p = os.path.join(cwd, "stats.py"); was = open(p, encoding="utf-8").read() if cwd and os.path.exists(p) else ""   # 接著改現在的檔案，不是背答案
+    if "spread" in all_: return FILE("stats.py", was.split("\ndef spread")[0] + "\ndef spread(nums):\n    return max(nums) - min(nums)" + slip("空清單", told("空清單"), "", " if nums else None") + "\n")
+    return FILE("stats.py", slip("原清單", told("原清單"), MEDIAN.replace("s = sorted(nums)", "nums.sort(); s = nums"), MEDIAN).replace(*slip("偶數", told("偶數"), (MEDIAN.split("return ")[1], "None if not n else s[n // 2]\n"), ("", ""))))
+def reviewer(prompt):
+    """真的執行 Diff 裡的程式、真的比對數字；看不到就說看不到。"""
+    new = "\n".join(x[1:] for x in prompt.partition("# Diff")[2].splitlines() if x[:1] in ("+", " ") and x[:3] != "+++"); bad = []
+    if "def median" in new or "def spread" in new:
+        if "還可以再看" not in prompt: return J({"read": ["stats.py:1-40"]}, "我先看整個檔案")
+        assert "stats.py" in prompt.rpartition("還可以再看")[0].rpartition("```diff")[2], "審查的人說要看檔案，App 沒有給"
+        g = {}; exec(new[new.index("def "):], g); nums = [4, 1, 3, 2]
+        if "median" in g and g["median"](list(nums)) != 2.5: bad.append("偶數")
+        if "median" in g and (g["median"](nums), nums)[1] != [4, 1, 3, 2]: bad.append("原清單")
+        try: "spread" in g and g["spread"]([])
+        except ValueError: bad.append("空清單")
+    elif 'id="add"' in new: bad = [] if "+x+ +y" in new else ["相加"]
+    elif not new.strip(): return J({"approve": False, "issues": ["App 沒有給我看改了什麼"]})
+    return bad
+def proof(prompt, all_):
+    data = re.findall(r"童書佔 (\d+%)", all_); assert data, "審稿的人看不到附加的資料"; made = prompt.partition("# 大家討論出的最終答案")[2]
+    return [k for k, no in (("比例", "童書：37%" in made or "童書佔 37%" in made), ("公式", "49000" in made)) if no]
+def verdict(bad, who=""):
+    if isinstance(bad, str): return bad
+    return J({"approve": "false" if bad else True, "issues": [{"who": who, "text": WHY[k]} if who else WHY[k] for k in bad]}, "有問題" if bad else "可以用")   # 真的 AI 常把 false 寫成文字
+def talker(all_):
+    """一個一開始就算錯，看到別人的理由才改口；另一個看到錯的答案會反對。"""
+    if "說故事活動的海報" in all_: return J({"stance": "agree", "proposal": "畫一張海報", "claims": []}, "同意")
+    me = "你是 ChatGPT" in all_; why = "1000 還要再除以 10"; ans = slip("算錯", why in all_, "1000", "100") if me else "100"; fight = not me and "答案是 1000" in all_
+    return J({"stance": "disagree" if fight else "agree", "proposal": f"答案是 {ans}", "claims": []}, f"不對，{why}" if fight else f"我算出來是 {ans}")
 def fake(ai, system, prompt, cfg, **k):
-    all_, has = system + prompt, lambda *w: any(x in system for x in w); title = "行星" if "八大行星的圖鑑" in all_ else "商品" if "商品表" in all_ else ""
+    time.sleep(dice.random() * .05); all_, has = system + prompt, lambda *w: any(x in system for x in w); title = "行星" if "八大行星的圖鑑" in all_ else "商品" if "商品表" in all_ else ""
     if "要先準備哪些資料" in system: t = J({"site": True, "official": [], "sets": [{"name": "planets", "title": "行星", "from": "web", "file": "", "fields": [["size", "直徑"], ["moons", "衛星"], ["source_url", "來源網址"]], "names": [[n, w] for n, w in zip(PLANETS, ENGLISH)]}] if title == "行星" else [{"name": "goods", "title": "商品", "from": "table", "file": "商品.csv", "fields": []}]})
-    elif "一頁就寫了很多筆" in prompt: t = J({"pages": [SITE, SITE2]})
+    elif "一頁就寫了很多筆" in prompt: t = J({"pages": [*OLD, SITE, SITE2]})
     elif "上網找出名稱" in prompt: t = J({"names": PLANETS, "done": True})
-    elif "下面是 App 打開的網頁" in prompt: t = J({"rows": [{"_set": "planets", "_page": int(p), "name": n, "_as": ENGLISH[i] if "Planet facts" in x else n, "size": f"{5000 + i} kilometers" if "Planet facts" in x else f"5,{i:03}", "moons": f"{i + 10} known moons" if "Planet facts" in x else f"{i + 10}"} for p, x in re.findall(r"(?s)# 網頁 (\d+)\n(.*?)(?=# 網頁|\Z)", prompt) for i, n in enumerate(PLANETS)]})
+    elif "下面是 App 打開的網頁" in prompt:   # 照網頁抄，但會抄錯一格、多編一顆：App 要自己對原文擋下來
+        rows = [{"_set": "planets", "_page": int(p), "name": PLANETS[i], "_as": n, "size": a, "moons": b} for p, x in re.findall(r"(?s)# 網頁 (\d+)\n(.*?)(?=# 網頁|\Z)", prompt) for i in range(8) for n in (PLANETS[i], ENGLISH[i]) for a, b in re.findall(rf"{n} (\d,\d{{3}}(?: kilometers)?),? (\d+(?: known moons)?)", x)[:1]]
+        t = J({"rows": [*rows, {"_set": "planets", "_page": 1, "name": "地球", "size": "9,999", "moons": "999"}, {"_set": "planets", "_page": 1, "name": "冥王星", "size": "2,377", "moons": "5"}]})
     elif "收集和核對資料" in system: t = J({"rows": []})
-    elif "實際修改" in system: t = FILE("index.html", LIST % (("planets",) * 2 if title == "行星" else ("goods",) * 2)) if title else FILE("index.html", ADD) if "加法網頁" in all_ else FILE("stats.py", MEDIAN + ("\ndef spread(nums):\n    return max(nums) - min(nums) if nums else None\n" if "spread" in all_ else ""))
+    elif "實際修改" in system: t = coder(all_, title, k.get("cwd"))
     elif has("你負責畫。"): t = FILE("圖1.svg", SVG(len(ai))) if "<<<FILE" in system else SVG(len(ai))
     elif has("現在是投票"): t = J({"pick": re.search(r"## (.)", prompt.split("# 要比的圖")[1])[1], "why": "清楚"})
-    elif has("你負責文案"): t = J({"title": "圖書館回顧", "subtitle": "2025", "plan": [f"重點{n}" for n in range(1, 5)] if "簡報（PPT）" in system else ["全年"], "pages": [{"n": n, "title": f"重點{n}", "lead": "", "points": ["借書：1280 本", f"童書：73%，第 {n} 點"], "text": f"第 {n} 段：全年借書 1280 本，童書佔 73%。", "image": ""} for n in range(1, 5 if "簡報（PPT）" in system else 2)]})
+    elif has("你負責文案"): kid = slip("比例", WHY["比例"] in all_, "37%", "73%"); t = J({"title": "圖書館回顧", "subtitle": "2025", "plan": [f"重點{n}" for n in range(1, 5)] if "簡報（PPT）" in system else ["全年"], "pages": [{"n": n, "title": f"重點{n}", "lead": "", "points": ["借書：1280 本", f"童書：{kid}，第 {n} 點"], "text": f"第 {n} 段：全年借書 1280 本，童書佔 {kid}。", "image": ""} for n in range(1, 5 if "簡報（PPT）" in system else 2)]})
     elif has("你負責排版"): t = J({"pages": ["bullets"] * 4})
-    elif has("你負責表格"): t = J({"title": "預算", "sheets": [{"name": "預算", "columns": [{"name": "項目"}, {"name": "金額（元）", "kind": "number"}], "rows": [["買書", 30000], ["活動", 12000], ["設備", 8000], ["合計", "=SUM(B2:B4)"]]}]})
-    elif has("現在是審稿", "程式碼審查", "看做好的網站畫面"): t = J({"approve": True, "issues": []})
-    elif "會議書記" in system: t = "【答案】" + ("畫一張海報" if "說故事活動的海報" in all_ else "答案是 100，因為 1024 減 24 是 1000，再除以 10。") + "\n\n需要寫程式：否"
+    elif has("你負責表格"): t = J({"title": "預算", "sheets": [{"name": "預算", "columns": [{"name": "項目"}, {"name": "金額（元）", "kind": "number"}], "rows": [["買書", 30000], ["活動", 12000], ["設備", 8000], ["合計", slip("公式", WHY["公式"] in all_, 49000, "=SUM(B2:B4)")]]}]})
+    elif has("現在是審稿"): bad = proof(prompt, all_); t = verdict(bad, "表格" if "公式" in bad else "文案")
+    elif has("程式碼審查"): t = verdict(reviewer(prompt))
+    elif has("看做好的網站畫面"): t = J({"approve": True, "issues": []})
+    elif "會議書記" in system: t = "【答案】" + ("畫一張海報" if "說故事活動的海報" in all_ else f"答案是 {(re.findall(r'答案是 (\d+)', prompt) or ['不知道'])[-1]}。") + "\n\n需要寫程式：否"   # 只能照討論紀錄寫，不能自己算
     elif "釐清需求" in system: t = J({"simple": False, "needs_code": False, "needs_draw": "說故事活動的海報" in all_, "questions": [{"q": "給誰看？", "options": ["小朋友", "大人"]}] if "說故事活動的海報" in all_ else []})
-    else: t = J({"stance": "agree", "proposal": "畫一張海報" if "說故事活動的海報" in all_ else "答案是 100", "claims": []}, "同意")
+    else: t = talker(all_)
     if k.get("tools") == "write":   # Claude 自己用工具寫檔
         name, body = re.search(r"<<<FILE (.+?)>>>\n(.*)\n<<<END>>>", t, re.S).groups(); path = os.path.join(k["cwd"], name); t = "好"
         with open(path, "w", encoding="utf-8") as f: f.write(body)
@@ -165,9 +210,9 @@ def fake(ai, system, prompt, cfg, **k):
     return {"text": t, "in": 5, "out": 5, "cost": 0}
 if not REAL:
     providers.configured = lambda *a, **k: True; providers.quota_left = lambda *a, **k: None
-    # 兩個網站講的一樣、寫法不同，每一頁都有很多連結：要看得出是同一個答案，而且查完就停
-    more = "".join(f'<a href="/p{k}">地球 {k}</a>' for k in range(99)); one_page = lambda u: "".join(f"{n} 5,{i:03} {i + 10} 顆。" + "說明文字" * 20 for i, n in enumerate(PLANETS)) if u.startswith(SITE) else "Planet facts " + "".join(f"{n} 5,{i:03} kilometers, {i + 10} known moons. " + "more words " * 20 for i, n in enumerate(ENGLISH)) + "Jupiter has many more words. " * 2500   # 很長的網頁：後面都是查過的
-    websearch.open_pages = lambda urls: {u: (one_page(u), more) for u in urls}
+    # 兩個網站講的一樣、寫法不同，還有兩個 2024 年就沒更新的寫另一種數字：二比二，要看得出誰和誰一樣、用新的，而且查完就停
+    more = "".join(f'<a href="/p{k}">地球 {k}</a>' for k in range(99)); one_page = lambda u: "".join(f"{n} 6,{i:03} {i + 20} 顆。" + "舊的說明" * 20 for i, n in enumerate(PLANETS)) if u.startswith(OLD) else "".join(f"{n} 5,{i:03} {i + 10} 顆。" + "說明文字" * 20 for i, n in enumerate(PLANETS)) if u.startswith(SITE) else "Planet facts " + "".join(f"{n} 5,{i:03} kilometers, {i + 10} known moons. " + "more words " * 20 for i, n in enumerate(ENGLISH)) + "Jupiter has many more words. " * 2500   # 很長的網頁：後面都是查過的
+    websearch.open_pages = lambda urls: {u: (one_page(u), more + ('"dateModified":"2024-01-05"' if u.startswith(OLD) else "")) for u in urls}
 ask = providers.call if REAL else fake
 def call(ai, system, prompt, cfg, **k):
     with lock:
@@ -203,4 +248,7 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(3) as ex: got = list(ex.map(one, want))
     bad = [n for n, b, _ in got if b]; report = "\n".join(f"{'✗' if b else '✓'} {n}（{s:.0f} 秒）{b}" for n, b, s in got) + f"\n\n{len(got) - len(bad)} / {len(got)} 項通過\n叫 AI {count[0]} 次（上網查資料 {planet[0]} 次），用量：" + "、".join(f"{a} {n:,}" for a, n in used.items())
     if REAL: open(os.path.join(OUT, "測試報告.txt"), "w", encoding="utf-8").write(report); print("\n" + report + "\n\n成品：" + OUT)
+    if not REAL:
+        print(f"假的 AI（--seed={SEED}）故意犯了 {len(slips)} 個錯，被抓出來 {len(caught)} 個"); lost = slips - caught
+        if lost: bad.append(f"沒有人告訴它的錯：{'、'.join(sorted(lost))}")
     print("ALL OK" if not bad else "FAIL " + "、".join(bad)); sys.exit(bool(bad))

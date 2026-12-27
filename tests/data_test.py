@@ -251,6 +251,19 @@ s = e.Session.from_data(U, storage.load_debate("t", d["id"]), storage.load_confi
 c = s.data["code"]; c.update(changed=[{"path": "index.html", "status": "新增"}], data_for=0); s.collect = lambda: None
 for x in c["data"]: x.update(rows={}, done=False, count=0)
 s.write_all = lambda *a: (_ for _ in ()).throw(AssertionError("白寫了")); s._code_steps("x"); assert c["status"] == "limit" and "先不改程式" in s.data["messages"][-1]["body"]
+# 真的發生過：先查武器、後來才加搖籃，App 沒有再替搖籃找網頁，一直用 2024 年的舊文章
+s = e.Session.from_data(U, storage.load_debate("t", d["id"]), storage.load_config()); c = s.data["code"]; asked = []; N1 = "https://db.io/cradles"
+for x in c["data"]: x.update(done=False, file="")
+c["pages"] = {"todo": ["https://w.io/old1"], "seen": [W1], "bad": {}, "later": ["https://w.io/old2"], "idle": 8}; s.spare = lambda part=1: ["gpt"]; opened = []; websearch.open_pages = lambda urls: opened.extend(urls) or {}; s.stop_flag.wait = lambda x: None
+s.fan = lambda jobs, web=True: asked.append(jobs[0][1]) or [{"pages": [N1, W1]}]; s.read_pages(); assert "- food：" in asked[0] and "- armor：" not in asked[0] and opened[0] == N1 and W1 not in opened and "https://w.io/old1" in opened and c["pages"]["for"] == ["armor", "food"], (opened[:4], c["pages"].get("for"))
+n = len(asked); s.read_pages(); assert len(asked) == n, "找過的不能每次重找"
+# 網頁有中文版就讀中文版；每頁都有的選單只送一次
+EN, TW = "https://db.io/en/m1", "https://db.io/zh-TW/m1"; menu = " ".join(f"選單{k}" for k in range(60)); link = f'<link rel="alternate" hrefLang="zh-CN" href="https://db.io/zh-CN/m1"/><link rel="alternate" hrefLang="zh-TW" href="{TW}"/>'
+assert websearch.native(link, EN) == TW and not websearch.native(link, TW) and not websearch.native(link, "https://evil.io/x") and not websearch.native("", EN)
+three = bulk.lean([(f"https://db.io/{k}", f"名稱{k} {menu} 效果{k}") for k in range(4)] + [("https://x.io/", f"別站 {menu}")]); assert menu in three[0][1] and [x[1] for x in three[1:4]] == [f"名稱{k} 效果{k}" for k in (1, 2, 3)] and menu in three[4][1], three
+assert bulk.lean([("https://db.io/1", menu), ("https://db.io/2", menu)])[1][1] == menu   # 只有兩頁：可能是同一段真的內容，不拿掉
+c["pages"] = {"todo": [EN], "seen": [], "bad": {}, "later": [], "idle": 0, "for": ["armor", "food"]}; sent = []; websearch.open_pages = lambda urls: {u: ("Helmet armor 51 " + "x " * 300, link) if u == EN else ("頭盔 防禦 50 " + "字 " * 300, "") if u == TW else None for u in urls}
+s.fan = lambda jobs, web=True: sent.append(jobs[0][1]) or [{"rows": []}]; s.read_pages(); assert len(sent) == 1 and "頭盔 防禦 50" in sent[0] and "Helmet armor 51" not in sent[0] and c["pages"]["seen"] == [TW], (len(sent), c["pages"]["seen"])
 websearch.open_pages = old_open; print("PASS whole pages read")
 # 12 還沒查到新的：不能用空的蓋掉網站原本的資料，也不能接著白寫程式；這一場自己寫過的可以清空
 s = e.Session.from_data(U, storage.load_debate("t", d["id"]), storage.load_config()); c = s.data["code"]; js, rep = (os.path.join(F9, bulk.DIR, x) for x in ("armor.js", "核對結果.csv")); was = open(js, "rb").read(), open(rep, "rb").read(); assert b'"rows":[{' in was[0]
@@ -286,4 +299,8 @@ undone(); did, x = fix("把每一頁的版面弄成一樣"); assert not SEARCH &
 undone(); plan["search"] = True; did, x = fix("這次不要上網查資料，只整理網站"); assert not SEARCH & set(did) and "write" in did, did   # AI 判斷錯也不能查
 undone(); plan["search"] = False; did, x = fix("繼續查資料"); assert SEARCH & set(did) and x["code"]["search"], did
 undone(); plan["search"] = True; did, x = fix("更新武器類型"); assert SEARCH & set(did), did; print("PASS no search unless asked")
+# 新舊網頁說法矛盾：一年以上沒更新的只當參考；沒有別的說法時還是照放
+O1, N1 = "https://old.com/a", "https://db.com/b"; cell = lambda ev, **x: [v[:2] for v in bulk.grade({"names": ["甲"], "title": "t", "about": "", "fields": {"e": "效果"}, "rows": {"甲": {"e": ev}}, **x})[0]["甲"]["e"]]
+two = [["換彈後前三次命中，弱點傷害+30%", O1, "web"], ["換彈後前三次命中，弱點傷害+50%", N1, "web"]]; assert cell(two)[0][1] < bulk.HINT; got = cell(two, dates={O1: "2024-08-24", N1: ""}); assert "+50%" in got[0][0] and got[0][1] >= bulk.HINT > got[1][1], got
+assert cell(two[:1], dates={O1: "2024-08-24"}) == cell(two[:1]); assert websearch.dated('"datePublished":"2024-07-23T01","dateModified":"2024-08-24T05"') == "2024-08-24" and websearch.dated("2024-08-24") == ""; print("PASS newer page wins")
 print("ALL OK")

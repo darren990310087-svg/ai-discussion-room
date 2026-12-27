@@ -1,5 +1,6 @@
 """大批資料：App 分批收集、逐格核對，直接寫成網站用的資料檔。資料不經過 AI 重新抄寫，再多也不會抄錯或漏掉。
 這裡只放不用叫 AI 的部分（拆檔、讀表格、比對、寫檔）；流程在 engine.py 的 collect。"""
+import collections
 import csv
 import ctypes
 import functools
@@ -8,6 +9,7 @@ import json
 import math
 import os
 import re
+import time
 import urllib.parse
 import uuid
 
@@ -561,6 +563,13 @@ def _sides(ev, far=lambda v: False):
     return out
 
 
+def _stale(st, ev, sides):
+    """新舊網頁互相矛盾時，一年以上沒更新的只當參考：遊戲改版、價格、人口，舊文章寫的當時是對的，現在不是。"""
+    line, dates = time.strftime("%Y-%m-%d", time.localtime(time.time() - 366 * 86400)), st.get("dates") or {}
+    now = [any(u in g[2] and k in SEEN and not "" < dates.get(u, "") < line for _, u, k in ev) for g in sides]
+    return [g if ok or not any(o and clash(g[0], h[0]) for h, o in zip(sides, now)) else (g[0], dict.fromkeys(g[1], "weak"), g[2]) for g, ok in sorted(zip(sides, now), key=lambda x: not x[1])]   # 一樣可信時，新的排前面
+
+
 def _odds(sides, trust):
     """每個說法的可信度（0～1）。trust：{來源: 這個欄位對的機會}，只用在 App 真的在網頁上看到的。"""
     power = [math.prod(max(1, trust[s] / (1 - trust[s])) if s in trust and k in SEEN else WEIGHT[k] for s, k in g[1].items()) for g in sides]
@@ -670,7 +679,7 @@ def grade(st):
     thin = lambda f, v: f in long and len(key(v)) < (6 if re.search(r"[^\W\d_a-zA-Z]", v) else 24) and not re.search(r"\d", v)   # 說明欄只抄到一個關鍵字「Burn」
     # 看不懂的說明、只有關鍵字的只當參考：排最後，不會放進網站
     far = lambda f, v: thin(f, v) or bool(zh) and not _told(st, f, v) and _foreign(st["fields"][f], v, f in long)
-    cells = {(n, f): _sides([[_spell(st, f, v), u, k] for v, u, k in ev], functools.partial(far, f)) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"] and f not in st.get("pick", ())}
+    cells = {(n, f): _stale(st, ev, _sides([[_spell(st, f, v), u, k] for v, u, k in ev], functools.partial(far, f))) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"] and f not in st.get("pick", ())}
     start = {s: WEIGHT[k] / (1 + WEIGHT[k]) for sides in cells.values() for g in sides for s, k in g[1].items() if k in SEEN}
     seen = lambda g: [s for s, k in g[1].items() if k in SEEN]
     many = [(f, sides, [not thin(f, g[0]) and (len(seen(g)) > 1 or any(set(seen(h)) - set(seen(g)) and clash(g[0], h[0]) for h in sides)) for g in sides]) for (_, f), sides in cells.items() if sum(len(seen(g)) for g in sides) > 1]
@@ -715,6 +724,20 @@ def grade(st):
     return out, met
 
 
+def lean(pages):
+    """[(網址, 文字)]：同一個網站三頁以上都有的選單、頁尾（連續 30 個詞一模一樣）只留第一次出現的，不重複送給 AI。"""
+    out, count, kept = [], collections.Counter(), set()
+    cut = [(u, host(u), text.split(" ")) for u, text in pages]
+    runs = [[(h, *w[i:i + 30]) for i in range(len(w) - 29)] for _, h, w in cut]
+    for r in runs:
+        count.update(set(r))
+    for (u, _, w), r in zip(cut, runs):
+        drop = {j for i, x in enumerate(r) if count[x] > 2 and x in kept for j in range(i, i + 30)}
+        kept.update(r)
+        out.append((u, " ".join(x for i, x in enumerate(w) if i not in drop) if drop else " ".join(w)))
+    return out
+
+
 def doubts(st, names, cells=None):
     """這些名稱裡，還沒有一個說法到得了 PASS 的格子 {名稱: [欄位]}。"""
     cells, out = cells or grade(st)[0], {}
@@ -742,6 +765,7 @@ def saved(o):
             x["eq"] = {f: {str(a)[:80]: str(b)[:80] for a, b in list(eq[f].items())[:MAX_WORDS]} for f in x["fields"] if isinstance(eq.get(f), dict)}
             zh = st["zh"] if isinstance(st.get("zh"), dict) else {}
             x["zh"] = {f: {str(a)[:2000]: str(b)[:600] for a, b in list(zh[f].items())[:MAX_ROWS]} for f in x["fields"] if isinstance(zh.get(f), dict)}
+            x["dates"] = {str(u)[:300]: str(t)[:10] for u, t in list(st["dates"].items())[:MAX_ROWS]} if isinstance(st.get("dates"), dict) else {}
             for n in x["names"]:
                 for f in x["fields"]:
                     for v, url, kind in ((st["rows"].get(n) or {}).get(f) or [])[:300 if f in x["pick"] else 40]:
@@ -834,7 +858,7 @@ def report(folder, sets):
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\r\n")
     safe = lambda v: "'" + v if re.match(r"[=@\t\r]|[+-](?!\d)", v) else v   # 網頁來的文字不能變成 Excel 公式
-    w.writerow(["資料", "名稱", "欄位", "內容", "可信度", "結果", "來源", "其他說法"])
+    w.writerow(["資料", "名稱", "欄位", "內容", "可信度", "結果", "來源", "其他說法", "網頁更新日期"])
     for st in sets:
         cells = grade(st)[0] if st["from"] != "table" else {}
         for name in st["names"] if st["from"] != "table" else []:
@@ -846,7 +870,7 @@ def report(folder, sets):
                     total = votes(st, name, f)[0]
                     how, p = ("採用，看多少人用再判斷合不合理" if p >= PASS else "待確認，看到的份數太少，或 AI 的判斷不同") + f"（看到 {total} 份）", int(100 * n / total + .5)
                 v = f"{zh}（原文：{v}）" if (zh := _told(st, f, v)) else v
-                w.writerow([safe(x) for x in (st["title"], name, title, v, f"{p}%", how, " ".join(urls), "；".join(f"{a}（{b}%）{' '.join(c)}" for a, b, c, _ in got[1:]))])
+                w.writerow([safe(x) for x in (st["title"], name, title, v, f"{p}%", how, " ".join(urls), "；".join(f"{a}（{b}%）{' '.join(c)}" for a, b, c, _ in got[1:]), max((st.get("dates") or {}).get(u, "") for u in urls) if urls else "")])
     rel = os.path.join(DIR, "核對結果.csv")
     return rel if _put(os.path.join(folder, rel), out.getvalue().encode("utf-8-sig", "replace")) else ""
 

@@ -270,8 +270,8 @@ def _claude_result(out):
 NO_READ = ("**/.env", "**/.env.local", "**/.env.production", "**/*.pem", "**/*.key", "**/*.pfx", "**/id_rsa", "**/credentials.json", "**/secrets.json")
 
 
-def call_claude(prompt, system, model, cwd=None, tools="", claude_path="", timeout=420, web=False, cancel=None, edited=None, effort="high", hide=()):
-    """hide：不准讀的檔案（可能有密碼），相對於 cwd 的路徑。
+def call_claude(prompt, system, model, cwd=None, tools="", claude_path="", timeout=420, web=False, cancel=None, edited=None, effort="high", hide=(), see=""):
+    """see：寫程式時另外能看的資料夾（App 拍的畫面）。hide：不准讀的檔案（可能有密碼），相對於 cwd 的路徑。
     tools: "" = 無工具；"read" = 唯讀；"write" = 可讀寫檔案（不能執行指令）。
     web: 允許上網搜尋（寫程式模式不開，避免網頁內容影響寫進檔案的東西）。
     edited：寫程式時傳一個 dict，結束後 edited["files"] = Claude 動過的檔案（中途停止或出錯也有）。"""
@@ -301,7 +301,7 @@ def call_claude(prompt, system, model, cwd=None, tools="", claude_path="", timeo
     elif web:
         args += ["--tools", ",".join(WEB_TOOLS), "--allowedTools", *WEB_TOOLS]
     elif tools == "write" and cwd:
-        args += ["--tools", "Read,Write,Edit,Glob,Grep", "--permission-mode", "acceptEdits",   # 只放行工作資料夾裡的修改，外面的會被拒絕
+        args += [*(("--add-dir", see) if see else ()), "--tools", "Read,Write,Edit,Glob,Grep", "--permission-mode", "acceptEdits",   # 只放行工作資料夾裡的修改，外面的會被拒絕
                  "--disallowedTools", *[f"{t}({p})" for t in ("Write", "Edit")
                                         for p in (*(f"{at}{d}/**" for d in BLOCK_DIRS for at in ("", "**/")), *(f"**/*{x}" for x in BLOCK_EXT))]]   # **/：子資料夾裡的也擋
     else:
@@ -1621,7 +1621,7 @@ def open_console(cmd: str):
 
 # ---------------- 統一入口 ----------------
 def call(agent, system, prompt, cfg, cwd=None, tools="", max_tokens=1500, model_override=None, timeout=420, web=False,
-         cancel=None, thread=None, edited=None, effort=None, hide=()):
+         cancel=None, thread=None, edited=None, effort=None, hide=(), see=""):
     """edited：見 call_claude。cancel：threading.Event，設定後立刻結束正在跑的 AI 程式（寫程式階段的「停止」按鈕）。thread：見 call_codex。
     effort：想多深。合併問題這類小雜事指定 low；其他照使用者在 AI 卡片選的，沒選就是 high（Mistral 太慢，沒選是 low）。Grok 固定 low，Copilot 沒得選。"""
     if agent not in AI:
@@ -1630,7 +1630,7 @@ def call(agent, system, prompt, cfg, cwd=None, tools="", max_tokens=1500, model_
     system, prompt = (x.encode("utf-8", "replace").decode("utf-8") for x in (system, prompt))   # 半個表情符號寫不進檔案，會讓整次發言失敗
     if agent == "claude":
         return call_claude(prompt, system, model_override or cfg["claude_model"], cwd, tools,
-                           cfg.get("claude_path", ""), timeout, web=web, cancel=cancel, edited=edited, effort=effort, hide=hide)
+                           cfg.get("claude_path", ""), timeout, web=web, cancel=cancel, edited=edited, effort=effort, hide=hide, see=see)
     if agent in ("grok", "mistral", "copilot"):
         return {"grok": call_grok, "mistral": call_mistral, "copilot": call_copilot}[agent](
             system, prompt, cfg, timeout, web=web, cancel=cancel, **({"effort": effort} if agent == "mistral" else {}))

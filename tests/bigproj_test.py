@@ -103,14 +103,25 @@ long = lambda k, t: "".join(f"v{x} = {x}  # {t}註解註解註解\n" for x in ra
 def huge(cwd, q): [wr(os.path.join(cwd, f"{t}.py"), long(2500, t) + ("fixed = 1\n" if len(H["w"]) > 1 and t == "c" else "")) for t in "abc"]; return "好"
 def picky(ai, q): bad = "LAST_c" in q and "fixed" not in q; return "看過" + J({"approve": not bad, "issues": ["c.py 少了 fixed"] if bad else []})
 i, F, d = code(huge, review=picky, ais=("claude", "gpt", "gemini", "copilot")); first = [r for r in H["rev"] if "第一輪" not in r]; c = d["code"]
-total = int(re.search(r"分成 (\d+) 批", H["rev"][0][1])[1]); one = H["rev"][:total * 2]
+total = int(re.search(r"分成 (\d+) 批", H["rev"][0][1])[1]); one = sorted(H["rev"][:total * 2], key=lambda x: int(re.search(r"你看第 (\d+) 批", x[1])[1]))   # 每一批同時審，誰先到不一定
 assert total >= 3 and [re.search(r"你看第 (\d+) 批", q)[1] for _, q in one] == [str(k // 2 + 1) for k in range(total * 2)] and len({a for a, _ in one}) == 3 and all(one[k][0] != one[k + 1][0] for k in range(0, len(one), 2))
 assert all(any(f"LAST_{t} " in q for _, q in one) for t in "abc") and all(any(f"v{x} = {x}  # {t}" in q for _, q in one) for t in "abc" for x in range(0, 2500, 50))
 assert len(H["w"]) == 2 and 0 < len(H["rev"]) - len(one) < len(one) and "fixed" in H["rev"][-1][1] and c["status"] == "approved" and c["unseen"] == [] and "（第 1 批）看過" in body(d), (len(one), len(H["rev"]), c["status"])
 # 複審只看修正的地方：沒改的檔案和已經看過的內容不重送，但看得到上次退回什麼、寫的人怎麼說
 again = H["rev"][len(one):]; assert len(again) == 3 and all("+fixed = 1" in q and "c.py 少了 fixed" in q.split("# 這是複審")[1] and "LAST_a" not in q and "- 修改 c.py" in q and "a.py" not in q.split("# 變更檔案")[1] and len(q) < 20000 for _, q in again) and "# 這是複審" not in one[0][1], [(len(q), q[-600:]) for _, q in again][:1]
-# 只有兩個人審查：分批也是同樣這兩個人看，10 萬字以內一次看完
-i, F, d = code(lambda cwd, q: ([wr(os.path.join(cwd, f"{t}.py"), long(1500, t)) for t in "abc"], "好")[1]); assert len(H["rev"]) == 2 and all(e.REVIEW_DIFF < len(q) < e.REVIEW_DIFF * 2.2 and all(f"LAST_{t} " in q for t in "abc") for _, q in H["rev"]) and d["code"]["status"] == "approved", [len(q) for _, q in H["rev"]]
+# 只有兩個人審查：每一批都是這兩個人看；分小一點同時看比較快
+i, F, d = code(lambda cwd, q: ([wr(os.path.join(cwd, f"{t}.py"), long(1500, t)) for t in "abc"], "好")[1]); assert len(H["rev"]) == 6 and all(len(q) < e.REVIEW_DIFF * 1.3 for _, q in H["rev"]) and all(len({a for a, q in H["rev"] if f"LAST_{t} " in q}) == 2 for t in "abc") and d["code"]["status"] == "approved", [len(q) for _, q in H["rev"]]
 # 看到一半停止：不算通過
-i, F, d = code(huge, review=lambda ai, q: (e.stop(H["sid"]), OK(ai, q))[1]); assert d["code"]["status"] == "stopped" and len(H["rev"]) == 1; print("PASS long changes fully reviewed")
+i, F, d = code(huge, review=lambda ai, q: (e.stop(H["sid"]), OK(ai, q))[1]); assert d["code"]["status"] == "stopped" and len(H["rev"]) <= e.REVIEW_PAR; print("PASS long changes fully reviewed")
+# 真的發生過：一批一批排隊，審一輪要 16 分鐘。現在同時審；附加的大檔案不再每一批都整份重送
+live = [0, 0]; big = [{"name": "ref.txt", "content": "參" * 150000}]
+def slow(ai, q): live[0] += 1; live[1] = max(live); time.sleep(.3); live[0] -= 1; return OK(ai, q)
+n[0] += 1; F = os.path.join(T, f"p{n[0]}"); os.makedirs(F); H.update(write=huge, review=slow, rev=[], w=[], items="")
+i = H["sid"] = e.start(U, "做網站", F, [{"ai": a} for a in ("claude", "gemini")], {"direct": {"kind": "code", "writer": "claude", "rounds": 2}, "quota_mode": "tokens", "token_budget": 9000000, "files": big}); d = wait(i)
+assert d["code"]["status"] == "approved" and 2 <= live[1] <= e.REVIEW_PAR and all(q.count("參") <= (e.REVIEW_DIFF if "你看第 1 批" in q else e.FILES_PEEK_CAP) for _, q in H["rev"]), (d["code"]["status"], live, [q.count("參") for _, q in H["rev"]])
+# 同時審到一半有人額度用完：換別人把那一批看完
+def gone(ai, q):
+    if ai == "gpt": raise p.SlowError("等太久")
+    return OK(ai, q)
+i, F, d = code(huge, review=gone, ais=("claude", "gpt", "gemini", "copilot")); assert d["code"]["status"] == "approved" and "gpt" in d.get("left", {}) and {a for a, _ in H["rev"]} == {"gpt", "gemini", "copilot"}, (d["code"]["status"], d.get("left")); print("PASS parallel review")
 print("ALL OK")

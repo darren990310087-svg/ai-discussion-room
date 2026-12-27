@@ -241,217 +241,24 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        """網址 → 下面的小函式（POST 表）；回傳要給畫面的內容，沒有回傳就是「好了」。"""
         if not self._authed():
             return self._send(403, {"error": "forbidden"})
         self._beat()
         path = urllib.parse.urlparse(self.path).path
-        parts = path.split("/")
         try:
-            body = self._json()
-            if path == "/api/beat":
-                return self._send(200, {"ok": True})
-            if path == "/api/open-url":
-                url = body.get("url", "")
-                if url.startswith(("https://aistudio.google.com/",
-                                   "https://platform.openai.com/", "https://chatgpt.com/", "https://code.claude.com/",
-                                   "https://claude.ai/", "https://antigravity.google/", "https://tailscale.com/", "https://login.tailscale.com/", "https://lite.ego.app/",
-                                   "https://grok.com/", "https://console.mistral.ai/", "https://github.com/settings/copilot")):
-                    loginwin.show(url, opens_itself=False)   # 用預設瀏覽器打開並叫到最前面
-                return self._send(200, {"ok": True})
-            if path == "/api/pick-folder":
-                return self._send(200, {"folder": pick_folder()})
-            if path == "/api/pick-files":
-                return self._send(200, {"files": file_info(pick("files"))})
-
-            user = STATE["user"]
-            if not user:
+            body, user, parts = self._json(), STATE["user"], path.split("/")
+            if not user and path not in NO_USER:
                 return self._send(401, {"error": "請先登入"})
-            if path == "/api/settings":
-                return self._send(200, self._config(storage.edit_config(lambda c: apply_settings(c, body))))
-            if path == "/api/rules":   # 常駐規則檔：預設跳出選檔視窗加入；remove = 從清單移除（不會刪檔案）
-                key = engine.RULE_KEYS.get(body.get("mode") or "talk")
-                if not key:
-                    raise ValueError("不認得的模式")
-                picked = [] if body.get("remove") else pick("files")   # 選完檔才讀設定：選檔視窗開著時改的其他設定才不會被蓋掉
-                if not body.get("remove") and not picked:
-                    return self._send(200, public_config(storage.load_config()))
-                return self._send(200, public_config(storage.edit_config(lambda c: c.update(
-                    {key: [p for p in c[key] if p != body["remove"]] if body.get("remove") else engine.add_rules(c[key], picked)}))))
-            if path == "/api/rules/view":   # 看規則檔內容：只能看清單裡的檔案
-                p = body.get("path")
-                if p in rules.BUILTIN:
-                    return self._send(200, {"name": p, "path": "內建在 App 裡", "text": rules.BUILTIN[p], "truncated": False})
-                cfg = storage.load_config()
-                if not any(p in cfg[k] for k in engine.RULE_KEYS.values()):
-                    raise ValueError("這個檔案不在常駐規則檔清單裡")
-                text = engine.read_rules_file(p)
-                if text is None:
-                    raise ValueError("讀不到這個檔案，可能被移動或刪除了")
-                return self._send(200, {"name": os.path.basename(p), "path": p, "text": text[:engine.RULES_CAP],
-                                        "truncated": len(text) > engine.RULES_CAP})
-            if path == "/api/prefs":   # 記住開新問題時的選項（reset = 恢復預設）
-                if body.get("reset"):
-                    storage.reset_prefs()
-                    # 舊版可以在「設定」改的討論預設值，現在只在主畫面調整 → 一起恢復
-                    storage.edit_config(lambda c: c.update({k: storage.DEFAULT_CONFIG[k] for k in ("quota_mode", "quota_pct", "token_budget", "max_rounds")}))
-                    return self._send(200, {"ok": True})
-                return self._send(200, {"saved": storage.save_prefs(body.get("prefs"), body.get("rev"))})
-            if path == "/api/ai-console":
-                # 每個 AI 分開登入：install = 官方安裝程式 + 登入；login = 只登入；device = ChatGPT 用代碼登入。
-                # 預設在 App 的登入視窗裡跑（不跳黑色終端機）；terminal=true 才改開終端機視窗（備案）
-                mode = body.get("mode") if body.get("mode") in ("install", "device") else "login"
-                ai, cfg = body.get("ai"), storage.load_config()
-                if mode != "install" and not providers.env_login(ai):
-                    if body.get("relogin"):   # 使用者確認過要換帳號：先登出，才不會沿用舊帳號
-                        try:
-                            sign_out(ai)
-                        except providers.ProviderError:
-                            if providers.logged_in(ai, cfg) is not False:   # 本來就沒登入：登出失敗沒關係
-                                raise
-                    elif providers.logged_in(ai, cfg):   # 畫面以為沒登入、其實有：不能沒問過就把帳號登出
-                        return self._send(200, {"ok": True, "already": True})
-                if body.get("terminal"):
-                    providers.open_login(body.get("ai"), mode, storage.load_config())
-                else:
-                    providers.login_start(body.get("ai"), mode, storage.load_config())
-                return self._send(200, {"ok": True})
-            if path == "/api/ai-logout":
-                sign_out(body.get("ai"))
-                return self._send(200, {"ok": True})
-            if path == "/api/ai-console/poll":
-                return self._send(200, providers.login_poll(body.get("ai"), int(body.get("since") or 0)))
-            if path == "/api/ai-console/input":
-                providers.login_input(body.get("ai"), body.get("text", ""))
-                return self._send(200, {"ok": True})
-            if path == "/api/open-login-url":   # 登入視窗裡偵測到的網址：只開 https
-                url = str(body.get("url") or "")
-                if re.fullmatch(r"https://[^\s\"'<>]{4,2000}", url):
-                    os.startfile(url)
-                return self._send(200, {"ok": True})
-            if path == "/api/dev/unlock":
-                if body.get("off"):
-                    devmode.lock()
-                    return self._send(200, {"dev": False})
-                if not devmode.unlock(body.get("password", "")):
-                    raise ValueError("密碼錯誤")
-                return self._send(200, {"dev": True, "source": devmode.source_dir()})
-            if path == "/api/dev/rebuild":
-                if not devmode.is_on():
-                    raise ValueError("要先開啟開發者模式")
-                return self._send(200, {"ok": True, "log": rebuild()})
-            if path == "/api/rsi":
-                act = body.get("act")
-                if act == "start":
-                    body["device"] = rsi_models(body.get("participants"))
-                    rsi.start(user, body.get("participants"), body.get("rounds"), body.get("focus"), body)
-                elif act == "stop":
-                    rsi.stop()
-                elif act == "pause":
-                    rsi.pause(body.get("on"))
-                elif act == "add":
-                    rsi.add(user, str(body.get("ai") or ""), body.get("pct"))
-                elif act == "discard":
-                    rsi.discard()
-                elif act == "apply":   # 寫進真正的程式碼，接著重新打包並重開
-                    picks = body.get("picks")
-                    rebuild(lambda: rsi.apply(picks if isinstance(picks, list) else None))
-                return self._send(200, rsi.status())
-            if path == "/api/phone":   # 手機連線：開關、配對、移除手機
-                act = body.get("act")
-                if act == "on":
-                    phone.start(phone_port())
-                elif act == "off":
-                    phone.stop()
-                elif act == "code":
-                    phone.new_code()
-                elif act == "remove":
-                    phone.remove(str(body.get("id") or ""))
-                elif act == "apk":   # 在檔案總管選好手機版安裝檔，使用者再自己傳到手機
-                    subprocess.Popen(f'explorer /select,"{os.path.join(UI_DIR, "AI協作討論室-手機版.apk")}"')
-                return self._send(200, phone.status())
-            if path == "/api/import":   # 選檔視窗 → 匯入下載的討論檔（可多選，壞的檔案不影響其他的）
-                added, same, bad = 0, 0, []
-                for p in pick("import"):
-                    try:
-                        if engine.import_file(user, p):
-                            added += 1
-                        else:
-                            same += 1
-                    except ValueError as e:
-                        bad.append(str(e))
-                return self._send(200, {"added": added, "same": same, "bad": bad})
-            if path == "/api/test-ai":
-                return self._send(200, {"msg": providers.test(body.get("ai"), self._cfg())})
-            if path == "/api/debate":
-                topic = body.get("topic", "").strip()
-                if not topic:
-                    raise ValueError("請輸入你的問題")
-                body["files"] = engine.load_attachments(body.get("files"), user["sub"])
-                return self._send(200, {"id": engine.start(user, topic, body.get("folder", ""),
-                                                           body.get("participants"), body)})
-            if path == "/api/convert":   # 拖曳進來的 Office 檔：畫面讀不懂，交給這裡轉成文字
-                name = str(body.get("name") or "")
-                if not name.lower().endswith(engine.convert.OFFICE):
-                    raise ValueError("不是 Word、Excel 或 PowerPoint 檔")
-                return self._send(200, {"content": engine.read_any(name, raw=base64.b64decode(str(body.get("data") or "")))[0]})
-            if path.startswith("/api/debate/") and len(parts) == 5:
-                sid, act = parts[3], parts[4]
-                if act == "rerun":   # 用同樣的設定從頭開一場新的
-                    return self._send(200, {"id": engine.rerun(user, sid, body.get("reuse"))})
-                if act == "stop":
-                    st = rsi.status()
-                    rsi.stop() if st["on"] and st["sid"] == sid else engine.stop(sid, user)   # RSI 的討論：停的是整個 RSI，不是只停這一場又接著寫程式
-                elif act == "pause":   # 暫停或繼續；RSI 的討論：整個 RSI 一起
-                    rsi.pause(body.get("on")) if rsi.using(sid=sid) else engine.pause(sid, body.get("on"), user)
-                elif act == "export":   # 下載一場討論
-                    return self._send(200, engine.export(user, sid))
-                elif act == "quota":   # 按「繼續」前核對用的最新額度
-                    return self._send(200, engine.quota_now(user, sid))
-                elif act == "unarchive":
-                    storage.unarchive(user["sub"], sid)
-                elif act == "delete":
-                    if rsi.using(sid=sid):
-                        raise ValueError("RSI 正在用這場討論，請先停止 RSI 再刪除")
-                    engine.delete(user, sid)
-                elif act == "answer":
-                    engine.answer(user, sid, body.get("answers"), bool(body.get("skip")), body.get("files"), str(body.get("folder") or ""))
-                elif act == "say":   # AI 工作途中補充一句話或檔案
-                    engine.say(user, sid, body.get("text"), body.get("files"), str(body.get("folder") or ""))
-                elif act == "add-quota":   # AI 工作途中替一個 AI 加額度
-                    ai, pct = str(body.get("ai") or ""), body.get("pct")
-                    rsi.add(user, ai, pct) if pct and rsi.using(sid=sid) else engine.add_quota(user, sid, ai, pct, body.get("tok"))
-                elif act == "code":
-                    engine.start_coding(user, sid, body.get("folder", ""), body.get("writer"),
-                                        body.get("review_rounds"), body.get("budget"), body.get("caps"),
-                                        body.get("total"), bool(body.get("reload")), reuse=body.get("reuse"))
-                elif act == "doc":   # 把結論做成簡報 / Word
-                    engine.start_doc(user, sid, body.get("kinds"), body.get("roles"), body.get("caps"), body.get("rounds"), body.get("pages"))
-                elif act == "pick":   # 投票一直平手：使用者自己選一張
-                    engine.pick_draw(user, sid, body.get("n"))
-                elif act == "open":   # 打開做好的檔案，或它所在的資料夾
-                    os.startfile(engine.doc_file(user, sid, str(body.get("name") or "")))
-                elif act == "reload":   # 暫停後重新讀取專案檔案（可指定資料夾的新位置）
-                    engine.reload_files(user, sid, str(body.get("folder") or ""))
-                elif act == "resume":   # 停止 / 暫停後繼續寫程式
-                    engine.resume(user, sid)
-                elif act == "retry":   # 發生錯誤後：重新讀取設定與檔案，從出錯的地方繼續
-                    engine.retry(user, sid)
-                elif act == "drop":   # 讓某個 AI 先退出，其他 AI 繼續
-                    engine.drop_ai(user, sid, str(body.get("ai") or ""))
-                elif act == "feedback":
-                    if not body.get("text", "").strip():
-                        raise ValueError("請輸入修正意見")
-                    engine.feedback(user, sid, body["text"], items=body.get("files"), folder=str(body.get("folder") or ""))
-                elif act == "redo-data":   # 查好的資料重新對照、重新計算
-                    engine.redo_data(user, sid)
-                elif act == "extend":   # 到上限停下、還不滿意 → 替每個 AI 再加額度並繼續
-                    engine.extend(user, sid, body.get("extra"), body.get("rounds"), body.get("auto"),
-                                  body.get("total"), body.get("text"), body.get("files"), str(body.get("folder") or ""))
-                elif act == "revert":
-                    engine.revert(user, sid)
-                else:
-                    return self._send(404, {"error": "not found"})
-                return self._send(200, {"ok": True})
+            if path.startswith("/api/debate/") and len(parts) == 5 and parts[4] in ACTS:
+                out = ACTS[parts[4]](user, parts[3], body)
+                if parts[4] not in ("rerun", "export", "quota"):   # 其他的只回「好了」，引擎的回傳值不給畫面看
+                    out = None
+            elif path in POST:
+                out = POST[path](self, user, body)
+            else:
+                return self._send(404, {"error": "not found"})
+            return self._send(200, {"ok": True} if out is None else out)
         except engine.ReuseError as e:
             return self._send(409, {"error": str(e), "code": "reuse"})
         except engine.MismatchError as e:
@@ -460,7 +267,245 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": str(e)})
         except Exception as e:
             return self._send(500, {"error": f"{type(e).__name__}: {e}"})
-        return self._send(404, {"error": "not found"})
+
+    def _post_open_url(self, user, body):
+        url = body.get("url", "")
+        if url.startswith(("https://aistudio.google.com/",
+                           "https://platform.openai.com/", "https://chatgpt.com/", "https://code.claude.com/",
+                           "https://claude.ai/", "https://antigravity.google/", "https://tailscale.com/", "https://login.tailscale.com/", "https://lite.ego.app/",
+                           "https://grok.com/", "https://console.mistral.ai/", "https://github.com/settings/copilot")):
+            loginwin.show(url, opens_itself=False)   # 用預設瀏覽器打開並叫到最前面
+
+    def _post_pick_folder(self, user, body):
+        return {"folder": pick_folder()}
+
+    def _post_pick_files(self, user, body):
+        return {"files": file_info(pick("files"))}
+
+    def _post_settings(self, user, body):
+        return self._config(storage.edit_config(lambda c: apply_settings(c, body)))
+
+    def _post_rules(self, user, body):
+        """常駐規則檔：預設跳出選檔視窗加入；remove = 從清單移除（不會刪檔案）"""
+        key = engine.RULE_KEYS.get(body.get("mode") or "talk")
+        if not key:
+            raise ValueError("不認得的模式")
+        picked = [] if body.get("remove") else pick("files")   # 選完檔才讀設定：選檔視窗開著時改的其他設定才不會被蓋掉
+        if not body.get("remove") and not picked:
+            return public_config(storage.load_config())
+        return public_config(storage.edit_config(lambda c: c.update(
+            {key: [p for p in c[key] if p != body["remove"]] if body.get("remove") else engine.add_rules(c[key], picked)})))
+
+    def _post_rules_view(self, user, body):
+        """看規則檔內容：只能看清單裡的檔案"""
+        p = body.get("path")
+        if p in rules.BUILTIN:
+            return {"name": p, "path": "內建在 App 裡", "text": rules.BUILTIN[p], "truncated": False}
+        cfg = storage.load_config()
+        if not any(p in cfg[k] for k in engine.RULE_KEYS.values()):
+            raise ValueError("這個檔案不在常駐規則檔清單裡")
+        text = engine.read_rules_file(p)
+        if text is None:
+            raise ValueError("讀不到這個檔案，可能被移動或刪除了")
+        return {"name": os.path.basename(p), "path": p, "text": text[:engine.RULES_CAP], "truncated": len(text) > engine.RULES_CAP}
+
+    def _post_prefs(self, user, body):
+        """記住開新問題時的選項（reset = 恢復預設）"""
+        if body.get("reset"):
+            storage.reset_prefs()
+            # 舊版可以在「設定」改的討論預設值，現在只在主畫面調整 → 一起恢復
+            storage.edit_config(lambda c: c.update({k: storage.DEFAULT_CONFIG[k] for k in ("quota_mode", "quota_pct", "token_budget", "max_rounds")}))
+            return {"ok": True}
+        return {"saved": storage.save_prefs(body.get("prefs"), body.get("rev"))}
+
+    def _post_ai_console(self, user, body):
+        """每個 AI 分開登入：install = 官方安裝程式 + 登入；login = 只登入；device = ChatGPT 用代碼登入。"""
+        # 預設在 App 的登入視窗裡跑（不跳黑色終端機）；terminal=true 才改開終端機視窗（備案）
+        mode = body.get("mode") if body.get("mode") in ("install", "device") else "login"
+        ai, cfg = body.get("ai"), storage.load_config()
+        if mode != "install" and not providers.env_login(ai):
+            if body.get("relogin"):   # 使用者確認過要換帳號：先登出，才不會沿用舊帳號
+                try:
+                    sign_out(ai)
+                except providers.ProviderError:
+                    if providers.logged_in(ai, cfg) is not False:   # 本來就沒登入：登出失敗沒關係
+                        raise
+            elif providers.logged_in(ai, cfg):   # 畫面以為沒登入、其實有：不能沒問過就把帳號登出
+                return {"ok": True, "already": True}
+        if body.get("terminal"):
+            providers.open_login(body.get("ai"), mode, storage.load_config())
+        else:
+            providers.login_start(body.get("ai"), mode, storage.load_config())
+
+    def _post_ai_logout(self, user, body):
+        sign_out(body.get("ai"))
+
+    def _post_ai_console_poll(self, user, body):
+        return providers.login_poll(body.get("ai"), int(body.get("since") or 0))
+
+    def _post_ai_console_input(self, user, body):
+        providers.login_input(body.get("ai"), body.get("text", ""))
+
+    def _post_open_login_url(self, user, body):
+        """登入視窗裡偵測到的網址：只開 https"""
+        url = str(body.get("url") or "")
+        if re.fullmatch(r"https://[^\s\"'<>]{4,2000}", url):
+            os.startfile(url)
+
+    def _post_dev_unlock(self, user, body):
+        if body.get("off"):
+            devmode.lock()
+            return {"dev": False}
+        if not devmode.unlock(body.get("password", "")):
+            raise ValueError("密碼錯誤")
+        return {"dev": True, "source": devmode.source_dir()}
+
+    def _post_dev_rebuild(self, user, body):
+        if not devmode.is_on():
+            raise ValueError("要先開啟開發者模式")
+        return {"ok": True, "log": rebuild()}
+
+    def _post_rsi(self, user, body):
+        act = body.get("act")
+        if act == "start":
+            body["device"] = rsi_models(body.get("participants"))
+            rsi.start(user, body.get("participants"), body.get("rounds"), body.get("focus"), body)
+        elif act == "stop":
+            rsi.stop()
+        elif act == "pause":
+            rsi.pause(body.get("on"))
+        elif act == "add":
+            rsi.add(user, str(body.get("ai") or ""), body.get("pct"))
+        elif act == "discard":
+            rsi.discard()
+        elif act == "apply":   # 寫進真正的程式碼，接著重新打包並重開
+            picks = body.get("picks")
+            rebuild(lambda: rsi.apply(picks if isinstance(picks, list) else None))
+        return rsi.status()
+
+    def _post_phone(self, user, body):
+        """手機連線：開關、配對、移除手機"""
+        act = body.get("act")
+        if act == "on":
+            phone.start(phone_port())
+        elif act == "off":
+            phone.stop()
+        elif act == "code":
+            phone.new_code()
+        elif act == "remove":
+            phone.remove(str(body.get("id") or ""))
+        elif act == "apk":   # 在檔案總管選好手機版安裝檔，使用者再自己傳到手機
+            subprocess.Popen(f'explorer /select,"{os.path.join(UI_DIR, "AI協作討論室-手機版.apk")}"')
+        return phone.status()
+
+    def _post_import(self, user, body):
+        """選檔視窗 → 匯入下載的討論檔（可多選，壞的檔案不影響其他的）"""
+        added, same, bad = 0, 0, []
+        for p in pick("import"):
+            try:
+                if engine.import_file(user, p):
+                    added += 1
+                else:
+                    same += 1
+            except ValueError as e:
+                bad.append(str(e))
+        return {"added": added, "same": same, "bad": bad}
+
+    def _post_test_ai(self, user, body):
+        return {"msg": providers.test(body.get("ai"), self._cfg())}
+
+    def _post_debate(self, user, body):
+        topic = body.get("topic", "").strip()
+        if not topic:
+            raise ValueError("請輸入你的問題")
+        body["files"] = engine.load_attachments(body.get("files"), user["sub"])
+        return {"id": engine.start(user, topic, body.get("folder", ""), body.get("participants"), body)}
+
+    def _post_convert(self, user, body):
+        """拖曳進來的 Office 檔：畫面讀不懂，交給這裡轉成文字"""
+        name = str(body.get("name") or "")
+        if not name.lower().endswith(engine.convert.OFFICE):
+            raise ValueError("不是 Word、Excel 或 PowerPoint 檔")
+        return {"content": engine.read_any(name, raw=base64.b64decode(str(body.get("data") or "")))[0]}
+
+
+NO_USER = ("/api/beat", "/api/open-url", "/api/pick-folder", "/api/pick-files")   # 還沒登入也能用
+POST = {
+    "/api/beat": lambda h, user, body: None,
+    "/api/open-url": Handler._post_open_url,
+    "/api/pick-folder": Handler._post_pick_folder,
+    "/api/pick-files": Handler._post_pick_files,
+    "/api/settings": Handler._post_settings,
+    "/api/rules": Handler._post_rules,
+    "/api/rules/view": Handler._post_rules_view,
+    "/api/prefs": Handler._post_prefs,
+    "/api/ai-console": Handler._post_ai_console,
+    "/api/ai-logout": Handler._post_ai_logout,
+    "/api/ai-console/poll": Handler._post_ai_console_poll,
+    "/api/ai-console/input": Handler._post_ai_console_input,
+    "/api/open-login-url": Handler._post_open_login_url,
+    "/api/dev/unlock": Handler._post_dev_unlock,
+    "/api/dev/rebuild": Handler._post_dev_rebuild,
+    "/api/rsi": Handler._post_rsi,
+    "/api/phone": Handler._post_phone,
+    "/api/import": Handler._post_import,
+    "/api/test-ai": Handler._post_test_ai,
+    "/api/debate": Handler._post_debate,
+    "/api/convert": Handler._post_convert,
+}
+
+
+def _stop(user, sid):
+    st = rsi.status()
+    rsi.stop() if st["on"] and st["sid"] == sid else engine.stop(sid, user)   # RSI 的討論：停的是整個 RSI，不是只停這一場又接著寫程式
+
+
+def _delete(user, sid):
+    if rsi.using(sid=sid):
+        raise ValueError("RSI 正在用這場討論，請先停止 RSI 再刪除")
+    engine.delete(user, sid)
+
+
+def _add_quota(user, sid, ai, pct, tok):
+    rsi.add(user, ai, pct) if pct and rsi.using(sid=sid) else engine.add_quota(user, sid, ai, pct, tok)
+
+
+def _feedback(user, sid, b):
+    if not b.get("text", "").strip():
+        raise ValueError("請輸入修正意見")
+    engine.feedback(user, sid, b["text"], items=b.get("files"), folder=_folder(b))
+
+
+def _folder(b):
+    return str(b.get("folder") or "")
+
+
+# 一場討論可以做的事：/api/debate/<id>/<動作>，b 是畫面送來的內容
+ACTS = {
+    "rerun": lambda u, sid, b: {"id": engine.rerun(u, sid, b.get("reuse"))},   # 用同樣的設定從頭開一場新的
+    "export": lambda u, sid, b: engine.export(u, sid),   # 下載一場討論
+    "quota": lambda u, sid, b: engine.quota_now(u, sid),   # 按「繼續」前核對用的最新額度
+    "stop": lambda u, sid, b: _stop(u, sid),
+    "pause": lambda u, sid, b: rsi.pause(b.get("on")) if rsi.using(sid=sid) else engine.pause(sid, b.get("on"), u),   # 暫停或繼續；RSI 的討論：整個 RSI 一起
+    "unarchive": lambda u, sid, b: storage.unarchive(u["sub"], sid),
+    "delete": lambda u, sid, b: _delete(u, sid),
+    "answer": lambda u, sid, b: engine.answer(u, sid, b.get("answers"), bool(b.get("skip")), b.get("files"), _folder(b)),
+    "say": lambda u, sid, b: engine.say(u, sid, b.get("text"), b.get("files"), _folder(b)),   # AI 工作途中補充一句話或檔案
+    "add-quota": lambda u, sid, b: _add_quota(u, sid, str(b.get("ai") or ""), b.get("pct"), b.get("tok")),   # AI 工作途中替一個 AI 加額度
+    "code": lambda u, sid, b: engine.start_coding(u, sid, b.get("folder", ""), b.get("writer"), b.get("review_rounds"), b.get("budget"), b.get("caps"),
+                                                  b.get("total"), bool(b.get("reload")), reuse=b.get("reuse")),
+    "doc": lambda u, sid, b: engine.start_doc(u, sid, b.get("kinds"), b.get("roles"), b.get("caps"), b.get("rounds"), b.get("pages")),   # 把結論做成簡報 / Word
+    "pick": lambda u, sid, b: engine.pick_draw(u, sid, b.get("n")),   # 投票一直平手：使用者自己選一張
+    "open": lambda u, sid, b: os.startfile(engine.doc_file(u, sid, str(b.get("name") or ""))),   # 打開做好的檔案，或它所在的資料夾
+    "reload": lambda u, sid, b: engine.reload_files(u, sid, _folder(b)),   # 暫停後重新讀取專案檔案（可指定資料夾的新位置）
+    "resume": lambda u, sid, b: engine.resume(u, sid),   # 停止 / 暫停後繼續寫程式
+    "retry": lambda u, sid, b: engine.retry(u, sid),   # 發生錯誤後：重新讀取設定與檔案，從出錯的地方繼續
+    "drop": lambda u, sid, b: engine.drop_ai(u, sid, str(b.get("ai") or "")),   # 讓某個 AI 先退出，其他 AI 繼續
+    "feedback": _feedback,
+    "redo-data": lambda u, sid, b: engine.redo_data(u, sid),   # 查好的資料重新對照、重新計算
+    "extend": lambda u, sid, b: engine.extend(u, sid, b.get("extra"), b.get("rounds"), b.get("auto"), b.get("total"), b.get("text"), b.get("files"), _folder(b)),   # 到上限停下、還不滿意 → 替每個 AI 再加額度並繼續
+    "revert": lambda u, sid, b: engine.revert(u, sid),
+}
 
 
 class PhoneHandler(Handler):

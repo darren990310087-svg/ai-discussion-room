@@ -42,6 +42,8 @@ providers.call = fake
 def run(ais, writer, **o):
     f = tempfile.mkdtemp(dir=T); i = e.start(U, "做網站", f, [{"ai": a} for a in ais], {"direct": {"kind": "code", "writer": writer, "rounds": 3}, "quota_mode": "tokens", "token_budget": 900000}); end = time.time() + 30
     while (i in e._running or i in e._settling) and time.time() < end: time.sleep(.02)
+    for k in range(len(calls) - 1):   # 審查和看畫面同時做，誰先到不一定：排成一樣的順序再比
+        if calls[k][0] == "look" and calls[k + 1][0] == "review": calls[k], calls[k + 1] = calls[k + 1], calls[k]
     return storage.load_debate("t", i)
 d = run(("claude", "gpt"), "gpt"); seq = [c[0] for c in calls]
 assert d["code"]["status"] == "approved" and seq == ["write", "write", "review", "look", "write", "review", "look"], (d["code"]["status"], seq, d["error"])

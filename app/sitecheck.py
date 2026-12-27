@@ -115,6 +115,8 @@ def _server(root):
                     text = f.read()
                 tag = '<script src="/__arena.js"></script>'
                 m = re.search(r"<head\b[^>]*>", text, re.I) or re.match(r"\s*(<!--.*?-->\s*)*<!doctype[^>]*>", text, re.I | re.S)
+                if m and re.search(r"<script\b", text[:m.start()], re.I):   # 程式寫在最前面：也要比它早裝上，不然那段的錯看不到
+                    m = None
                 return self._give(text[:m.end()] + tag + text[m.end():] if m else tag + text, "text/html; charset=utf-8")
             if os.path.isdir(full):   # 直接打開資料夾不會自動找 index.html，也不列出檔案
                 return self.send_error(404)

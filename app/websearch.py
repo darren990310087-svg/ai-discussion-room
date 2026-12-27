@@ -259,6 +259,18 @@ def real(url):
     return _moved.get(url, "") if _JUMP.match(url or "") else url
 
 
+def native(src, url):
+    """網頁自己標的繁體中文版網址；沒有就是空的。名稱是中文的才對得上清單，只認同一個網站。"""
+    got = {k.lower(): html.unescape(u) for k, u in re.findall(r"""(?i)<link[^>]{0,200}?hreflang=["'](zh-[a-z]+)["'][^>]{0,60}?href=["'](https://[^"'<>\s]{4,300})["']""", src)}
+    return next((got[k] for k in ("zh-tw", "zh-hant", "zh-hk") if k in got and urllib.parse.urlparse(got[k]).netloc == urllib.parse.urlparse(url).netloc and got[k] != url), "")
+
+
+def dated(src):
+    """網頁自己標的最後更新日期「2024-08-24」；沒有標就是空的。src：open_pages 給的原始碼。"""
+    got = re.findall(r"(dateModified|modified_time|datePublished|published_time)\W{1,30}(20\d\d-[01]\d-[0-3]\d)", src)
+    return max((d for k, d in got if "odified" in k), default=max((d for _, d in got), default=""))
+
+
 def _open_page(url):
     """→ (看得到的文字, 整份原始碼)；打不開、不是網頁就回傳 None。"""
     try:

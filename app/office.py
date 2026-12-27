@@ -446,247 +446,387 @@ def _kinds(design):
     return [next(n) % 4 if x == "cards" else 0 for x in design["pages"]]
 
 
-def _slide(page, layout, img, icons=(), seed=0, look=0, kind=0):
-    """一頁的所有框；回傳 (boxes, 放不下嗎)。check() 和 pptx() 共用，判斷才會一致。seed：第幾頁，只影響顏色的順序。
-    look：這份簡報用哪一套封面。kind：卡片的畫法。"""
-    boxes, over, group = [], False, None
+class _Slide:
+    """一頁投影片的所有框。一種版面一個方法，draw() 決定用哪一個。"""
 
-    def bind(on=True):
-        """接下來的框算同一張卡片：使用者要搬時整張一起動。"""
-        nonlocal group
-        group = len(boxes) if on else None
+    def __init__(self, page, layout, img, icons, seed, look, kind):
+        self.page, self.layout, self.img, self.icons, self.seed, self.look, self.kind = page, layout, img, icons, seed, look, kind
+        self.boxes, self.over, self.group = [], False, None
+        self.title, self.lead = [(page["title"], False)], page.get("lead", "")
+        self.points = [(s, True) for s in page.get("points", [])]
+        self.heads, self.h, self.n = [_split(s) for s in page.get("points", [])], _BOTTOM - _TOP, len(self.points)
+        # text 是 Word 用的完整段落，投影片只放重點；沒有重點才用它
+        self.body = self.points or [(s.strip(), False) for s in page.get("text", "").split("\n") if s.strip()]
 
-    def text(kind, x, y, w, h, paras, big, small, anchor="t", size=0, **more):
-        nonlocal over
-        size = size or _fit(paras, w, h, big, small)
-        over |= size is None
-        boxes.append({"kind": kind, "rect": (int(x), int(y), int(w), int(h)), "paras": paras, "size": size or small, "anchor": anchor, "group": group, **more})
+    def draw(self):
+        for i, c in enumerate(_SIX):
+            self.shape("rect", c, i * _W // 6, _H - 64008, _W // 6, 64008, strip=True)
+        if own(self.layout):
+            return self.designed()
+        if self.layout in ("cover", "section"):
+            return self.front()
+        self.shape("rect", "accent", _M, 475488, 64008, 685800)
+        self.text("title", _M + 201168, 420624, _FULL - 201168, 795528, self.title, 34, 20, "ctr")
+        if self.lead:
+            self.text("text", _M + 201168, 1261872, _FULL - 201168, 384048, [(self.lead, False)], 18, 12, "ctr", ink="soft")
+        what, every = self.layout, all(d for _, d in self.heads)   # every：每個重點都有說明
+        chart = {"table": (_cells, self.table), "pie": (_values, self.pie), "bars": (_values, self.bars)}.get(what) if isinstance(what, str) else None
+        if what == "image_full" and self.img:
+            self.image_full()
+        elif isinstance(what, list):
+            self.free()
+        elif chart and chart[0](self.page["points"]):
+            chart[1](_M, _TOP, _FULL, self.h)
+        elif what == "timeline" and every and self.n > 1:
+            self.timeline()
+        elif what == "cards" and self.kind and every and self.n > 1:
+            kind = 1 if self.n > 4 and self.kind == 3 or self.n > 5 else 3 if self.n == 2 and self.kind == 2 else self.kind   # 五、六個重點並排太窄；兩個重點是對照，不能一大一小
+            (self.ribbons, self.focus, self.columns)[kind - 1]()
+        elif what in ("cards", "steps", "timeline") and self.points:
+            self.grid(numbered=what == "steps")
+        elif what == "numbers" and self.points:
+            self.numbers()
+        elif what in _IMAGE_LAYOUTS and self.img:
+            self.image_side()
+        elif what == "statement" and self.body:
+            self.statement()
+        elif what == "two_column" and self.n > 1:
+            self.two_column()
+        elif self.points and self.n < 7:
+            self.rows_of(0, _M, _FULL)
+        elif self.body:
+            self.text("text", _M, _TOP, _FULL, self.h, self.body, 28, 14, lead=True)
 
-    def shape(geom, fill, x, y, w, h, line=0, **more):
-        boxes.append({"kind": "shape", "geom": geom, "fill": fill, "rect": (int(x), int(y), int(w), int(h)), "line": line, "group": group, **more})
-
-    def surface(x, y, w, h, fill="card"):
-        shape("roundRect", fill, x, y, w, h)
-
-    def icon(i):
-        return ICONS[icons[i]] if i < len(icons) and icons[i] else ""
-
-    def hue(i):
-        return _SIX[(i + seed) % 6]
-
-    def badge(i, x, y, d, label=""):
-        """有顏色的圓：有指定的字就放字，不然放小圖示，都沒有就放短標題的第一個字。"""
-        shape("ellipse", hue(i), x, y, d, d)
-        if icon(i) and not label:
-            shape(icon(i), "by" + hue(i), x + d * 0.25, y + d * 0.25, d * 0.5, d * 0.5)
+    def front(self):
+        """封面和分章頁。"""
+        if self.layout == "cover":
+            self.cover()
+            wide = _W - 4389120 - _M - 365760
         else:
-            text("text", x, y, d, d, [(label or heads[i][0][:1], False)], 0, 8, "ctr", int(d // 28000), ink="by" + hue(i), bold=True, align="ctr")
+            wide = 8229600
+            for i, c in enumerate(_SIX):
+                self.shape("rect", _SIX[(i + self.seed) % 6], _W - 2286000 + i * 381000, 0, 381000, _H - (0, 1828800, 640080, 2743200, 1188720, 320040)[(i + self.seed) % 6])
+        self.text("title", _M, 1371600, wide, 2286000, self.title, 50, 24, "b")
+        self.shape("rect", "accent", _M, 3840480, 914400, 54864)
+        self.body = ([(self.lead, False)] if self.lead else []) + self.body
+        if self.body:
+            self.text("text", _M, 4114800, wide, _BOTTOM - 4114800, self.body, 24, 14, ink="soft")
 
-    def sizes(fits, big=24):
+    def image_full(self):
+        """一張大圖，下面一行說明。"""
+        end = _BOTTOM - 868680 if self.body else _BOTTOM
+        self.picture(_M, _TOP, _FULL, end - _TOP)
+        if self.body:
+            self.text("text", _M, end + 137160, _FULL, _BOTTOM - end - 137160, self.body, 20, 14)
+
+    def image_side(self):
+        """圖在一邊，重點在另一邊。"""
+        left, wide = self.layout == "image_left", _FULL - _PIC - _GAP
+        self.picture(_M if left else _W - _M - _PIC, _TOP, _PIC, self.h)
+        x = _W - _M - wide if left else _M
+        if self.points:
+            self.rows_of(0, x, wide)
+        elif self.body:
+            self.text("text", x, _TOP, wide, self.h, self.body, 28, 14)
+
+    def free(self):
+        """AI 自己擺的：位置是標題下方這塊區域的百分比。"""
+        for e in self.layout:
+            x, y, w, hh = _M + e["x"] * _FULL / 100, _TOP + e["y"] * self.h / 100, e["w"] * _FULL / 100, e["h"] * self.h / 100
+            if e.get("image"):
+                if self.img:
+                    self.picture(x, y, w, hh)
+                continue
+            if e["fill"] is not None:
+                self.shape(e["shape"], ("card", *(f"card{i}" for i in range(6)), "accent")[e["fill"]], x, y, w, hh)
+            if e["text"]:
+                pad = min(91440, w * 0.05) if e["fill"] is not None else 0
+                self.text("text", x + pad, y, w - 2 * pad, hh, [(s, False) for s in e["text"].split("\n") if s.strip()], e["size"], 12, "ctr",
+                     **({"ink": "head", "bold": True} if e["bold"] else {}), align="ctr" if e["fill"] is not None else "l")
+
+    def timeline(self):
+        """時間軸：上面是時間，下面是發生的事。"""
+        w, pad = (_FULL - _GAP * (self.n - 1)) // self.n, 182880
+        hs, ds = self.sizes(lambda a, b: all(self.tall(t, w, a) <= 548640 and self.tall(d, w - 2 * pad, b) <= self.h - 1554480 for t, d in self.heads), 28)
+        high = max(1371600, max(self.tall(d, w - 2 * pad, ds) for _, d in self.heads) + 2 * pad)
+        y0 = _TOP + max(0, self.h - high - 1143000) // 3
+        self.shape("rect", "line", _M, y0 + 749808, _FULL, 25400)
+        for i, (t, d) in enumerate(self.heads):
+            x = _M + i * (w + _GAP)
+            self.text("text", x, y0, w, 548640, [(t, False)], 0, 14, "b", hs, ink="head", bold=True)
+            self.shape("ellipse", self.hue(i), x, y0 + 653796, 217424, 217424)
+            self.bind()
+            self.surface(x, y0 + 1051560, w, high)
+            self.text("text", x + pad, y0 + 1051560 + pad, w - 2 * pad, high - 2 * pad, [(d, False)], 0, 12, size=ds)
+            self.bind(False)
+
+    def numbers(self):
+        """大數字。"""
+        w = (_FULL - _GAP * (self.n - 1)) // self.n
+        tw, high = w - 457200, 3200400
+        hs, ds = self.same([(t, tw, 1097280) for t, _ in self.heads], 60, 24), self.same([(d, tw, 1463040) for _, d in self.heads], 20, 12)
+        for i, (t, d) in enumerate(self.heads):
+            x, y = _M + i * (w + _GAP), _TOP + (self.h - high) // 3
+            self.bind()
+            self.surface(x, y, w, high)
+            self.shape("rect", self.hue(i), x + 228600, y + 228600, 457200, 64008)
+            self.text("text", x + 228600, y + 365760, tw, 1097280, [(t, False)], 0, 24, "ctr", hs, ink="head", bold=True)
+            self.text("text", x + 228600, y + 1554480, tw, 1463040, [(d, False)], 0, 12, size=ds, ink="soft")
+        self.bind(False)
+
+    def statement(self):
+        """一句話放大，其他的放下面。"""
+        high = 1920240 if self.n > 1 else self.h * 2 // 3
+        self.bind()
+        self.surface(_M, _TOP, _FULL, high, f"card{self.seed % 6}")
+        self.shape("rect", "accent", _M + 320040, _TOP + 320040, 64008, high - 640080)
+        self.text("text", _M + 594360, _TOP + 137160, _FULL - 914400, high - 274320, [((self.points or self.body)[0][0], False)], 44, 20, "ctr", bold=True)
+        self.bind(False)
+        if self.n > 1:
+            self.grid(1, _TOP + high + _GAP, self.h - high - _GAP)
+        elif len(self.body) > 1:
+            self.text("text", _M, _TOP + high + _GAP, _FULL, self.h - high - _GAP, self.body[1:], 22, 14)
+
+    def two_column(self):
+        """兩欄條列。"""
+        half, w = (self.n + 1) // 2, (_FULL - 457200) // 2
+        size = min(_fit(self.points[a:b], w, self.h, 24, 12) or 0 for a, b in ((0, half), (half, self.n)))
+        self.over |= not size
+        for x, some in ((_M, self.points[:half]), (_M + w + 457200, self.points[half:])):
+            self.text("text", x, _TOP, w, self.h, some, 0, 12, size=size or 12, lead=True)
+        self.shape("rect", "line", _M + w + 228600, _TOP, 12700, self.h)
+
+    def bind(self, on=True):
+        """接下來的框算同一張卡片：使用者要搬時整張一起動。"""
+        self.group = len(self.boxes) if on else None
+
+    def text(self, kind, x, y, w, h, paras, big, small, anchor="t", size=0, **more):
+        size = size or _fit(paras, w, h, big, small)
+        self.over |= size is None
+        self.boxes.append({"kind": kind, "rect": (int(x), int(y), int(w), int(h)), "paras": paras, "size": size or small, "anchor": anchor, "group": self.group, **more})
+
+    def shape(self, geom, fill, x, y, w, h, line=0, **more):
+        self.boxes.append({"kind": "shape", "geom": geom, "fill": fill, "rect": (int(x), int(y), int(w), int(h)), "line": line, "group": self.group, **more})
+
+    def surface(self, x, y, w, h, fill="card"):
+        self.shape("roundRect", fill, x, y, w, h)
+
+    def icon(self, i):
+        return ICONS[self.icons[i]] if i < len(self.icons) and self.icons[i] else ""
+
+    def hue(self, i):
+        return _SIX[(i + self.seed) % 6]
+
+    def badge(self, i, x, y, d, label=""):
+        """有顏色的圓：有指定的字就放字，不然放小圖示，都沒有就放短標題的第一個字。"""
+        self.shape("ellipse", self.hue(i), x, y, d, d)
+        if self.icon(i) and not label:
+            self.shape(self.icon(i), "by" + self.hue(i), x + d * 0.25, y + d * 0.25, d * 0.5, d * 0.5)
+        else:
+            self.text("text", x, y, d, d, [(label or self.heads[i][0][:1], False)], 0, 8, "ctr", int(d // 28000), ink="by" + self.hue(i), bold=True, align="ctr")
+
+    def sizes(self, fits, big=24):
         """短標題和說明的字級：說明固定是短標題的八成，每一格都放得下。"""
-        nonlocal over
         for hs in range(big, 13, -1):
             if fits(hs, max(12, hs * 4 // 5)):
                 return hs, max(12, hs * 4 // 5)
-        over = True
+        self.over = True
         return 14, 12
 
-    def same(items, big, small):
+    def same(self, items, big, small):
         """[(文字, 寬, 高)] 全部放得下的同一個字級。"""
-        nonlocal over
         got = [_fit([(s, False)], w, h, big, small) for s, w, h in items if s]
-        over |= None in got
+        self.over |= None in got
         return min((x or small for x in got), default=big)
 
-    def tall(s, w, size):
+    def tall(self, s, w, size):
         return _tall([(s, False)], w, size) if s else 0
 
-    def rows_of(first, x, w):
+    def rows_of(self, first, x, w):
         """一列一個重點，一樣高、對齊：左邊圖示，右邊短標題在上、說明在下。"""
-        items, pad = heads[first:], 137160
+        items, pad = self.heads[first:], 137160
         gap = 137160 if len(items) < 4 else 91440
-        high = min(1234440, (h - gap * (len(items) - 1)) // len(items))
+        high = min(1234440, (self.h - gap * (len(items) - 1)) // len(items))
         dot = min(502920, high - 182880)
         tx, tw = pad * 2 + dot, w - pad * 3 - dot
-        fits = lambda a, b, air: all(tall(t, tw, a) + tall(d, tw, b) <= high - air for t, d in items)
+        fits = lambda a, b, air: all(self.tall(t, tw, a) + self.tall(d, tw, b) <= high - air for t, d in items)
         air = 182880 if fits(16, 12, 182880) else 91440   # 字不要貼著卡片上下緣；字太多時才擠一點
-        hs, ds = sizes(lambda a, b: fits(a, b, air), 22)
-        y0 = _TOP + (h - high * len(items) - gap * (len(items) - 1)) // 3
+        hs, ds = self.sizes(lambda a, b: fits(a, b, air), 22)
+        y0 = _TOP + (self.h - high * len(items) - gap * (len(items) - 1)) // 3
         for i, (t, d) in enumerate(items):
-            y, a, b = y0 + i * (high + gap), tall(t, tw, hs), tall(d, tw, ds)
+            y, a, b = y0 + i * (high + gap), self.tall(t, tw, hs), self.tall(d, tw, ds)
             top = y + (high - a - b) // 2
-            bind()
-            surface(x, y, w, high)
-            badge(first + i, x + pad, y + (high - dot) // 2, dot)
-            text("text", x + tx, top, tw, a, [(t, False)], 0, 14, size=hs, bold=bool(d))
+            self.bind()
+            self.surface(x, y, w, high)
+            self.badge(first + i, x + pad, y + (high - dot) // 2, dot)
+            self.text("text", x + tx, top, tw, a, [(t, False)], 0, 14, size=hs, bold=bool(d))
             if d:
-                text("text", x + tx, top + a, tw, b, [(d, False)], 0, 12, size=ds, ink="soft")
-        bind(False)
+                self.text("text", x + tx, top + a, tw, b, [(d, False)], 0, 12, size=ds, ink="soft")
+        self.bind(False)
 
-    def grid(first=0, y0=0, room=0, numbered=False):
+    def grid(self, first=0, y0=0, room=0, numbered=False):
         """卡片排成整齊的格子：圖示和短標題在上、說明在下。numbered：流程，加上編號和箭頭。"""
-        items, room, y0 = heads[first:], room or h, y0 or _TOP
+        items, room, y0 = self.heads[first:], room or self.h, y0 or _TOP
         m, gap, pad, dot = len(items), 365760 if numbered else _GAP, 228600, 502920
         cols = m if m < 4 else 2 if m == 4 else 3
         rows = [range(m)[i:i + cols] for i in range(0, m, cols)]
         w, most, side = (_FULL - gap * (cols - 1)) // cols, (room - _GAP * (len(rows) - 1)) // len(rows), dot + 137160
         tw = w - 2 * pad
-        hs, ds = sizes(lambda a, b: all(tall(t, tw - side, a) <= dot and tall(d, tw, b) <= most - 2 * pad - side for t, d in items), 28 if len(rows) == 1 else 24)
-        need = max(tall(d, tw, ds) for _, d in items)
+        hs, ds = self.sizes(lambda a, b: all(self.tall(t, tw - side, a) <= dot and self.tall(d, tw, b) <= most - 2 * pad - side for t, d in items), 28 if len(rows) == 1 else 24)
+        need = max(self.tall(d, tw, ds) for _, d in items)
         high = min(most, max(2 * pad + dot + (137160 + need if need else 0), (2286000 if len(rows) == 1 else 1737360) if need else 0))
         y0 += (room - high * len(rows) - _GAP * (len(rows) - 1)) // 3   # 偏上一點，看起來才在中間
         for r, row in enumerate(rows):
             wide = (_FULL - gap * (len(row) - 1)) // len(row)
             for k, i in enumerate(row):
                 x, y, (t, d) = _M + k * (wide + gap), y0 + r * (high + _GAP), items[i]
-                bind()
-                surface(x, y, wide, high)
-                badge(first + i, x + pad, y + pad, dot, str(i + 1) if numbered else "")
-                text("text", x + pad + side, y + pad, wide - 2 * pad - side, dot, [(t, False)], 0, 14, "ctr", hs, bold=True)
+                self.bind()
+                self.surface(x, y, wide, high)
+                self.badge(first + i, x + pad, y + pad, dot, str(i + 1) if numbered else "")
+                self.text("text", x + pad + side, y + pad, wide - 2 * pad - side, dot, [(t, False)], 0, 14, "ctr", hs, bold=True)
                 if d:
-                    text("text", x + pad, y + pad + side, wide - 2 * pad, high - 2 * pad - side, [(d, False)], 0, 12, size=ds, ink="soft")
-                bind(False)
+                    self.text("text", x + pad, y + pad + side, wide - 2 * pad, high - 2 * pad - side, [(d, False)], 0, 12, size=ds, ink="soft")
+                self.bind(False)
                 if numbered and k < len(row) - 1:
-                    shape("chevron", "accent", x + wide + (gap - 164592) // 2, y + (high - 292608) // 2, 164592, 292608)
+                    self.shape("chevron", "accent", x + wide + (gap - 164592) // 2, y + (high - 292608) // 2, 164592, 292608)
 
-    def ribbons():
+    def ribbons(self):
         """左邊有顏色的短標題、右邊說明，一條一條疊下來。"""
         gap, wide = 118872, 2926080
-        high = min(1051560, (h - gap * (n - 1)) // n)
-        hs, ds = sizes(lambda a, b: all(tall(t, wide - 822960, a) <= high - 91440 and tall(d, _FULL - wide - 457200, b) <= high - 91440 for t, d in heads))
-        for i, (t, d) in enumerate(heads):
-            y, c = _TOP + (h - high * n - gap * (n - 1)) // 3 + i * (high + gap), hue(i)
-            bind()
-            surface(_M, y, _FULL, high)
-            surface(_M, y, wide, high, c)
-            if icon(i):
-                shape(icon(i), "on" + c, _M + 182880, y + (high - 365760) // 2, 365760, 365760)
-            text("text", _M + 685800, y + 45720, wide - 822960, high - 91440, [(t, False)], 0, 14, "ctr", hs, ink="on" + c, bold=True)
-            text("text", _M + wide + 228600, y + 45720, _FULL - wide - 457200, high - 91440, [(d, False)], 0, 12, "ctr", ds)
-        bind(False)
+        high = min(1051560, (self.h - gap * (self.n - 1)) // self.n)
+        hs, ds = self.sizes(lambda a, b: all(self.tall(t, wide - 822960, a) <= high - 91440 and self.tall(d, _FULL - wide - 457200, b) <= high - 91440 for t, d in self.heads))
+        for i, (t, d) in enumerate(self.heads):
+            y, c = _TOP + (self.h - high * self.n - gap * (self.n - 1)) // 3 + i * (high + gap), self.hue(i)
+            self.bind()
+            self.surface(_M, y, _FULL, high)
+            self.surface(_M, y, wide, high, c)
+            if self.icon(i):
+                self.shape(self.icon(i), "on" + c, _M + 182880, y + (high - 365760) // 2, 365760, 365760)
+            self.text("text", _M + 685800, y + 45720, wide - 822960, high - 91440, [(t, False)], 0, 14, "ctr", hs, ink="on" + c, bold=True)
+            self.text("text", _M + wide + 228600, y + 45720, _FULL - wide - 457200, high - 91440, [(d, False)], 0, 12, "ctr", ds)
+        self.bind(False)
 
-    def focus():
+    def focus(self):
         """第一個重點放大在左邊，其他的疊在右邊。"""
-        (t, d), wide, pad = heads[0], 4297680, 320040
-        bind()
-        surface(_M, _TOP, wide, h, f"card{seed % 6}")
-        badge(0, _M + pad, _TOP + pad, 914400)
-        hs, ds = sizes(lambda a, b: tall(t, wide - 2 * pad, a) <= 914400 and tall(d, wide - 2 * pad, b) <= h - 2606040, 32)
-        text("text", _M + pad, _TOP + 1371600, wide - 2 * pad, 914400, [(t, False)], 0, 14, "b", hs, ink="head", bold=True)
-        text("text", _M + pad, _TOP + 2377440, wide - 2 * pad, h - 2606040, [(d, False)], 0, 12, size=ds)
-        bind(False)
-        rows_of(1, _M + wide + _GAP, _FULL - wide - _GAP)
+        (t, d), wide, pad = self.heads[0], 4297680, 320040
+        self.bind()
+        self.surface(_M, _TOP, wide, self.h, f"card{self.seed % 6}")
+        self.badge(0, _M + pad, _TOP + pad, 914400)
+        hs, ds = self.sizes(lambda a, b: self.tall(t, wide - 2 * pad, a) <= 914400 and self.tall(d, wide - 2 * pad, b) <= self.h - 2606040, 32)
+        self.text("text", _M + pad, _TOP + 1371600, wide - 2 * pad, 914400, [(t, False)], 0, 14, "b", hs, ink="head", bold=True)
+        self.text("text", _M + pad, _TOP + 2377440, wide - 2 * pad, self.h - 2606040, [(d, False)], 0, 12, size=ds)
+        self.bind(False)
+        self.rows_of(1, _M + wide + _GAP, _FULL - wide - _GAP)
 
-    def columns():
+    def columns(self):
         """沒有外框：圖示在上，短標題和說明在下，中間用細線隔開。"""
         gap, dot = 457200, 914400
-        w = (_FULL - gap * (n - 1)) // n
-        hs, ds = sizes(lambda a, b: all(tall(t, w, a) <= 685800 and tall(d, w, b) <= h - 2011680 for t, d in heads), 28)
-        y0 = _TOP + max(0, h - 2011680 - max(tall(d, w, ds) for _, d in heads)) // 3
-        for i, (t, d) in enumerate(heads):
+        w = (_FULL - gap * (self.n - 1)) // self.n
+        hs, ds = self.sizes(lambda a, b: all(self.tall(t, w, a) <= 685800 and self.tall(d, w, b) <= self.h - 2011680 for t, d in self.heads), 28)
+        y0 = _TOP + max(0, self.h - 2011680 - max(self.tall(d, w, ds) for _, d in self.heads)) // 3
+        for i, (t, d) in enumerate(self.heads):
             x = _M + i * (w + gap)
-            badge(i, x, y0, dot)
-            text("text", x, y0 + 1051560, w, 685800, [(t, False)], 0, 14, "ctr", hs, bold=True)
-            text("text", x, y0 + 1828800, w, _BOTTOM - y0 - 1828800, [(d, False)], 0, 12, size=ds, ink="soft")
+            self.badge(i, x, y0, dot)
+            self.text("text", x, y0 + 1051560, w, 685800, [(t, False)], 0, 14, "ctr", hs, bold=True)
+            self.text("text", x, y0 + 1828800, w, _BOTTOM - y0 - 1828800, [(d, False)], 0, 12, size=ds, ink="soft")
             if i:
-                shape("rect", "line", x - gap // 2, y0, 12700, h - 2 * (y0 - _TOP))
+                self.shape("rect", "line", x - gap // 2, y0, 12700, self.h - 2 * (y0 - _TOP))
 
-    def picture(x, y, w, h):
+    def picture(self, x, y, w, h):
         x, y, w, h = map(int, (x, y, w, h))   # 有小數或負數，PowerPoint 就打不開整份檔案
         pad = min(137160, min(w, h) // 4)
-        k = min((w - 2 * pad) / img[0], (h - 2 * pad) / img[1])
-        cx, cy = int(img[0] * k), int(img[1] * k)
-        bind()
-        surface(x, y, w, h)
-        boxes.append({"kind": "image", "rect": (x + (w - cx) // 2, y + (h - cy) // 2, cx, cy), "group": group})
-        bind(False)
+        k = min((w - 2 * pad) / self.img[0], (h - 2 * pad) / self.img[1])
+        cx, cy = int(self.img[0] * k), int(self.img[1] * k)
+        self.bind()
+        self.surface(x, y, w, h)
+        self.boxes.append({"kind": "image", "rect": (x + (w - cx) // 2, y + (h - cy) // 2, cx, cy), "group": self.group})
+        self.bind(False)
 
-    def cover():
+    def cover(self):
         """封面右邊的圖，四種。"""
         x0, wide = _W - 4389120, 4389120
-        if look % 4 == 0:
-            boxes.append({"kind": "art", "rect": (_W - _M - 3330000, 723900, 3330000, 5411250)})
-        elif look % 4 == 1:   # 六條從上面垂下來的顏色
+        if self.look % 4 == 0:
+            self.boxes.append({"kind": "art", "rect": (_W - _M - 3330000, 723900, 3330000, 5411250)})
+        elif self.look % 4 == 1:   # 六條從上面垂下來的顏色
             for i, high in enumerate((4206240, 5577840, 3291840, 4937760, 2468880, 3931920)):
-                shape("rect", _SIX[(i + look) % 6], x0 + i * wide // 6, 0, wide // 6, high)
-        elif look % 4 == 2:   # 六個大圓點
+                self.shape("rect", _SIX[(i + self.look) % 6], x0 + i * wide // 6, 0, wide // 6, high)
+        elif self.look % 4 == 2:   # 六個大圓點
             for i in range(6):
-                shape("ellipse", _SIX[(i + look) % 6], x0 + i % 2 * 1965960, 822960 + i // 2 * 1783080, 1645920, 1645920)
+                self.shape("ellipse", _SIX[(i + self.look) % 6], x0 + i % 2 * 1965960, 822960 + i // 2 * 1783080, 1645920, 1645920)
         else:   # 六層往右下推的色塊
             for i in range(6):
-                shape("rect", _SIX[(i + look) % 6], x0 + i * wide // 6, i * _H // 6, wide - i * wide // 6, _H // 6)
+                self.shape("rect", _SIX[(i + self.look) % 6], x0 + i * wide // 6, i * _H // 6, wide - i * wide // 6, _H // 6)
 
-    def table(x0, y0, w0, h):
-        rows = _cells(page["points"])
+    def table(self, x0, y0, w0, h):
+        rows = _cells(self.page["points"])
         word = [max((_lines_em(p) for r in rows for p in re.findall(r"[!-~]+", r[k])), default=0) for k in range(len(rows[0]))]   # 每一欄最長的英文單字
         long = [max(6, word[k] + 2.5 if word[k] <= 14 else 0, min(26, max(sum(2 if ord(c) > 255 else 1.1 for c in r[k]) / 2 for r in rows))) + 2.5 for k in range(len(rows[0]))]   # 多留一點：剛剛好的話，有一格會多換一行，那一列就比別列高
         cols = [int(w0 * x / sum(long)) for x in long]
         for size, even in [*((s, True) for s in range(20, 15, -1)), *((s, False) for s in range(20, 11, -1))]:   # 先找每一列能一樣高的字級，字小一點也沒關係；找不到才讓列高不同
-            highs = [max(tall(c, w - 228600, size) for c, w in zip(r, cols)) + 164592 for r in rows]
+            highs = [max(self.tall(c, w - 228600, size) for c, w in zip(r, cols)) + 164592 for r in rows]
             if (max(highs) * len(rows) if even else sum(highs)) <= h and (size == 12 or all(m > 14 or m * 1.08 * size * 12700 <= w - 228600 for m, w in zip(word, cols))):
                 break
         else:
-            nonlocal over
-            over = True
+            self.over = True
         if max(highs) * len(rows) <= h:   # 放得下就每列一樣高
             highs = [min(max(highs) + 182880, h // len(rows))] * len(rows)
-        boxes.append({"kind": "table", "rect": (x0, y0 + max(0, h - sum(highs)) // 3, sum(cols), sum(highs)), "rows": rows, "cols": cols, "highs": highs, "size": size, "fill": hue(0)})
+        self.boxes.append({"kind": "table", "rect": (x0, y0 + max(0, h - sum(highs)) // 3, sum(cols), sum(highs)), "rows": rows, "cols": cols, "highs": highs, "size": size, "fill": self.hue(0)})
 
-    def pie(x0, y0, w0, h):
+    def pie(self, x0, y0, w0, h):
         k = w0 / _FULL   # 間距照寬度縮小
-        rows, d, at = _values(page["points"]), min(h, 4114800, int(w0 * 0.42)), 270.0
+        rows, d, at = _values(self.page["points"]), min(h, 4114800, int(w0 * 0.42)), 270.0
         total, x, y = sum(v for _, _, v in rows), x0 + int(320040 * k), y0 + (h - d) // 2
-        bind()
+        self.bind()
         for i, (_, _, v) in enumerate(rows):
             if v:
-                shape("pie", _CHART[i], x, y, d, d, 25400, arc=(at % 360, 360 * v / total))
+                self.shape("pie", _CHART[i], x, y, d, d, 25400, arc=(at % 360, 360 * v / total))
             at += 360 * v / total
-        shape("ellipse", "bg", x + d * 0.29, y + d * 0.29, d * 0.42, d * 0.42)
+        self.shape("ellipse", "bg", x + d * 0.29, y + d * 0.29, d * 0.42, d * 0.42)
         name, value, _ = max(rows, key=lambda r: r[2])
-        text("text", x + d * 0.31, y + d * 0.37, d * 0.38, d * 0.14, [(value, False)], 32, 12, "ctr", ink="head", bold=True, align="ctr")
-        text("text", x + d * 0.31, y + d * 0.52, d * 0.38, d * 0.1, [(name, False)], 16, 8, "ctr", ink="soft", align="ctr")
-        bind(False)
+        self.text("text", x + d * 0.31, y + d * 0.37, d * 0.38, d * 0.14, [(value, False)], 32, 12, "ctr", ink="head", bold=True, align="ctr")
+        self.text("text", x + d * 0.31, y + d * 0.52, d * 0.38, d * 0.1, [(name, False)], 16, 8, "ctr", ink="soft", align="ctr")
+        self.bind(False)
         left, tail = x + d + int(594360 * k), int(1645920 * k)
         wide, step = x0 + w0 - left, min(822960, h // len(rows))
         room = wide - tail - int(640080 * k)
-        ls = same([(t, room, step - 91440) for t, _, _ in rows] + [(v, tail, step - 91440) for _, v, _ in rows], 24, 12)
+        ls = self.same([(t, room, step - 91440) for t, _, _ in rows] + [(v, tail, step - 91440) for _, v, _ in rows], 24, 12)
         for i, (t, v, _) in enumerate(rows):
             top = y0 + (h - step * len(rows)) // 2 + i * step
-            shape("roundRect", _CHART[i], left, top + (step - 228600) // 2, 228600, 228600)
-            text("text", left + 411480, top, room, step, [(t, False)], 0, 12, "ctr", ls)
-            text("text", left + wide - tail, top, tail, step, [(v, False)], 0, 12, "ctr", ls, bold=True, align="r")
+            self.shape("roundRect", _CHART[i], left, top + (step - 228600) // 2, 228600, 228600)
+            self.text("text", left + 411480, top, room, step, [(t, False)], 0, 12, "ctr", ls)
+            self.text("text", left + wide - tail, top, tail, step, [(v, False)], 0, 12, "ctr", ls, bold=True, align="r")
             if i:
-                shape("rect", "line", left, top, wide, 12700)
+                self.shape("rect", "line", left, top, wide, 12700)
 
-    def bars(x0, y0, w0, h):
-        rows, k = _values(page["points"]), w0 / _FULL
+    def bars(self, x0, y0, w0, h):
+        rows, k = _values(self.page["points"]), w0 / _FULL
         most, step, name, tail = max(v for _, _, v in rows), min(868680, h // len(rows)), int(2743200 * k), max(int(1737360 * k), min(1280160, w0 // 4))
         y0, long = y0 + (h - step * len(rows)) // 3, w0 - name - tail - 182880
-        ls, vs = same([(t, name - 182880, step - 91440) for t, _, _ in rows], 20, 12), same([(d, tail - 137160, min(step - 91440, 353060)) for _, d, _ in rows], 22, 12)   # 高度只給一行：數字和單位不要拆開
+        ls, vs = self.same([(t, name - 182880, step - 91440) for t, _, _ in rows], 20, 12), self.same([(d, tail - 137160, min(step - 91440, 353060)) for _, d, _ in rows], 22, 12)   # 高度只給一行：數字和單位不要拆開
         for i, (t, d, v) in enumerate(rows):
             y, wide = y0 + i * step, max(27432, int(long * v / most))
-            text("text", x0, y, name - 182880, step - 91440, [(t, False)], 0, 12, "ctr", ls)
-            shape("rect", "card", x0 + name, y + step * 0.2, long, step * 0.48)
-            shape("rect", _CHART[i], x0 + name, y + step * 0.2, wide, step * 0.48)
-            text("text", x0 + name + long + 182880, y, tail - 137160, step - 91440, [(d, False)], 0, 12, "ctr", vs, ink="head", bold=True)
+            self.text("text", x0, y, name - 182880, step - 91440, [(t, False)], 0, 12, "ctr", ls)
+            self.shape("rect", "card", x0 + name, y + step * 0.2, long, step * 0.48)
+            self.shape("rect", _CHART[i], x0 + name, y + step * 0.2, wide, step * 0.48)
+            self.text("text", x0 + name + long + 182880, y, tail - 137160, step - 91440, [(d, False)], 0, 12, "ctr", vs, ink="head", bold=True)
 
-    def designed():
+    def designed(self):
         """AI 設計的整頁：位置是整張投影片的百分比。App 只管風格：顏色、圓角、字色、同樣用途的字一樣大。"""
         colors = ("card", *(f"card{i}" for i in range(6)), "accent", *_SIX)
         place = lambda e: (int(e["x"] * _W / 100), int(e["y"] * _H / 100), int(e["w"] * _W / 100), int(e["h"] * _H / 100))
-        flat = [e for e in layout if _plain(e)]
+        flat = [e for e in self.layout if _plain(e)]
         for e in flat:   # 底下的色塊先畫：不會蓋到字
-            shape(e["shape"], colors[e["fill"]], *place(e))
+            self.shape(e["shape"], colors[e["fill"]], *place(e))
 
         def words(e):
             """→ (要寫的字, 接在下面的說明, 用途)"""
             if e.get("title"):
-                return page["title"], "", "title"
+                return self.page["title"], "", "title"
             if e.get("lead"):   # 顏色固定：每一頁都一樣才像同一份
-                return page.get("lead", ""), "", "lead"
+                return self.page.get("lead", ""), "", "lead"
             if not e.get("point"):
                 return e["text"], "", "text"
-            t, d = heads[e["point"] - 1]
+            t, d = self.heads[e["point"] - 1]
             return (t, "", "head") if e.get("part") == "head" else (d or t, "", "body") if e.get("part") == "body" else (t, d, "both" if d else "head")
 
         def inner(e):
@@ -701,33 +841,32 @@ def _slide(page, layout, img, icons=(), seed=0, look=0, kind=0):
         def under(e):
             """這個框的字是放在哪個底色上。"""
             return e["fill"] if e["fill"] is not None else next((s["fill"] for s in reversed(flat) if s["x"] <= e["x"] + e["w"] / 2 <= s["x"] + s["w"] and s["y"] <= e["y"] + e["h"] / 2 <= s["y"] + s["h"]), 0)
-        fits, todo = {}, [(e, *words(e)) for e in layout if not _plain(e) and not e.get("image") and not e.get("chart") and not e.get("icon")]
+        fits, todo = {}, [(e, *words(e)) for e in self.layout if not _plain(e) and not e.get("image") and not e.get("chart") and not e.get("icon")]
         for e, t, d, use in todo:
-            nonlocal over
             (_, _, w, h), big = inner(e), e["size"] or {"title": 32, "lead": 18, "head": 22, "both": 22, "text": 18, "body": 16}[use]
             small = {"title": 20, "head": 14, "both": 14}.get(use, 12)
             both = [(s, False) for s in t.split("\n") if s.strip()]
             most = max(big, {"lead": 18, "head": 24, "both": 24, "body": 18}.get(use, big))   # 框裡還有空間就放大到好讀，但短標題不能因此多一行
-            got = next((a for a in range(most, small - 1, -1) if _tall(both, w, a) + tall(d, w, max(12, a * 3 // 4)) <= h and (a <= big or use == "body" or _lines(t, w * 0.95 / 12700 / a) == 1)), None)
-            over |= got is None
+            got = next((a for a in range(most, small - 1, -1) if _tall(both, w, a) + self.tall(d, w, max(12, a * 3 // 4)) <= h and (a <= big or use == "body" or _lines(t, w * 0.95 / 12700 / a) == 1)), None)
+            self.over |= got is None
             fits[use, big] = min(fits.get((use, big), 99), got or small)
-        for e in layout:
+        for e in self.layout:
             if e.get("image"):
-                if img:
-                    picture(*place(e))
+                if self.img:
+                    self.picture(*place(e))
             elif e.get("chart"):
-                {"table": table, "pie": pie, "bars": bars}[e["chart"]](*place(e))
+                {"table": self.table, "pie": self.pie, "bars": self.bars}[e["chart"]](*place(e))
             elif e.get("icon"):
                 x, y, w, h = place(e)
                 d = min(w, h)
                 x, y, k = x + (w - d) // 2, y + (h - d) // 2, 1
                 if e["fill"] is not None:
-                    bind()
-                    shape(e["shape"] if e["shape"] != "rect" else "ellipse", colors[e["fill"]], x, y, d, d)
+                    self.bind()
+                    self.shape(e["shape"] if e["shape"] != "rect" else "ellipse", colors[e["fill"]], x, y, d, d)
                     k = 0.5
                 on = under(e)
-                shape(ICONS[e["icon"]], "onaccent" if on == 7 else "by" + colors[on] if on > 7 else "accent" if e.get("color") == "accent" else "text", x + d * (1 - k) / 2, y + d * (1 - k) / 2, d * k, d * k)
-                bind(False)
+                self.shape(ICONS[e["icon"]], "onaccent" if on == 7 else "by" + colors[on] if on > 7 else "accent" if e.get("color") == "accent" else "text", x + d * (1 - k) / 2, y + d * (1 - k) / 2, d * k, d * k)
+                self.bind(False)
         for e, t, d, use in todo:
             size = fits[use, e["size"] or {"title": 32, "lead": 18, "head": 22, "both": 22, "text": 18, "body": 16}[use]]
             x, y, w, h = inner(e)
@@ -736,136 +875,27 @@ def _slide(page, layout, img, icons=(), seed=0, look=0, kind=0):
             more = {"align": {"left": "l", "center": "ctr", "right": "r"}[e.get("align") or ("center" if e["fill"] is not None and use != "both" else "left")]}
             anchor = {"top": "t", "middle": "ctr", "bottom": "b"}[e.get("valign") or ("top" if use in ("body", "both") and e["fill"] is None else "middle")]
             if e["fill"] is not None:
-                bind()
-                shape(e["shape"], colors[e["fill"]], *place(e))
+                self.bind()
+                self.shape(e["shape"], colors[e["fill"]], *place(e))
             if d:
                 small = max(12, size * 3 // 4)
-                a, b = tall(t, w, size), tall(d, w, small)
+                a, b = self.tall(t, w, size), self.tall(d, w, small)
                 y += {"t": 0, "ctr": max(0, h - a - b) // 2, "b": max(0, h - a - b)}[anchor]
-                text("text", x, y, w, a, [(t, False)], 0, 14, size=size, bold=True, **ink, **more)
-                text("text", x, y + a, w, b, [(d, False)], 0, 12, size=small, **{**({"ink": "soft"} if on < 7 else ink), **more})
+                self.text("text", x, y, w, a, [(t, False)], 0, 14, size=size, bold=True, **ink, **more)
+                self.text("text", x, y + a, w, b, [(d, False)], 0, 12, size=small, **{**({"ink": "soft"} if on < 7 else ink), **more})
             else:
-                text("title" if use == "title" else "text", x, y, w, h, [(s, False) for s in t.split("\n") if s.strip()], 0, 12, anchor, size, bold=e["bold"] or use == "head", **ink, **more)
-            bind(False)
+                self.text("title" if use == "title" else "text", x, y, w, h, [(s, False) for s in t.split("\n") if s.strip()], 0, 12, anchor, size, bold=e["bold"] or use == "head", **ink, **more)
+            self.bind(False)
 
-    title = [(page["title"], False)]
-    points = [(s, True) for s in page.get("points", [])]
-    heads, lead = [_split(s) for s in page.get("points", [])], page.get("lead", "")
-    # text 是 Word 用的完整段落，投影片只放重點；沒有重點才用它
-    lines = [] if points else [(s.strip(), False) for s in page.get("text", "").split("\n") if s.strip()]
-    body = lines + points
-    for i, c in enumerate(_SIX):
-        shape("rect", c, i * _W // 6, _H - 64008, _W // 6, 64008, strip=True)
-    if own(layout):
-        designed()
-        return boxes, over
-    if layout in ("cover", "section"):
-        if layout == "cover":
-            cover()
-            wide = _W - 4389120 - _M - 365760
-        else:
-            wide = 8229600
-            for i, c in enumerate(_SIX):
-                shape("rect", _SIX[(i + seed) % 6], _W - 2286000 + i * 381000, 0, 381000, _H - (0, 1828800, 640080, 2743200, 1188720, 320040)[(i + seed) % 6])
-        text("title", _M, 1371600, wide, 2286000, title, 50, 24, "b")
-        shape("rect", "accent", _M, 3840480, 914400, 54864)
-        body = ([(lead, False)] if lead else []) + body
-        if body:
-            text("text", _M, 4114800, wide, _BOTTOM - 4114800, body, 24, 14, ink="soft")
-        return boxes, over
-    shape("rect", "accent", _M, 475488, 64008, 685800)
-    text("title", _M + 201168, 420624, _FULL - 201168, 795528, title, 34, 20, "ctr")
-    if lead:
-        text("text", _M + 201168, 1261872, _FULL - 201168, 384048, [(lead, False)], 18, 12, "ctr", ink="soft")
-    h, n = _BOTTOM - _TOP, len(points)
-    if layout == "image_full" and img:
-        end = _BOTTOM - 868680 if body else _BOTTOM
-        picture(_M, _TOP, _FULL, end - _TOP)
-        if body:
-            text("text", _M, end + 137160, _FULL, _BOTTOM - end - 137160, body, 20, 14)
-    elif isinstance(layout, list):   # AI 自己擺的：位置是標題下方這塊區域的百分比
-        for e in layout:
-            x, y, w, hh = _M + e["x"] * _FULL / 100, _TOP + e["y"] * h / 100, e["w"] * _FULL / 100, e["h"] * h / 100
-            if e.get("image"):
-                if img:
-                    picture(x, y, w, hh)
-                continue
-            if e["fill"] is not None:
-                shape(e["shape"], ("card", *(f"card{i}" for i in range(6)), "accent")[e["fill"]], x, y, w, hh)
-            if e["text"]:
-                pad = min(91440, w * 0.05) if e["fill"] is not None else 0
-                text("text", x + pad, y, w - 2 * pad, hh, [(s, False) for s in e["text"].split("\n") if s.strip()], e["size"], 12, "ctr",
-                     **({"ink": "head", "bold": True} if e["bold"] else {}), align="ctr" if e["fill"] is not None else "l")
-    elif layout == "table" and _cells(page["points"]):
-        table(_M, _TOP, _FULL, h)
-    elif layout == "timeline" and all(d for _, d in heads) and n > 1:
-        w, pad = (_FULL - _GAP * (n - 1)) // n, 182880
-        hs, ds = sizes(lambda a, b: all(tall(t, w, a) <= 548640 and tall(d, w - 2 * pad, b) <= h - 1554480 for t, d in heads), 28)
-        high = max(1371600, max(tall(d, w - 2 * pad, ds) for _, d in heads) + 2 * pad)
-        y0 = _TOP + max(0, h - high - 1143000) // 3
-        shape("rect", "line", _M, y0 + 749808, _FULL, 25400)
-        for i, (t, d) in enumerate(heads):
-            x = _M + i * (w + _GAP)
-            text("text", x, y0, w, 548640, [(t, False)], 0, 14, "b", hs, ink="head", bold=True)
-            shape("ellipse", hue(i), x, y0 + 653796, 217424, 217424)
-            bind()
-            surface(x, y0 + 1051560, w, high)
-            text("text", x + pad, y0 + 1051560 + pad, w - 2 * pad, high - 2 * pad, [(d, False)], 0, 12, size=ds)
-            bind(False)
-    elif layout == "pie" and _values(page["points"]):
-        pie(_M, _TOP, _FULL, h)
-    elif layout == "cards" and kind and n > 1 and all(d for _, d in heads):
-        kind = 1 if n > 4 and kind == 3 or n > 5 else 3 if n == 2 and kind == 2 else kind   # 五、六個重點並排太窄；兩個重點是對照，不能一大一小
-        (ribbons, focus, columns)[kind - 1]()
-        if over:   # 這種畫法放不下：用原本的卡片
-            return _slide(page, layout, img, icons, seed, look)
-    elif layout in ("cards", "steps", "timeline") and points:
-        grid(numbered=layout == "steps")
-    elif layout == "numbers" and points:
-        w = (_FULL - _GAP * (n - 1)) // n
-        tw, high = w - 457200, 3200400
-        hs, ds = same([(t, tw, 1097280) for t, _ in heads], 60, 24), same([(d, tw, 1463040) for _, d in heads], 20, 12)
-        for i, (t, d) in enumerate(heads):
-            x, y = _M + i * (w + _GAP), _TOP + (h - high) // 3
-            bind()
-            surface(x, y, w, high)
-            shape("rect", hue(i), x + 228600, y + 228600, 457200, 64008)
-            text("text", x + 228600, y + 365760, tw, 1097280, [(t, False)], 0, 24, "ctr", hs, ink="head", bold=True)
-            text("text", x + 228600, y + 1554480, tw, 1463040, [(d, False)], 0, 12, size=ds, ink="soft")
-        bind(False)
-    elif layout == "bars" and _values(page["points"]):
-        bars(_M, _TOP, _FULL, h)
-    elif layout in _IMAGE_LAYOUTS and img:
-        left, wide = layout == "image_left", _FULL - _PIC - _GAP
-        picture(_M if left else _W - _M - _PIC, _TOP, _PIC, h)
-        x = _W - _M - wide if left else _M
-        if points:
-            rows_of(0, x, wide)
-        elif body:
-            text("text", x, _TOP, wide, h, body, 28, 14)
-    elif layout == "statement" and body:
-        high = 1920240 if n > 1 else h * 2 // 3
-        bind()
-        surface(_M, _TOP, _FULL, high, f"card{seed % 6}")
-        shape("rect", "accent", _M + 320040, _TOP + 320040, 64008, high - 640080)
-        text("text", _M + 594360, _TOP + 137160, _FULL - 914400, high - 274320, [((points or body)[0][0], False)], 44, 20, "ctr", bold=True)
-        bind(False)
-        if n > 1:
-            grid(1, _TOP + high + _GAP, h - high - _GAP)
-        elif len(body) > 1:
-            text("text", _M, _TOP + high + _GAP, _FULL, h - high - _GAP, body[1:], 22, 14)
-    elif layout == "two_column" and n > 1:
-        half, w = (n + 1) // 2, (_FULL - 457200) // 2
-        size = min(_fit(points[a:b], w, h, 24, 12) or 0 for a, b in ((0, half), (half, n)))
-        over |= not size
-        for x, some in ((_M, points[:half]), (_M + w + 457200, points[half:])):
-            text("text", x, _TOP, w, h, some, 0, 12, size=size or 12, lead=True)
-        shape("rect", "line", _M + w + 228600, _TOP, 12700, h)
-    elif points and n < 7:
-        rows_of(0, _M, _FULL)
-    elif body:
-        text("text", _M, _TOP, _FULL, h, body, 28, 14, lead=True)
-    return boxes, over
+
+def _slide(page, layout, img, icons=(), seed=0, look=0, kind=0):
+    """→ (boxes, 放不下嗎)。check() 和 pptx() 共用，判斷才會一致。seed：第幾頁，只影響顏色的順序。
+    look：這份簡報用哪一套封面。kind：卡片的畫法。"""
+    s = _Slide(page, layout, img, icons, seed, look, kind)
+    s.draw()
+    if s.over and kind and layout == "cards":   # 這種畫法放不下：用原本的卡片
+        return _slide(page, layout, img, icons, seed, look)
+    return s.boxes, s.over
 
 
 def _plain(e):

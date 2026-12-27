@@ -136,7 +136,7 @@ assert list(a["left"]) == ["gpt"] and not any(m["agent"] == "gpt" and m["kind"] 
 # 13 三個 AI、審查的一個到上限：只讓它退出，其他人把這一輪做完；它的意見照樣要修
 left.update(gpt=90, gemini=90, grok=90); cost = {"gpt": 0, "gemini": 5, "grok": 0}; p.call = lambda ai, *a, **k: spend(ai, *a, **k); three = [{"ai": a, "cap_pct": 50} for a in ("gpt", "gemini", "grok")]
 rsi.start = lambda u, a, n, f, o: real_start(u, three, n, f, {**o, "code_caps": {"gpt": {"pct": 20}, "gemini": {"pct": 4}, "grok": {"pct": 20}}}); cfg = storage.load_config(); cfg["review_rounds"] = 2; storage.save_config(cfg)
-s = go(1, [("b.py", "NOPE = 5"), ("b.py", "v = 88")]); a = storage.load_debate("local", s["log"][0]["sid"]); assert s["log"][0]["ok"] and list(a["left"]) == ["gemini"] and [m["agent"] for m in a["messages"] if m["kind"] == "review"] == ["gemini", "grok", "grok"], (s, [(m["agent"], m["kind"]) for m in a["messages"]])
+s = go(1, [("b.py", "NOPE = 5"), ("b.py", "v = 88")]); a = storage.load_debate("local", s["log"][0]["sid"]); assert s["log"][0]["ok"] and list(a["left"]) == ["gemini"] and sorted(m["agent"] for m in a["messages"] if m["kind"] == "review") == ["gemini", "grok", "grok"], (s, [(m["agent"], m["kind"]) for m in a["messages"]])
 assert any("不再參加這次的寫程式" in m["body"] for m in a["messages"]); p.call = real_call; print("PASS exhausted reviewer leaves, round goes on")
 # 14 做到一半的、作廢的，連同審查意見記下來，下次接著做
 rsi.start = real_start; cfg["review_rounds"] = 1; storage.save_config(cfg); s = go(1, [("a.py", "NOPE = 2")]); assert "審查意見：不行" in rsi.S["past"][-1]; go(1, []); assert any("審查意見：不行" in x[1] for x in log if x[0] == "debate"); print("PASS review notes carried over")
