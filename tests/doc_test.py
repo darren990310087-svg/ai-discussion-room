@@ -24,7 +24,7 @@ def fake(ai, system, prompt, cfg, **kw):
                "image": "圖片說明\n<<<FILE 圖1.svg>>>\n<svg onload='x'><text x='1'>步驟一</text><script>1</script></svg>\n<<<END>>",
                "review": J("可以", {"approve": True, "issues": []}), "talk": J("x", {"stance": "agree", "proposal": "答案"})}[t]
     return {"text": out, "in": mode.get("in", 100), "out": 50, "cost": 0}
-providers.call = fake
+providers.call = fake; engine.Session.plan_data = lambda *a: False   # 要不要先查資料另外測（docdata_test）
 
 def wait(sid):
     while sid in engine._running or sid in engine._settling: time.sleep(0.02)

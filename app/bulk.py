@@ -392,9 +392,24 @@ def amount(t):
     return got, not (main[:m.start()] + main[m.end():]).strip(" .。") and not more
 
 
+def _month(t):
+    """只寫年月的 → (西元年, 月)；「2026年11月底」「民國115年11月」「2026-11」是同一個月。寫到不同的月、有寫別的字就是 None。"""
+    got = {(int(y) + (1911 if int(y) < 1000 else 0), int(m)) for y, m in re.findall(r"(\d{2,4}) ?年 ?(\d{1,2}) ?月", str(t or ""))}
+    if m := re.fullmatch(r"\s*(\d{4})[-/](0?[1-9]|1[0-2])\s*", str(t or "")):
+        return int(m[1]), int(m[2])
+    rest = re.sub(r"民國|民国|西元|公元|\d{2,4} ?年 ?\d{1,2} ?月[底份]?|[\s/／、()（）]", "", str(t or ""))
+    return got.pop() if len(got) == 1 and not rest else None
+
+
+def _rounded(n, m):
+    """「271.8」是「271.7997」四捨五入。至少四位數字、有小數才算，免得 2 和 2.4 被當成一樣。"""
+    x, y = sorted((n, m), key=lambda t: len(t.partition(".")[2]))
+    return len(x) > 4 and x.count(".") == y.count(".") == 1 and x == f"{float(y):.{len(x.partition('.')[2])}f}"
+
+
 def _equal(a, b):
     """數字一樣、單位沒有衝突。"""
-    return any(n == m and (u == v or None in (u, v) and not {u, v} & _SCALE) for n, u in a[0] for m, v in b[0])
+    return any((n == m or _rounded(n, m)) and (u == v or None in (u, v) and not {u, v} & _SCALE) for n, u in a[0] for m, v in b[0])
 
 
 def same(a, b):
@@ -402,7 +417,7 @@ def same(a, b):
     x, y = key(a), key(b)
     if not x or not y:
         return False
-    if x == y:
+    if x == y or _month(a) and _month(a) == _month(b):
         return True
     p, q = amount(a), amount(b)
     if p and q and (p[1] or q[1]):   # 「51118」和「51,118 公里」、「2」和「two small moons」：一邊只有數字，就只比數字
@@ -428,7 +443,7 @@ def _other_words(a, b):
 def clash(a, b):
     """兩個說法是不是互相矛盾。短的（數字、類型）不一樣就是；長的說明本來就各寫各的，同一句話裡數字不同才是。"""
     p, q = amount(a), amount(b)
-    if p and q and _equal(p, q) or any(x and not y and len(key(t)) >= 12 and not re.search(r"\d", t) for x, y, t in ((p, q, b), (q, p, a))):
+    if _month(a) and _month(a) == _month(b) or p and q and _equal(p, q) or any(x and not y and len(key(t)) >= 12 and not re.search(r"\d", t) for x, y, t in ((p, q, b), (q, p, a))):
         return False   # 數字一樣只是說法不同；一邊是數字、一邊是沒寫數字的說明，沒有得比
     if _other_words(a, b) and not (p and q):   # 「Sniper Rifle」和「狙擊槍」：語言不同，App 比不出來，不能當成矛盾
         return False
@@ -609,15 +624,18 @@ def grade(st):
     cells = {(n, f): _sides([[_spell(st, f, v), u, k] for v, u, k in ev], functools.partial(far, f)) for n in st["names"] for f, ev in (st["rows"].get(n) or {}).items() if f in st["fields"] and f not in st.get("pick", ())}
     start = {s: WEIGHT[k] / (1 + WEIGHT[k]) for sides in cells.values() for g in sides for s, k in g[1].items() if k in SEEN}
     seen = lambda g: [s for s, k in g[1].items() if k in SEEN]
-    many = [(f, sides, [not thin(f, g[0]) and (len(seen(g)) > 1 or any(h is not g and seen(h) and clash(g[0], h[0]) for h in sides)) for g in sides]) for (_, f), sides in cells.items() if sum(len(seen(g)) for g in sides) > 1]
-    many = [x for x in many if any(x[2])]   # 第三個：這個說法真的有別的來源可以比；各寫各的不算比對過
+    many = [(f, sides, [not thin(f, g[0]) and (len(seen(g)) > 1 or any(set(seen(h)) - set(seen(g)) and clash(g[0], h[0]) for h in sides)) for g in sides]) for (_, f), sides in cells.items() if sum(len(seen(g)) for g in sides) > 1]
+    many = [x for x in many if any(x[2])]   # 第三個：這個說法真的有別的來源可以比；各寫各的不算比對過，同一個網站前後寫的不同（新舊兩年的人口）也不算
     trust, met = {f: start for f in st["fields"]}, {}
     for _ in range(5):   # 來源可靠度和說法可信度互相影響，算幾次就穩定
         got = {f: {s: [] for s in start} for f in st["fields"]}
         for f, sides, ok in many:
+            best = {}
             for g, p, can in zip(sides, _odds(sides, trust[f]), ok):
                 for s in seen(g) if can else []:
-                    got[f][s].append(p)
+                    best[s] = max(p, best.get(s, 0))   # 同一頁有新舊兩種數字：有一個跟別人一致就算對，不能因為也列了舊的就扣
+            for s, p in best.items():
+                got[f][s].append(p)
         mean = lambda first, x: (first * PRIOR + sum(x)) / (PRIOR + len(x))
         site = {s: mean(start[s], [p for d in got.values() for p in d[s]]) for s in start}
         trust = {f: {s: mean(site[s], x) for s, x in d.items()} for f, d in got.items()}
@@ -626,14 +644,18 @@ def grade(st):
     for (n, f), sides in cells.items():
         ranked = sorted(zip(_odds(sides, trust[f]), sides), key=lambda x: (far(f, x[1][0]), -x[0]))
         out.setdefault(n, {})[f] = [(g[0], min(int(100 * p + .5), HINT - 1 if far(f, g[0]) else PASS - 1 if new(f, g) else 100), g[2], len(g[1])) for p, g in ranked]
+        top = ranked[0][1]
+        if out[n][f][0][1] < HINT and seen(top) and not far(f, top[0]):   # App 親眼看到的，不能因為「AI 說有、打開那一頁卻沒有」的說法就留空
+            rest = [g for g in sides if g is top or set(g[1].values()) != {"weak"}]
+            if len(rest) < len(sides) and 100 * _odds([top, *(g for g in rest if g is not top)], trust[f])[0] >= HINT:
+                out[n][f][0] = out[n][f][0][0], HINT, *out[n][f][0][2:]
         if (c := _chosen(st, n, f)) and c["sure"] and out[n][f][0][1] < PASS:   # 沒有一個夠可信：用 AI 判斷比較合理的，但還是「待確認」
             out[n][f].sort(key=lambda x: x[0] not in c["use"])
             if out[n][f][0][0] in c["use"]:
                 out[n][f][0] = out[n][f][0][0], HINT, *out[n][f][0][2:]
-        for g, can in zip(sides, compared.get(id(sides), ())):
-            for s in seen(g) if can else []:
-                a, b = met.get(s, (0, 0))
-                met[s] = a + 1, b + (g is ranked[0][1])
+        for s in {s for g, can in zip(sides, compared.get(id(sides), ())) if can for s in seen(g)}:
+            a, b = met.get(s, (0, 0))
+            met[s] = a + 1, b + (s in seen(ranked[0][1]))
     for n in st["names"]:
         for f in st.get("pick", ()):
             if got := _popular(st, n, f):

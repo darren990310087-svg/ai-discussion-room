@@ -2856,7 +2856,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         fixes, asked = sum(m["kind"] == "feedback" for m in self.data["messages"]), c.get("data_for") == len(said)   # 舊紀錄接著做：照原本的繼續查
         if c.get("data_for") != len(said):
             tables, texts = ([], {}) if doc else self.given()   # 做文件時，附加檔由寫的人直接看
-            if any(len(r) >= 20 for _, _, r in tables) or NEED_DATA.search("\n".join([self.data["topic"], self.data["final"]["text"], *self.old_talks(), *said])):
+            if doc or any(len(r) >= 20 for _, _, r in tables) or NEED_DATA.search("\n".join([self.data["topic"], self.data["final"]["text"], *self.old_talks(), *said])):
                 try:
                     asked = self.plan_data(tables, texts, said)
                 except providers.SlowError as e:   # 只是判斷要不要先準備資料，太慢就先寫程式
@@ -2945,11 +2945,11 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         have, doc = c.get("data") or [], c.get("doc")
         few = doc and "xlsx" not in doc["kinds"]   # 簡報和 Word 放不下幾百筆
         need = ("只有成品要放「很多筆同類的真實資料」（例如圖鑑、清單、商品、規格，10 筆以上）才需要準備。一般的程式、修改、介紹頁不需要：sets 給空陣列。" if not doc else
-                "這次的成品是" + "、".join({"pptx": "簡報", "docx": "Word", "xlsx": "Excel"}[k] for k in doc["kinds"]) + "。只有內容要靠真實資料比較、排行或推薦（哪個比較好、多少人用哪一種、規格和數據），而且上面還沒有查清楚的，才需要準備，幾筆也可以。一般的介紹、報告、教學、心得，或使用者自己的事，不需要：sets 給空陣列。from 只能寫 web。"
+                "這次的成品是" + "、".join({"pptx": "簡報", "docx": "Word", "xlsx": "Excel"}[k] for k in doc["kinds"]) + "。只有內容要靠真實資料比較、排行或推薦（哪個比較好、多少人用哪一種、規格、價格、最新的數字），而且上面還沒有查清楚的，才需要準備，幾筆也可以。一般的介紹、報告、教學、心得，或使用者自己的事，不需要：sets 給空陣列。from 只能寫 web。"
                 + (f"放不下太多筆：每一組的 names 一定要列（這一條優先於下面 names 的說明），只列上面講到的和最重要的，最多 {DOC_ROWS} 個。" if few else ""))
         files = "\n".join([*(f"- 表格「{n}」：{len(r)} 列，欄位 {'、'.join(r[0])[:300]}" for n, _, r in tables), *(f"- 文字「{n}」：{len(t):,} 字" for n, t in texts.items())])
         told = "\n".join(f"- {q['q']}\n  使用者：{a}" for q, a in zip(self.data["questions"], self.data["answers"]) if a)
-        r = self.ccall(ai, f"你負責判斷做這{'份文件' if doc else '個程式'}之前要先準備哪些資料。使用繁體中文。", f"""# 使用者的問題
+        ask = f"""# 使用者的問題
 {self.data['topic'][:4000]}
 
 # 使用者回答過的（跟最終答案不同時，以使用者說的為準）
@@ -2978,23 +2978,28 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 只輸出 JSON：
 ```json
 {{"recheck": false, "search": true, "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]], "pick": [], "names": []}}]}}
-```""", model_override=model, max_tokens=2500, timeout=180, effort="low")
-        j = split_json(r["text"])[1]
-        if j.get("recheck") is True:   # 使用者要重新查證：不管 AI 怎麼分，附加檔都不能直接當資料
-            c["names_only"] = list({str(x.get("file") or "") for x in j.get("sets") if isinstance(x, dict)}) if isinstance(j.get("sets"), list) else []
-            for x in j.get("sets") if isinstance(j.get("sets"), list) else []:
-                if isinstance(x, dict):
-                    x["from"] = "web"
-        new = [x for x in bulk.clean_plan(j, {**{n: "table" for n, _, _ in tables}, **{n: "text" for n in texts}}) if x["name"] not in {y["name"] for y in have}]
-        like = {str(x.get("name")).lower(): x["names"].lower() for x in j.get("sets") if isinstance(x, dict) and isinstance(x.get("names"), str)} if isinstance(j.get("sets"), list) else {}
-        for x in new:   # 跟以前收集的那一組同樣的名稱：不用重新列、重新對照
-            old = next((y for y in [*have, *new] if y["name"] == like.get(x["name"]) and y["names"] and y["from"] == "web"), None)
-            if old and x["from"] == "web":
-                x.update(names=list(old["names"]), also={k: list(v) for k, v in (old.get("also") or {}).items()}, listed=True, fixed=True)
-        if few:   # 沒有列名稱的會把整個圖鑑都查一遍
-            new = [x for x in new if x["names"]]
-            for x in new:
-                x["names"] = x["names"][:DOC_ROWS]
+```"""
+        for more in ("", "\n\n你上一次列的資料，App 一組都沒收下：JSON 不完整、代號不對，或 names 沒有真的列出名稱（只能寫這次也有列的那一組的代號）。照規則重新列一次。"):
+            r = self.ccall(ai, f"你負責判斷做這{'份文件' if doc else '個程式'}之前要先準備哪些資料。使用繁體中文。", ask + more, model_override=model, max_tokens=2500, timeout=180, effort="low")
+            j = split_json(r["text"])[1]
+            if j.get("recheck") is True:   # 使用者要重新查證：不管 AI 怎麼分，附加檔都不能直接當資料
+                c["names_only"] = list({str(x.get("file") or "") for x in j.get("sets") if isinstance(x, dict)}) if isinstance(j.get("sets"), list) else []
+                for x in j.get("sets") if isinstance(j.get("sets"), list) else []:
+                    if isinstance(x, dict):
+                        x["from"] = "web"
+            new = [x for x in bulk.clean_plan(j, {**{n: "table" for n, _, _ in tables}, **{n: "text" for n in texts}}) if x["name"] not in {y["name"] for y in have}]
+            like = {str(x.get("name")).lower(): x["names"].lower() for x in j.get("sets") if isinstance(x, dict) and isinstance(x.get("names"), str)} if isinstance(j.get("sets"), list) else {}
+            for x in new:   # 跟以前收集的那一組同樣的名稱：不用重新列、重新對照
+                old = next((y for y in [*have, *new] if y["name"] == like.get(x["name"]) and y["names"] and y["from"] == "web"), None)
+                if old and x["from"] == "web":
+                    x.update(names=list(old["names"]), also={k: list(v) for k, v in (old.get("also") or {}).items()}, listed=True, fixed=True)
+            if few:   # 沒有列名稱的會把整個圖鑑都查一遍
+                new = [x for x in new if x["names"]]
+                for x in new:
+                    x["names"] = x["names"][:DOC_ROWS]
+            given = [x for x in j["sets"] if isinstance(x, dict) and str(x.get("name")).lower() not in {y["name"] for y in have}] if isinstance(j.get("sets"), list) else not j and '"sets"' in r["text"]
+            if new or not given:
+                break
         if not have and not doc:
             c["data_site"] = j.get("site") is not False
         c["data"] = [*have, *new][:bulk.MAX_SETS]
@@ -3002,6 +3007,8 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             c.pop("pages", None)   # 要找的東西多了：重新找網頁
         if j.get("recheck") is True and not c["data"]:
             self.add(agent="system", kind="note", body="⚠️ 你說資料要重新查證，但 App 沒有判斷出要查哪幾種，所以沒有先上網收集。可以按「停止」，在修正意見寫清楚要查什麼，例如：上網查所有武器的類型和效果。")
+        elif given and not new:
+            self.add(agent="system", kind="note", body=f"⚠️ AI 說要先查資料，但兩次都沒有列清楚要查什麼，所以沒有先查，{'文件' if doc else '程式'}裡的資料可能不夠。可以在修正意見寫清楚要查哪幾個、查什麼。")
         if new:
             self.add(agent="system", kind="note", body=f"📚 {'做文件' if doc else '寫程式'}之前，App 會先準備這些資料：\n" + "\n".join(
                 f"- {x['title']}：" + {"web": f"上網查，每一筆查 {len(x['fields'])} 個欄位" + (f"（「{x['file']}」只用來列名稱，內容全部重新查）" if x["file"] else ""), "text": f"從「{x['file']}」整理", "table": f"直接用「{x['file']}」全部的列"}[x["from"]] for x in new)
@@ -3020,6 +3027,11 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                     out.append(j or None)
                 except providers.SlowError:
                     out.append(None)
+                except providers.RefusedError:
+                    out.append(None)
+                    body = f"⚠️ {providers.AI[ai]['name']} 的安全檢查不肯回答其中一段資料，那一段沒有用到它的答案，其他的繼續查。"
+                    if not any(m["body"] == body for m in self.data["messages"]):
+                        self.add(agent="system", kind="note", body=body)
                 except Exception as e:
                     out.append(None)
                     if not (isinstance(e, providers.QuotaError) and ai != self.data["code"]["writer"] and ai in self.ais() and self.let_go(ai, e, 600)):
@@ -3050,6 +3062,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                     continue
                 if f in st.get("pick", ()):   # 一套裡的每一樣各算一票；整頁是同一套，不用寫在名稱旁邊
                     for one in x[f] if isinstance(x[f], list) else [v]:
+                        one = re.sub(r"\s*<[^<>]*>\s*$", "", str(one))   # 「寒爆 <月牙>」「寒爆 <月弓>」是同一個的不同詞條，要算在一起
                         if page and bulk.key(one) and any(bulk.key(one) in bulk._page_key(t) and bulk.called(bulk._page_key(t), n) for t in page for n in bulk.aka(st, name)):
                             bulk.add(st, name, f, one, url, "web")
                     continue
@@ -3182,19 +3195,19 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 self.set_phase(f"抄網頁上的資料：已經讀了 {len(p['seen'])} 頁，查到 {sum(len(st['rows']) for st in sets)} 筆…", ",".join(on[:len(turn)]))
                 got = self.fan([(ai, f"""下面是 App 打開的網頁。把裡面寫到的資料抄成表格，每一種都要看，不要漏。
 {chr(10).join(f"- {st['name']}：{st['title']}（{st['about']}）。欄位：{'、'.join(f'{k}（{v}）' for k, v in st['fields'].items())}" + (f"。這幾頁有寫到：{'、'.join(names)}" if (names := list(dict.fromkeys(n for x in lot for n in x[2][st['name']]))) else "") for st in sets)}
-規則：每個值照抄網頁上連續的一段原文，不要改寫、翻譯、合併或加上自己的說明；網頁沒寫的欄位不要列。名稱在上面有列的照上面寫，別種語言的名稱也算有列，網頁上的寫法放在 as；{"沒列到的不要。" if fixed else "沒列到、但屬於同一種的也要收，名稱照網頁。"}{bulk.pick_rule(sets)}
+規則：每個值照抄網頁上連續的一段原文，不要改寫、翻譯、合併或加上自己的說明；網頁沒寫的欄位不要列。名稱在上面有列的照上面寫，別種語言的名稱也算有列，網頁上的寫法放在 _as；{"沒列到的不要。" if fixed else "沒列到、但屬於同一種的也要收，名稱照網頁。"}{bulk.pick_rule(sets)}
 ```json
-{{"rows": [{{"set": "{sets[0]['name']}", "page": 1, "name": "名稱", "as": "網頁上的寫法", "{next(iter(sets[0]['fields']))}": "原文"}}]}}
+{{"rows": [{{"_set": "{sets[0]['name']}", "_page": 1, "name": "名稱", "_as": "網頁上的寫法", "{next(iter(sets[0]['fields']))}": "原文"}}]}}
 ```
 """ + "\n".join(f"# 網頁 {i}\n{x[1]}" for i, x in enumerate(lot, 1))) for ai, lot in zip(on, turn)], web=False)
                 for lot, j in zip(turn, got):
-                    rows = [x for x in (j or {}).get("rows") or [] if isinstance(x, dict) and str(x.get("page")).isdigit() and 1 <= int(x["page"]) <= len(lot)] if isinstance((j or {}).get("rows"), list) else []
+                    rows = [x for x in (j or {}).get("rows") or [] if isinstance(x, dict) and str(x.get("_page")).isdigit() and 1 <= int(x["_page"]) <= len(lot)] if isinstance((j or {}).get("rows"), list) else []
                     for st in sets:
-                        mine = [{**x, "source": lot[int(x["page"]) - 1][0]} for x in rows if x.get("set") == st["name"]]
+                        mine = [{**x, "source": lot[int(x["_page"]) - 1][0]} for x in rows if x.get("_set") == st["name"]]   # 前面有 _：欄位的代號也可能叫 set（套裝）、page，撞名就整筆不見
                         for x in mine:
-                            if bulk.key(x.get("as")) in bulk.key(lot[int(x["page"]) - 1][1]):
-                                bulk.alias(st, bulk.known(st, x.get("name")), x.get("as"))
-                        self.add_names(st, [str(x.get("name") or "").strip()[:80] for x in mine if not st.get("fixed") and not bulk.known(st, x.get("name")) and bulk.key(x.get("name")) in bulk.key(lot[int(x["page"]) - 1][1])])
+                            if bulk.key(x.get("_as")) in bulk.key(lot[int(x["_page"]) - 1][1]):
+                                bulk.alias(st, bulk.known(st, x.get("name")), x.get("_as"))
+                        self.add_names(st, [str(x.get("name") or "").strip()[:80] for x in mine if not st.get("fixed") and not bulk.known(st, x.get("name")) and bulk.key(x.get("name")) in bulk.key(lot[int(x["_page"]) - 1][1])])
                         self.evidence(st, st["names"], [{"rows": mine}])
                 now = score()
                 p["idle"], old = 0 if now[:2] != old[:2] else p.get("idle", 0) + len(turn), now

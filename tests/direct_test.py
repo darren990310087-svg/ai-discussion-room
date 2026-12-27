@@ -13,7 +13,7 @@ def fake(ai, system, prompt, cfg, **k):
     t = "sheet" if "你負責表格" in system else "docrev" if "現在是審稿" in system else "review" if "程式碼審查" in system else "code" if "實際修改專案程式碼" in system else "other"
     calls.append((t, ai, system, prompt))
     return {"text": {"sheet": J(BOOK), "docrev": J({"approve": True, "issues": []}), "review": J({"approve": True, "issues": []}), "code": "寫好了\n<<<FILE a.py>>>\nx = 1\n<<<END>>>", "other": "?"}[t], "in": 5, "out": 5, "cost": 0}
-providers.call = fake
+providers.call = fake; e.Session.plan_data = lambda *a: False   # 要不要先查資料另外測（docdata_test）
 def wait(i):
     end = time.time() + 30
     while (i in e._running or i in e._settling) and time.time() < end: time.sleep(.02)

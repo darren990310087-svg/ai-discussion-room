@@ -234,7 +234,7 @@ def flaky(urls):
     for u in urls: tries[u] = tries.get(u, 0) + 1
     return {u: None if u == W2 and tries[u] < 3 else site.get(u) for u in urls}
 old_open, websearch.open_pages = websearch.open_pages, flaky
-COPY = lambda p: [{"set": "armor", "page": 1, "name": "頭 盔", "def": "50"}, {"set": "food", "page": 1, "name": "碎裂麵包", "eff": "槍械傷害提高 25%"}, {"set": "armor", "page": 1, "name": "新護甲", "def": "77"}, {"set": "armor", "page": 1, "name": "編的", "def": "7"}, {"set": "armor", "page": 9, "name": "靴子", "def": "1"}, "x"]
+COPY = lambda p: [{"_set": "armor", "_page": 1, "name": "頭 盔", "def": "50"}, {"_set": "food", "_page": 1, "name": "碎裂麵包", "eff": "槍械傷害提高 25%"}, {"_set": "armor", "_page": 1, "name": "新護甲", "def": "77"}, {"_set": "armor", "_page": 1, "name": "編的", "def": "7"}, {"_set": "armor", "_page": 9, "name": "靴子", "def": "1"}, "x"]
 def seed2(ai, system, prompt, cfg, **k):
     if "列出這幾種東西的名稱" in prompt: return {"text": J({"armor": ["頭盔", "靴子"], "food": ["碎裂麵包"]}), "in": 1, "out": 1, "cost": 0}
     if "要查：" in prompt or "只查這些欄位" in prompt: calls.append(("slow", ai, True, prompt, system)); return {"text": J({"rows": []}), "in": 1, "out": 1, "cost": 0}

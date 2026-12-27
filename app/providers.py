@@ -53,6 +53,10 @@ class SlowError(ProviderError):
     partial = ""   # 時間到之前已經寫好的部分（官方工具會邊寫邊交的才有）
 
 
+class RefusedError(ProviderError):
+    """這個 AI 的安全檢查不肯回答這一則。收集資料時跳過那一段就好，不用整場停掉。"""
+
+
 class LostError(SlowError):
     """等到一半斷線，官方工具也接不回來：不用再等，直接退出。"""
 
@@ -330,7 +334,7 @@ def call_claude(prompt, system, model, cwd=None, tools="", claude_path="", timeo
         msg = str(j.get("result") or r.stderr or out[-400:])[:400]
         if re.search(r"usage limit|rate limit|hit your .*limit|limit reached|out of .*usage|credit balance", msg, re.I):
             raise QuotaError(f"Claude 的帳號額度暫時用完了：{msg}")
-        raise ProviderError(f"Claude CLI 錯誤：{msg}")
+        raise (RefusedError if re.search(r"safeguards flagged|anthropic\.com/legal/aup", msg) else ProviderError)(f"Claude CLI 錯誤：{msg}")
     u = j.get("usage", {}) or {}
     # 快取讀取的 token 很便宜，只算 10% 進預算
     tin = (u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0)

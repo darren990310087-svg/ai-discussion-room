@@ -191,7 +191,7 @@ def search(queries, space="AI協作討論室查資料", per_query=2, chars=2500,
 # ---------------- 核對 AI 引用的網頁：AI 內建的搜尋在它們的伺服器上跑，App 看不到 → 自己打開它引用的網址，比對原文 ----------------
 # 網址是 AI 給的，不能相信：只連公開網路的 80 / 443，每次轉址都重新檢查；不帶 cookie；內容只拿來比對，不交給 AI
 MAX_PAGE, MAX_URL, PAGE_SECS = 3_000_000, 200, 12
-THIN, MAX_RUNS, RUN_SECS = 500, 8, 25   # 看得到的字比這還少就用瀏覽器跑一次；一次最多跑幾頁、一頁最多幾秒
+THIN, MAX_RUNS, RUNS = 500, 8, ((3000, 25), (8000, 45))   # 看得到的字比這還少就用瀏覽器跑；一次最多跑幾頁；每次給網頁多少毫秒、最多等幾秒（實測第一次大約四成是空的，久一點就有）
 _pages, _pages_lock = {}, threading.Lock()   # 網址 -> (時間, 結果)；好幾個 AI 會同時核對
 _HIDE = re.compile(r"<(script|style|noscript)\b", re.I)
 _SHOW = {k: re.compile(rf"</{k}\s*>", re.I) for k in ("script", "style", "noscript")}
@@ -330,6 +330,16 @@ class _Tunnels(socketserver.ThreadingTCPServer):
 
 
 def _run_page(url):
+    """先快快打開，還是空的才多等一下再開一次 → 內容比較多的那次。"""
+    best = ""
+    for ms, secs in RUNS:
+        best = max(best, _run_once(url, ms, secs), key=lambda x: len(_visible(x)))
+        if len(_visible(best)) >= THIN:
+            break
+    return best
+
+
+def _run_once(url, ms, secs):
     """用電腦裡的瀏覽器打開要跑程式才有內容的網頁 → 跑完以後的原始碼；不行就是空的。每次都用全新的空白設定，沒有任何登入。"""
     exe = syntaxcheck.find_browser("edge") or syntaxcheck.find_browser("chrome")
     if not exe or not url.startswith("https://"):
@@ -340,8 +350,8 @@ def _run_page(url):
         try:
             return subprocess.run([exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--mute-audio",
                                    "--deny-permission-prompts", "--blink-settings=imagesEnabled=false", f"--proxy-server=http://127.0.0.1:{srv.server_address[1]}", "--proxy-bypass-list=<-loopback>",
-                                   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", f"--user-data-dir={os.path.join(work, 'profile')}", "--virtual-time-budget=3000", "--dump-dom", url],
-                                  capture_output=True, timeout=RUN_SECS, creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL).stdout.decode("utf-8", "replace")[:MAX_PAGE]
+                                   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", f"--user-data-dir={os.path.join(work, 'profile')}", f"--virtual-time-budget={ms}", "--dump-dom", url],
+                                  capture_output=True, timeout=secs, creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL).stdout.decode("utf-8", "replace")[:MAX_PAGE]
         except (subprocess.TimeoutExpired, OSError):
             return ""
         finally:
