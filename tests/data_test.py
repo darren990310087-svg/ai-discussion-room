@@ -4,7 +4,7 @@ T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedi
 import bulk, engine as e, office, providers, sitecheck, storage, websearch
 assert storage.APP_DIR.startswith(T)
 U = {"sub": "t", "email": "", "name": "t", "picture": ""}
-providers.configured = lambda *a: True; providers.quota_left = lambda *a, **k: None; sitecheck.check = lambda *a, **k: ([], [], [])
+providers.configured = lambda *a: True; providers.quota_left = lambda *a, **k: None; sitecheck.check = lambda *a, **k: ([], [], [], [])
 
 # 1 可信度：看證據強弱，同一個網站只算一次，官方贏不過夠強的反證
 O, A, B = "https://www.game.com/w", "https://a.org/w", "https://b.net/w"
@@ -189,7 +189,7 @@ providers.call = lots; cap = {"token_budget": 400000, "files": [], "direct": {"k
 i3 = go(F3, **cap); d = wait(i3); c = d["code"]; got = {x["name"]: len(x["rows"]) for x in c["data"]}
 assert c["status"] == "approved" and all(v >= 10 for v in got.values()) and not all(x["done"] for x in c["data"]), (c["status"], got, d["error"], c.get("by"))
 assert c["by"]["gpt"] <= 400000 * .3 + 60000 and c["by"]["gemini"] <= 400000 * .5 + 60000, c["by"]
-assert len(data("bb", F3)["rows"]) == got["bb"] and any("留給寫程式和審查" in x["body"] for x in d["messages"]) and "還在收集" in next(x[3] for x in calls if x[0] == "write")
+assert len(data("bb", F3)["rows"]) == got["bb"] and any("留給寫程式和檢查" in x["body"] for x in d["messages"]) and "還在收集" in next(x[3] for x in calls if x[0] == "write")
 try: go(F3, **cap); raise SystemExit("沒有先問要不要沿用")
 except e.ReuseError as x: assert "aa" in str(x) and "筆" in str(x)
 i4 = go(F3, reuse=True, **cap); d2 = wait(i4); more = {x["name"]: len(x["rows"]) for x in d2["code"]["data"]}
@@ -243,7 +243,7 @@ TIDY.update(same=[["頭盔", "Helmet"]], drop=["編錯的"]); SPLIT.append(["靴
 assert d["code"]["data"][0]["also"] == {"頭盔": ["Helmet"], "靴子": ["Boots"]} and next(i for i, x in enumerate(calls) if x[0] == "tidy") < next(i for i, x in enumerate(calls) if x[0] == "pages"), "要在讀網頁之前先整理名稱"; assert not any(x[2] for x in calls if x[0] == "tidy"), "整份清單不上網，不然很花額度"; [ask] = [x for x in calls if x[0] == "ask"]; assert ask[2] and "靴子｜Boots" in ask[3] and "Helmet" not in ask[3], "只有看法不同的才上網"; assert calls.index(ask) > max(i for i, x in enumerate(calls) if x[0] == "copy"), "讀完網頁才上網查名稱"
 arm, food = {x["name"]: x for x in data("armor", F9)["rows"]}, data("food", F9)["rows"]
 assert arm["頭盔"]["def"] == "50" and arm["頭盔"]["_maybe"] == ["def"] and arm["新護甲"]["def"] == "77" and "編的" not in arm and "靴子" not in arm and food[0]["eff"] == "槍械傷害提高 25%" and food[0]["_source"] == W2, (arm, food)
-cp = [x for x in calls if x[0] == "copy"]; assert len(cp) == 1 and not cp[0][2] and "跟這個無關" not in cp[0][3] and tries[W2] >= 3 and any("待確認（有放進網站" in x["body"] for x in d["messages"]), (len(cp), tries)
+cp = [x for x in calls if x[0] == "copy"]; assert len(cp) == 1 and not cp[0][2] and "跟這個無關" not in cp[0][3] and tries[W2] >= 3 and any("欄標「待確認」" in x["body"] for x in d["messages"]), (len(cp), tries)
 assert next(i for i, x in enumerate(calls) if x[0] == "copy") < next(i for i, x in enumerate(calls) if x[0] == "slow") and "_maybe" in next(x[3] for x in calls if x[0] == "write")
 # 上次打不開、這次打得開：不花 AI 就變成看過原文
 s = e.Session.from_data(U, storage.load_debate("t", d["id"]), storage.load_config()); [ev] = s.data["code"]["data"][0]["rows"]["頭盔"]["def"]; ev[2] = "maybe"; assert s.recheck() and ev[2] == "web" and not s.recheck()

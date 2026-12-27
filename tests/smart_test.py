@@ -64,6 +64,23 @@ def talk(replies):
     p.call = f; i = e.start(U, "題目", "", [{"ai": a} for a in ("claude", "gpt", "gemini")], {"clarify": False, "max_rounds": 2, "quota_mode": "tokens"}); end = time.time() + 30
     while i in e._running and time.time() < end: time.sleep(.02)
     d = storage.load_debate("t", i); assert not d["error"], d["error"]; return d, [m for m in d["messages"] if m["kind"] == "debate"][4:]
+# 4c 整理好的答案由另一個 AI 對照：寫錯的改掉、漏掉的補回來；對不到原文的不亂改，核對的人出錯也不能弄丟答案；短的答案不用核對
+def checked(reply, sample=LONG):
+    asked = []
+    def f(ai, system, prompt, cfg, **k):
+        r = {"in": 1, "out": 1, "cost": 0}
+        if "會議書記" in system: return {**r, "text": "【答案】一共 5 頁。\n第二句\n需要寫程式：否"}
+        if "負責核對最終答案" in system:
+            asked.append((ai, prompt))
+            if isinstance(reply, Exception): raise reply
+            return {**r, "text": f"```json\n{json.dumps(reply, ensure_ascii=False)}\n```"}
+        return {**r, "text": f"理由\n```json\n{json.dumps({'proposal': f'{ai} 的初稿' + sample} if '第一輪' in system else {'stance': 'agree', 'proposal': '同上'}, ensure_ascii=False)}\n```"}
+    p.call = f; i = e.start(U, "題目", "", [{"ai": a} for a in ("claude", "gpt")], {"clarify": False, "max_rounds": 2, "quota_mode": "tokens"}); end = time.time() + 30
+    while i in e._running and time.time() < end: time.sleep(.02)
+    d = storage.load_debate("t", i); assert not d["error"] and "總結失敗" not in str(d["final"].get("note")), (d["error"], d["final"]); return d["final"]["text"], asked
+t, asked = checked({"fix": [{"old": "一共 5 頁", "new": "一共 6 頁"}, {"old": "沒有這句話", "new": "亂改"}, "壞的"], "add": ["第三頁要放目錄", "第二句", ""]})
+assert t == "一共 6 頁。\n第二句\n\n**補充**\n- 第三頁要放目錄" and len(asked) == 1 and asked[0][0] == "gpt" and "claude 的初稿" in asked[0][1] and "gpt 的初稿" in asked[0][1], (t, asked and asked[0][0])
+assert checked(p.ProviderError("壞了"))[0] == checked({"fix": None, "add": "x"})[0] == "一共 5 頁。\n第二句" and checked({"add": ["多的"]}, "短")[1] == []; print("PASS final answer is checked against every first answer")
 short = {"stance": "disagree", "proposal": "只改來源的短版"}
 d, m = talk([short, {"stance": "agree", "proposal": "同上"}]); back = [c[2] for c in calls if "提案變短太多" in c[2]]
 assert d["status"] == "consensus" and len(back) == 1 and "只改來源的短版" in back[0] and [x["proposal"] for x in m] == [LONG] * 2, (d["status"], len(back))

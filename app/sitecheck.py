@@ -41,6 +41,7 @@ const label=b=>((b.innerText||b.getAttribute("aria-label")||b.title||b.value||b.
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 addEventListener("load",async()=>{await wait(900);const d=document,b=d.body;
 if(F!=="arena-click"){
+ if(F==="arena-pc"&&b)top.postMessage({arena:F,k:"text",t:(d.querySelector("main")||b).innerText.slice(0,20000)},"*");
  if(b&&!b.innerText.trim()&&!d.querySelector("img,canvas,svg,video,input,button"))bad("畫面是空白的");
  for(const a of d.querySelectorAll("a[href]")){const u=new URL(a.href,location.href);if(u.origin===location.origin&&(a.getAttribute("href")||"").trim()!=="#")send("link",JSON.stringify([u.pathname,decodeURIComponent(u.hash.slice(1)),u.pathname===location.pathname&&!!u.hash.slice(1)&&!/^#[/!]/.test(u.hash)&&!d.getElementById(decodeURIComponent(u.hash.slice(1)))&&!d.getElementsByName(decodeURIComponent(u.hash.slice(1))).length,label(a)]))}
  const w=d.documentElement.clientWidth,over=d.scrollingElement.scrollWidth-w;
@@ -104,8 +105,8 @@ def _server(root):
             if u.path == "/__arena.js":
                 return self._give(_PROBE, "text/javascript; charset=utf-8")
             if u.path == "/__arena":
-                page = "/" + urllib.parse.parse_qs(u.query).get("p", [""])[0]
-                return self._give(_WRAP % {"w": WIDE, "h": TALL, "p": PHONE, "x": WIDE + 20, "y": TALL + 400, "u": json.dumps(urllib.parse.quote(page)).replace("<", "\\u003c")}, "text/html; charset=utf-8")
+                page, _, spot = ("/" + urllib.parse.parse_qs(u.query).get("p", [""])[0]).partition("#")
+                return self._give(_WRAP % {"w": WIDE, "h": TALL, "p": PHONE, "x": WIDE + 20, "y": TALL + 400, "u": json.dumps(urllib.parse.quote(page) + ("#" + urllib.parse.quote(spot, "/!") if spot else "")).replace("<", "\\u003c")}, "text/html; charset=utf-8")
             full = os.path.realpath(self.translate_path(self.path))
             if not full.startswith(os.path.join(root, "")) and full != root or any(p.startswith(".") for p in os.path.relpath(full, root).split(os.sep) if p != "."):
                 return self.send_error(404)
@@ -125,6 +126,18 @@ def _server(root):
     s = S(("127.0.0.1", 0), H)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     return s
+
+
+def _routes(rows, page, limit):
+    """用網址 # 後面換頁的網站：第一頁的連結裡，還有哪些畫面要打開。同一類的內頁（例如每一把武器）只看一個。"""
+    out = {}
+    for _, k, t in rows or []:
+        path, spot, lost, _ = json.loads(t) if k == "link" else ("", "", 0, "")
+        spot = spot.split("?")[0]
+        parts = spot.strip("/!").split("/")
+        if parts[0] and (lost or spot[0] in "/!") and urllib.parse.unquote(path).lstrip("/") == page.replace(os.sep, "/"):
+            out.setdefault(tuple(parts[:-1]) if parts[1:] else spot, f"{page}#{spot}")
+    return sorted(out.values(), key=lambda x: x.count("/"))[:max(0, limit)]
 
 
 def _open(exe, port, page, shot):
@@ -256,25 +269,34 @@ def _guarded(folder):
 
 
 def check(folder, todo, shots, alone=True):
-    """→ ([問題], [不確定、給 AI 看圖時參考的], [沒檢查到的網頁])。shots：畫面存在這個資料夾，檔名是 1.png、2.png…（照 todo 的順序）。
+    """→ ([問題], [不確定、給 AI 看圖時參考的], [沒檢查到的網頁], [(編號, 網頁, 看得到的文字)])。shots：畫面存在這個資料夾，檔名是 編號.png。
+    shortcut: # 換頁的網站只打開首頁連得到的畫面；要更深就得從每個畫面再找一次連結
     alone：使用者會按兩下直接打開網頁（新做的網站），連那時候才會壞的寫法也要抓。"""
     exe = find_browser("chrome") or find_browser("edge")
     if not exe:
-        return [], [], ["找不到 Chrome 或 Edge"]
+        return [], [], ["找不到 Chrome 或 Edge"], []
     s = _server(folder)
     try:
         with ThreadPoolExecutor(3) as ex:
-            got = list(ex.map(lambda x: _open(exe, s.server_port, x[1], os.path.join(shots, f"{x[0]}.png")), enumerate(todo, 1)))
+            look = lambda x: _open(exe, s.server_port, x[1], os.path.join(shots, f"{x[0]}.png"))
+            got = list(ex.map(look, enumerate(todo, 1)))
+            more = [r for page, rows in zip(todo, got) for r in _routes(rows, page, MAX_PAGES)][:max(0, MAX_PAGES - len(todo))]
+            got += ex.map(look, enumerate(more, len(todo) + 1))
     finally:
         s.shutdown()
         s.server_close()
-    bad, maybe, missed = [], [], []
+    bad, maybe, missed, seen, old = [], [], [], [], {}
     online = alone and _guarded(folder)
-    for page, rows in zip(todo, got):
+    for n, (page, rows) in enumerate(zip([*todo, *more], got), 1):
         name = page.replace(os.sep, "/")
-        with open(os.path.join(folder, page), encoding="utf-8", errors="replace") as f:
+        file, _, spot = page.partition("#")
+        shown = next((t for _, k, t in rows or [] if k == "text"), "")
+        if spot and rows and any(shown == t for _, x, t in seen if x.partition("#")[0] == file.replace(os.sep, "/")):   # 同一個畫面
+            continue
+        seen.append((n, name, shown))
+        with open(os.path.join(folder, file), encoding="utf-8", errors="replace") as f:
             text = f.read()
-        mine = _static(text) if alone else []
+        mine = _static(text) if alone and not spot else []
         if not rows or not any(k == "done" for _, k, _ in rows):
             missed.append(name)
         for _, k, t in rows or []:
@@ -297,5 +319,7 @@ def check(folder, todo, shots, alone=True):
                     mine.append(f"連結「{label}」指到 {urllib.parse.unquote(path).lstrip('/') or '資料夾'}，沒有這個網頁")
                 elif lost:
                     maybe.append(f"{name}：連結「{label}」要跳到的位置不在這一頁")
-        bad += [f"{name}：{t}" for t in dict.fromkeys(mine)][:12]
-    return bad, list(dict.fromkeys(maybe))[:20], missed
+        had = old.setdefault(file, set())   # 每個畫面都有的同一個錯，只說一次
+        bad += [f"{name}：{t}" for t in dict.fromkeys(mine) if t not in had][:12]
+        had.update(mine)
+    return bad, list(dict.fromkeys(maybe))[:20], missed, seen

@@ -1023,19 +1023,19 @@ function render(d) {
   if (d.running && d.stage === "coding" && /寫程式/.test(d.phase)) html += liveCodeCard(d);
   else if (d.running && !d.paused) html += (speaking.length ? speaking : ["system"]).map((w) => `<div class="msg ${w}"><div class="avatar ${w}">${AIS[w]?.L || "…"}</div><div class="bubble typing"><i></i><i></i><i></i></div></div>`).join("");
   const failed = !d.running && (d.status === "error" || (d.stage === "code_done" && d.code?.status === "error"));
-  if (d.error || failed) html += `<div class="error-box">${esc(plain(d.error) || "發生未知的錯誤")}${failed ? `<div class="retry-row"><small>${d.code?.doc ? "會重新讀取設定，把還沒做完的部分做完。" : d.stage === "code_done" ? "會重新讀取設定和專案檔案，接著寫完。" : "可以先到 AI 卡片換模型或重新登入。會重新讀取設定、規則檔和附加檔，從出錯的地方接著跑，前面的不用重來。"}</small>${d.stage === "code_done" && !d.code?.doc && d.error_ai === d.code?.writer ? "" : dropBtn(d, d.error_ai)}<button class="btn primary" id="retryBtn">重新讀取並繼續</button></div>` : ""}</div>`;
+  if (d.error || failed) html += `<div class="error-box">${esc(plain(d.error) || "發生未知的錯誤")}${failed ? `<div class="retry-row"><small>${d.code?.doc ? "會重新讀取設定，把還沒做完的部分做完。" : d.stage === "code_done" ? "會從出錯的地方接著寫，寫好的不用重來。會花 AI 額度。" : "可以先到 AI 卡片換模型或重新登入。會重新讀取設定、規則檔和附加檔，從出錯的地方接著跑，前面的不用重來。"}</small>${d.stage === "code_done" && !d.code?.doc && d.error_ai === d.code?.writer ? "" : dropBtn(d, d.error_ai)}<button class="btn primary" id="retryBtn">重新讀取並繼續</button></div>` : ""}</div>`;
   if (d.stage === "awaiting_user" && !d.running && !failed) html += clarifyCard(d);
   // 用函式當取代內容：卡片裡有「$1.78」這種金額時，字串取代會把 $1 當成特殊符號，插入沒關閉的標籤，把後面的卡片整個吞掉
   if (d.final && d.final.kind !== "direct" && ["done", "coding", "code_done"].includes(d.stage)) html = /<div class="note">開始(共同寫程式|製作文件|畫圖)/.test(html) ? html.replace(/<div class="note">開始(共同寫程式|製作文件|畫圖)/, (m) => finalCard(d) + m) : html + finalCard(d);   // 匯入的紀錄有寫程式的訊息、但沒有 d.code
   const isRsi = shortTopic(d.topic) !== d.topic;   // RSI 的討論改的是副本，由 RSI 接著做：不給「開始寫程式」「還原」這些按鈕
   if (isRsi && !d.running) html += rsiCard(d);
-  if (!isRsi && d.stage === "done" && !d.running && d.final && !["consensus", "direct"].includes(d.final.kind) && d.quota?.caps) html += extendCard(d, false);
-  if (!isRsi && d.stage === "code_done" && !d.running && d.code?.doc) html += d.code.doc.draw ? drawDoneCard(d) : docDoneCard(d);
-  if (!isRsi && (d.stage === "done" || (!d.draw && d.stage === "code_done" && d.code?.doc && !d.direct)) && !d.running) html += d.needs_code === false && !S.forceCode?.[d.id] ? noCodeCard() : codeStartCard(d);
-  if (!isRsi && d.stage === "done" && !d.running && d.final) html += docStartCard(d);
-  if (!isRsi && d.stage === "done" && !d.running && d.final) html += drawStartCard(d);
-  if (!isRsi && d.stage === "code_done" && !d.running && d.code?.status === "limit" && d.quota?.caps) html += extendCard(d, true);
-  if (!isRsi && d.stage === "code_done" && !d.running) html += d.code?.doc ? "" : codeDoneCard(d);
+  const made = d.stage === "code_done";
+  if (!isRsi && !d.running) {   // 順序：先說結果，再問要不要接著做，最後才是另外可以做的事
+    if (made) html += !d.code?.doc ? codeDoneCard(d) : d.code.doc.draw ? drawDoneCard(d) : docDoneCard(d);
+    if (d.quota?.caps && (made ? d.code?.status === "limit" : d.stage === "done" && d.final && !["consensus", "direct"].includes(d.final.kind))) html += extendCard(d, made);
+    if (d.stage === "done" || (made && !d.draw && d.code?.doc && !d.direct)) html += d.needs_code === false && !S.forceCode?.[d.id] ? noCodeCard() : codeStartCard(d);
+    if (d.stage === "done" && d.final) html += docStartCard(d) + drawStartCard(d);
+  }
   feed.innerHTML = html;
   feed.querySelectorAll(".typing i").forEach((el) => { el.style.animationDelay = `-${Date.now() % 1200}ms`; });   // 重畫後接著原本的節奏閃，不會從頭來
   feed.querySelectorAll("[data-keep]").forEach((el) => { const v = keep[el.dataset.keep]; if (v != null) el[el.type === "checkbox" ? "checked" : "value"] = v; });
@@ -1044,7 +1044,7 @@ function render(d) {
   bindCards(d);
   // 往上翻著看的時候不要被拉走；打開已結束的、或剛結束：直接停在結論
   if (!atBottom) return;
-  const fin = (first || ended) && !d.running && d.stage === "done" && feed.querySelector(".final");
+  const fin = (first || ended) && !d.running && feed.querySelector(d.stage === "done" ? ".final" : ".error-box,.end-card");
   if (fin) fin.scrollIntoView({ block: "start" }); else feed.scrollTop = feed.scrollHeight;
 }
 
@@ -1134,13 +1134,13 @@ function extendCard(d, coding) {
     const pct = q.mode === "percent" && q.start && p.ai in q.start && caps[p.ai]?.pct;
     return `<label>${esc((AIS[p.ai] || { name: p.ai }).name)} 再加 <span class="cap-in"><input data-ext="${p.ai}" data-kind="${pct ? "pct" : "tok"}" type="number" min="0" step="${pct ? 1 : 5000}" value="${!coding ? 0 : pct ? 5 : 30000}"><i>${pct ? "%" : "tokens"}</i></span></label>`;
   }).join("");
-  return `<div class="card surface extend-card"><h3>還沒滿意？${coding ? "再加額度繼續" + (d.code.doc ? "製作" : "寫程式") : "繼續討論"}</h3>
+  return `<div class="card surface extend-card"><h3>${coding ? "要讓 AI 接著做完嗎？" : "還沒滿意？繼續討論"}</h3>
     <p class="desc">${d.final?.reason || d.limit_reason ? `停下原因：${esc(plain(d.final?.reason || d.limit_reason)).replace(/。$/, "")}。` : ""}從中斷的地方接著做，不用重來。填 0 代表那個 AI 不加${coding ? "" : "，沿用原本剩下的額度"}。${!coding && Object.keys(d.left || {}).length ? `<br>${esc(Object.keys(d.left).map((a) => (AIS[a] || { name: a }).name).join("、"))} 已退出：有加額度就會回到討論，填 0 就繼續不參加。` : ""}</p>
     <div class="code-form">${rows}<label${coding && d.participants.filter((p) => !isOut(d, p.ai)).length < 2 ? ' class="hidden"' : ""}>${coding ? (d.code.doc ? "再審稿幾輪" : "再審查幾輪") : "再討論幾輪"}（上限 ${coding ? 4 : 8}） <input id="extRounds" type="number" min="1" max="${coding ? 4 : 8}" value="${coding ? 1 : 2}"></label></div>
     ${coding && (d.code.total?.pct || d.code.total?.tok) ? totalRow(d, "extTotal", "總上限再加", "全部 AI 加起來再多用", d.code.total.pct ? d.participants.filter((p) => caps[p.ai]?.pct).length * 5 : d.participants.length * 30000) : ""}
     <label class="switch" title="之後再到上限時自動續加（額度只剩 2% 時一定會停）"><input type="checkbox" id="extAuto" ${a.on ? "checked" : ""}><span></span>之後到上限也自動續加（最多 ${a.max || 5} 次）</label>
     ${coding ? "" : `<textarea data-keep="extText" id="extText" rows="2" maxlength="5000" placeholder="還想問什麼、補充什麼？AI 會先看這裡再接著討論（可不填）"></textarea><div class="attach-list hidden" id="cardFiles"></div>`}
-    <div class="row end">${coding ? "" : cardPlus() + dropBtn(d, d.limit_ai)}<button class="btn primary" id="extendBtn">${coding ? "再加額度，繼續" + (d.code.doc ? "製作" : "寫程式") : "繼續討論"}</button></div></div>`;
+    <div class="row end">${coding ? "" : cardPlus() + dropBtn(d, d.limit_ai)}<button class="btn primary" id="extendBtn">${coding ? "加額度，接著做" : "繼續討論"}</button></div></div>`;
 }
 // 寫程式總上限（全部 AI 加起來）。% 模式：各帳號用掉的 % 加總；Token 模式：token 總數。填 0 = 不限總量
 const totalUnit = (d) => (d.quota?.mode === "percent" ? "pct" : "tok");
@@ -1212,7 +1212,7 @@ function drawDoneCard(d) {
   const pics = w.pics.map((p, i) => ({ ...p, i })).sort((a, b) => (b.i === w.win) - (a.i === w.win) || w.run.includes(b.i) - w.run.includes(a.i)).map((p) => {
     const who = (AIS[p.ai] || LEGACY[p.ai] || { name: p.ai }).name, n = votes.filter((v) => v.pick === p.i).length;
     return `<figure><img data-pic="${esc(p.name)}" alt="${esc(who)} 畫的圖"><figcaption><b>${esc(who)} 畫的</b>${two && votes.length ? `<span class="tag">${w.run.includes(p.i) || n ? `${n} 票` : "落選"}</span>` : ""}${two && p.i === w.win ? `<span class="tag ok">當選</span>` : ""}${two && p.i !== w.win ? `<button class="btn ${c.status === "tie" && w.run.includes(p.i) ? "primary" : "ghost"} tiny" data-pickpic="${p.i}">${w.win === null ? "選這張" : "改選這張"}</button>` : ""}<button class="btn ghost tiny" data-dopen="${esc(p.name)}">打開</button></figcaption></figure>`; }).join("");
-  return `<div class="card surface"><h3>${t}</h3><p class="desc">用了 ${fmt(c.used)} tokens。資料夾裡還有可以放大不會糊的 SVG 檔。</p>
+  return `<div class="card surface end-card"><h3>${t}</h3><p class="desc">用了 ${fmt(c.used)} tokens。資料夾裡還有可以放大不會糊的 SVG 檔。</p>
     ${pics ? `<div class="pics">${pics}</div>` : ""}
     <div class="row doc-files"><button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button>${c.status === "stopped" ? `<button class="btn ghost" id="resumeBtn">繼續製作</button>` : ""}</div>
     <textarea data-keep="fb" id="fbText" rows="3" placeholder="還想改什麼？例如：天空改成黃昏、主角放大一點、拿掉文字…"></textarea>
@@ -1228,7 +1228,7 @@ async function showPic(id, img) {
 }
 function docDoneCard(d) {
   const c = d.code, t = { approved: "做好了，審稿通過", fixed: "做好了，最後一次意見也改了（沒有再審）", solo: "做好了（只有一個 AI，沒有別人審稿）", limit: d.limit_reason ? "額度到上限，先停在這裡" : "做好了，但審稿沒有結論", stopped: "已停止", error: "發生錯誤" }[c.status] || "完成";
-  return `<div class="card surface"><h3>${t}</h3><p class="desc">存在：${esc(c.folder)}　·　用了 ${fmt(c.used)} tokens</p>
+  return `<div class="card surface end-card"><h3>${t}</h3><p class="desc">存在：${esc(c.folder)}　·　用了 ${fmt(c.used)} tokens</p>
     <div class="row doc-files">${c.doc.files.map((f) => `<button class="btn primary" data-dopen="${esc(f)}">打開 ${esc(f)}</button>`).join("")}<button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button>${c.status === "stopped" ? `<button class="btn ghost" id="resumeBtn">繼續製作</button>` : ""}</div>
     <textarea data-keep="fb" id="fbText" rows="3" placeholder="還想改什麼？例如：${c.doc.kinds.includes("pptx") ? "第 3 頁文字太多、換成藍色系、加一張流程圖" : c.doc.kinds.includes("docx") ? "第二段寫詳細一點、標題改成綠色、加一張流程圖" : "加一欄小計、多一張總表"}…"></textarea>
     <p class="desc">你自己改過或正在開著的檔案不會被蓋掉，新版會另存一份。</p>
@@ -1242,26 +1242,32 @@ function resumeBox(c) {
   if (c.status === "error" && !p) return "";   // 出錯：錯誤訊息下面已經有「重新讀取並繼續」
   return `<div class="resume-box ${p ? "warn" : ""}">
     ${p ? `<div class="rb-msg"><b>${esc(p.msg)}</b>${p.files?.length ? `<ul>${p.files.slice(0, 8).map((f) => `<li><code>${esc(f)}</code></li>`).join("")}${p.files.length > 8 ? `<li>…還有 ${p.files.length - 8} 個</li>` : ""}</ul>` : ""}
-      <small>${missing ? "資料夾被移走了，App 不會在原位置重建它。請把它移回原位後按「重新讀取」，或指到它現在的位置。" : "AI 們看到的是舊內容，直接繼續可能會蓋掉你的修改。確認檔案沒問題後先「重新讀取」，再「繼續」。"}</small></div>`
-      : `<div class="rb-msg">寫程式已停止。可以先在 App 外修改檔案，再重新讀取並繼續。</div>`}
-    <div class="row end">${missing ? `<button class="btn ghost" id="reloadPickBtn">重新選擇資料夾</button>` : ""}
-      <button class="btn ghost" id="reloadBtn">重新讀取檔案</button>
-      <button class="btn primary" id="resumeBtn" ${p ? "disabled title=\"請先重新讀取檔案\"" : ""}>繼續寫程式</button></div></div>`;
+      <small>${missing ? "資料夾被移走了，App 不會在原位置重建它。請把它移回原位後按「重新讀取檔案」，或按「重新選擇資料夾」。" : "先按「重新讀取檔案」，AI 才看得到你改過的內容，再按「繼續寫程式」。"}</small></div>`
+      : `<div class="rb-msg"><b>要接著寫嗎？</b></div>`}
+    <div class="acts">${missing ? `<div><button class="btn ghost" id="reloadPickBtn">重新選擇資料夾</button><small>告訴 App 資料夾搬到哪裡</small></div>` : ""}
+      <div><button class="btn ${p ? "primary" : "ghost"}" id="reloadBtn">重新讀取檔案</button><small>${p ? "" : "你自己改過檔案才要先按。"}不花 AI 額度</small></div>
+      <div><button class="btn ${p ? "ghost" : "primary"}" id="resumeBtn" ${p ? "disabled title=\"請先重新讀取檔案\"" : ""}>繼續寫程式</button><small>從停下的地方接著做，會花 AI 額度</small></div></div></div>`;
 }
 // 修改現有的網站可能只動到 js 或資料：App 檢查時找得到網頁（site_missed 是清單），也要有「打開網站」
 const hasSite = (c) => !c.self_dev && (Array.isArray(c.site_missed) || c.changed.some((f) => /\.html?$/i.test(f.path) && f.status !== "刪除"));
 function codeDoneCard(d) {
-  const c = d.code, t = { approved: c.unseen?.length ? "審查通過（有檔案沒看完）" : "審查通過", solo: "寫好了（只有一個 AI，沒有別人審查）", limit: d.limit_reason ? "額度到上限，先停在這裡" : c.no_end ? "審查沒有結論" : "已達審查上限", stopped: "已停止", paused: "已暫停：檔案有變動", error: "發生錯誤" }[c.status] || "完成";
-  const syn = c.syntax || [];
-  return `<div class="card surface"><h3>${t}</h3><p class="desc">專案：${esc(c.folder)}　·　變更 ${c.changed.length} 個檔案　·　用了 ${fmt(c.used)} tokens</p>
-    <div class="row doc-files">${hasSite(c) ? `<button class="btn primary" data-dopen="@site">打開網站</button>` : ""}<button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button>${c.has_data ? `<button class="btn ghost" id="redoBtn" title="用已經查到的資料重新比對，更新資料檔。不上網，也不改程式">重新整理資料</button>` : ""}</div>
-    ${planBox(c, c.status !== "approved")}
+  const c = d.code, over = "已經寫好的可以先打開看，但可能還沒做完，也還沒檢查完。";
+  const [t, why] = { approved: c.unseen?.length ? ["寫好了，但有檔案沒檢查到", "其他 AI 同意了，但有檔案沒看完，請自己多看一眼。"] : ["寫好了，其他 AI 檢查通過", ""], solo: ["寫好了，但沒有別的 AI 檢查過", "這次只有一個 AI，請自己打開看看。"],
+    limit: d.limit_reason ? ["額度用完，先停在這裡", over] : c.no_end ? ["寫好了，但檢查沒有結果", "檢查的 AI 沒有說通過或不通過，請自己打開看看。"] : ["寫好了，但檢查的 AI 還有意見", "檢查次數用完了，還沒改的地方寫在上面最後一則檢查裡。"],
+    stopped: ["已停止", over], paused: [c.pause?.reason === "missing" ? "已暫停：找不到資料夾" : "已暫停：檔案有變動", ""], error: ["發生錯誤，沒有做完", ""] }[c.status] || ["完成", ""];
+  const syn = c.syntax || [], plan = c.plan || [], you = plan.filter((x) => !x.done && x.you), rest = plan.filter((x) => x.done || !x.you);
+  return `<div class="card surface end-card"><h3>${t}</h3><p class="desc">${why}</p>
+    <div class="row doc-files">${hasSite(c) ? `<button class="btn primary" data-dopen="@site">打開網站</button>` : ""}<button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button></div>
     ${resumeBox(c)}
     ${syn.length ? `<div class="warnbox">自動語法檢查還有 <b>${syn.length}</b> 個錯誤沒修好，檔案可能打不開或按了沒反應：${syn.slice(0, 3).map((e) => `<br><code>${esc(e.path)}</code> 第 ${esc(e.line)} 行：${esc(e.msg)}`).join("")}<br>可以在下面送出「修正語法錯誤」讓 AI 再修一次。</div>` : ""}
+    ${you.length ? `<div class="warnbox"><b>有 ${you.length} 件事要請你自己確認</b><ul>${you.map((x) => `<li>${esc(x.text)}</li>`).join("")}</ul></div>` : ""}
+    ${planBox({ plan: rest })}
+    ${c.has_data ? `<div class="acts"><div><button class="btn ghost" id="redoBtn">重新整理資料</button><small>用已經查到的資料重新比對，不花 AI 額度</small></div><div><button class="btn ghost" id="moreDataBtn">繼續查資料</button><small>請 AI 上網補還沒確認的，會花 AI 額度</small></div></div>` : ""}
     ${selfDevBox(c)}
-    <textarea data-keep="fb" id="fbText" rows="3" placeholder="還想修改什麼？例如：按鈕改成藍色、加上錯誤處理、改用 async…（AI 們會依你的意見修改並再審查一次）"></textarea>
+    <label for="fbText"><b>還想修改什麼？</b></label><textarea data-keep="fb" id="fbText" rows="3" placeholder="例如：按鈕改成藍色、字放大一點、首頁加上搜尋。AI 會照著改，再檢查一次"></textarea>
     <div class="attach-list hidden" id="cardFiles"></div>
-    <div class="row end">${cardPlus()}<button class="btn danger" id="revertBtn" ${c.changed.length || c.writing ? "" : "disabled"}>還原所有變更</button><button class="btn primary" id="fbBtn">送出修正意見</button></div></div>`;
+    <div class="row end">${cardPlus()}<button class="btn ghost" id="fbBtn">送出修正意見</button></div>
+    <div class="row end-foot"><div><span>存在 ${esc(c.folder)}</span><span>改了 ${c.changed.length} 個檔案</span><span>用了 ${fmt(c.used)} tokens</span></div><button class="btn danger tiny" id="revertBtn" ${c.changed.length || c.writing ? "" : "disabled"}>還原所有變更</button></div></div>`;
 }
 function selfDevBox(c) {   // 開發者模式：AI 改的是 App 自己 → 顯示自動測試結果與「重新打包並重開」
   if (!c.self_dev) return "";
@@ -1359,6 +1365,7 @@ function bindCards(d) {
     catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = was; }
   });
   on("redoBtn", async (e) => { e.target.disabled = true; try { await api(`/api/debate/${id}/redo-data`, {}); toast("正在重新整理資料…"); } catch (x) { toast(x.message, true); } S.sig = ""; S.tickAt = 0; tick(); });
+  on("moreDataBtn", () => { $("fbText").value = "繼續查資料"; $("fbText").focus(); toast("已經幫你填好，按「送出修正意見」就會開始查"); });
   on("fbBtn", () => sendCard("feedback", { text: $("fbText").value }));
   on("revertBtn", async () => { if (!confirm("把專案還原到 AI 寫程式之前的狀態？")) return; try { await api(`/api/debate/${id}/revert`, {}); toast("還原完成，結果寫在最後一則訊息"); } catch (e) { toast(e.message, true); } S.sig = ""; S.tickAt = 0; tick(); });
 }

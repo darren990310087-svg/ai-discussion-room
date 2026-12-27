@@ -55,7 +55,7 @@ def run_code(path, test):
 def browse(folder, script):
     """網站沒有錯誤；再真的操作一次，回傳 script 算出的文字。不能連網路。"""
     todo, why = sitecheck.pages(folder, [f for f in os.listdir(folder) if f.endswith(".html")]); assert todo, why or "沒有做出網頁"
-    shots = tempfile.mkdtemp(); bad, _, missed = sitecheck.check(folder, todo, shots); assert not bad and not missed, f"網頁有錯：{bad or missed}"
+    shots = tempfile.mkdtemp(); bad, _, missed, _ = sitecheck.check(folder, todo, shots); assert not bad and not missed, f"網頁有錯：{bad or missed}"
     page = os.path.join(folder, "_test.html"); html = open(os.path.join(folder, "index.html"), encoding="utf-8").read()
     with open(page, "w", encoding="utf-8") as f: f.write(html + f"<script>addEventListener('load',()=>setTimeout(()=>{{let r;try{{r=(()=>{{{script}}})()}}catch(x){{r='錯誤 '+x}}document.body.innerHTML='';document.body.textContent='GOT['+r+']GOT'}},400))</script>")
     try:

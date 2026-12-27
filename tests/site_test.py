@@ -20,10 +20,10 @@ good = site("good", index_html=HEAD + '''<h1>好的網站，內容正常</h1><bu
 shots = os.path.join(T, "shots"); os.mkdir(shots)
 todo, why = s.pages(bad, ["index.html"]); assert todo == ["index.html", "b.html"] and not why
 assert s.pages(bad, ["a.py"]) == ([], "") and "package.json" in s.pages(site("node", index_html="x", **{"package_json": "{}"}), ["index.html"])[1]
-got, maybe, missed = s.check(bad, todo, shots); text = "\n".join(got)
+got, maybe, missed, _ = s.check(bad, todo, shots); text = "\n".join(got)
 for want in ("boom is not defined", "none.html，沒有這個網頁", "左右超出", "讀不到 no.png", "用 fetch 或 XMLHttpRequest 讀 data.json"): assert want in text, (want, got)
 assert not missed and not any(x.startswith("b.html") for x in got) and [x.split("「")[1].split("」")[0] for x in maybe] == ["沒反應"] and os.path.getsize(os.path.join(shots, "1.png")) > 1000 and not hits, (missed, maybe, hits); print("PASS finds real problems, stays in its box")
-assert s.check(good, ["index.html"], shots) == ([], [], []), s.check(good, ["index.html"], shots); print("PASS good site is quiet")
+assert s.check(good, ["index.html"], shots)[:3] == ([], [], []), s.check(good, ["index.html"], shots); print("PASS good site is quiet")
 many = site("many", index_html=HEAD + "<h1>很多檔案的網站</h1>" + "".join(f'<script src="a{k}.js"></script>' for k in range(40)), b_html=HEAD + "<h1>第二頁的內容</h1>" + "".join(f'<script src="a{k}.js"></script>' for k in range(40)), **{f"a{k}_js": f"window.a{k}=1" for k in range(40)})
 for _ in range(3): assert s.check(many, ["index.html", "b.html"], shots)[0] == []   # 同時讀很多檔案，不能誤報讀不到
 tiny = site("tiny", index_html=HEAD + "<h1>1</h1>", b_html=HEAD); assert s.check(tiny, ["b.html", "index.html"], shots)[0] == ["b.html：畫面是空白的"]   # 字很少不是空白
@@ -32,10 +32,10 @@ assert len(s._static('<script type="module" src="/a.js"></script><a href="//cdn.
 U = {"sub": "t", "email": "", "name": "t", "picture": ""}; providers.configured = lambda *a: True; providers.quota_left = lambda *a, **k: None
 calls, probs, looks = [], [["index.html：讀不到 a.png"], []], [False, True]
 def check(folder, todo, shots, alone=True):
-    assert alone; open(os.path.join(shots, "1.png"), "wb").write(b"x"); return (probs.pop(0) if probs else []), ["按「甲」沒有看到反應"], []
+    assert alone; open(os.path.join(shots, "1.png"), "wb").write(b"x"); return (probs.pop(0) if probs else []), ["按「甲」沒有看到反應"], [], [(1, "index.html", "甲的攻擊是五"), (2, "index.html#/b", "甲的攻擊是九")]
 real, s.check = s.check, check
 def fake(ai, system, prompt, cfg, **k):
-    ph = "look" if "看做好的網站畫面" in system else "write" if "實際修改" in system else "review"; calls.append((ph, ai, prompt, k.get("tools")))
+    ph = "look" if "看做好的網站畫面" in system else "write" if "實際修改" in system else "review"; calls.append((ph, ai, system + prompt, k.get("tools")))
     ok = looks.pop(0) if ph == "look" else True
     return {"text": "<<<FILE index.html>>>\n<title>%d</title><p>內容</p>\n<<<END>>>\n好" % len(calls) if ph == "write" else '```json\n{"approve":%s,"issues":[%s]}\n```' % (str(ok).lower(), "" if ok else '"標題被切掉"'), "in": 1, "out": 1, "cost": 0}
 providers.call = fake
@@ -46,6 +46,7 @@ def run(ais, writer, **o):
 d = run(("claude", "gpt"), "gpt"); seq = [c[0] for c in calls]
 assert d["code"]["status"] == "approved" and seq == ["write", "write", "review", "look", "write", "review", "look"], (d["code"]["status"], seq, d["error"])
 assert "讀不到 a.png" in calls[1][2] and "標題被切掉" in calls[4][2] and calls[3][3] == "read" and "沒有看到反應" in calls[3][2]
+assert "## index.html#/b\n甲的攻擊是九" in calls[2][2] and "兩頁說法不同" in calls[2][2] and e.SITE_RULE in calls[0][2]; print("PASS reviewer sees every page")
 calls.clear(); probs[:] = [["一直壞"]] * 9; d = run(("gemini", "gpt"), "gpt"); assert d["code"]["status"] == "limit" and not any(c[0] in ("look", "review") for c in calls) and len(calls) <= 9, (d["code"]["status"], [c[0] for c in calls]); print("PASS fixed before review")
 # 寫的人沒額度修了：別人還是要看過，但有錯不能算通過
 calls.clear(); probs[:] = [["一直壞"]] * 9
@@ -55,10 +56,15 @@ probs[:] = []; calls.clear(); d = run(("gemini", "gpt"), "gpt"); assert [c[0] fo
 # 按鈕會捲動畫面：拍到的圖不能變成一片空白
 real(site("jump", index_html=HEAD + "<h1>會捲動的網站內容</h1>" + "<p>一段文字</p>" * 20 + '<button onclick="document.querySelector(`h1`).scrollIntoView();this.textContent=1">捲</button>'), ["index.html"], shots); assert os.path.getsize(os.path.join(shots, "1.png")) > 9000, os.path.getsize(os.path.join(shots, "1.png"))
 # 視窗要裝得下整個網頁，固定在底部的選單才拍得到；#/ 開頭的是同一頁切換畫面，不是壞掉的連結
-got, maybe, _ = real(site("tall", index_html=HEAD + "<h1>底部有選單的網站</h1><a href='#/home'>首頁</a><a href='#none'>不見</a><script>console.error('高度'+(parent.innerHeight>=innerHeight))</script>"), ["index.html"], shots); assert "高度true" in str(got) and "「不見」" in str(maybe) and "「首頁」" not in str(maybe), (got, maybe)
+got, maybe, _, _ = real(site("tall", index_html=HEAD + "<h1>底部有選單的網站</h1><a href='#/home'>首頁</a><a href='#none'>不見</a><script>console.error('高度'+(parent.innerHeight>=innerHeight))</script>"), ["index.html"], shots); assert "高度true" in str(got) and "「不見」" in str(maybe) and "「首頁」" not in str(maybe), (got, maybe)
+# 用 # 換頁的網站：每個畫面都要打開；同一類的內頁只看一個，跟首頁一樣的不重複看，每頁都有的錯只說一次
+spa = site("spa", index_html=HEAD + """<nav><a href="#/home">首頁</a><a href="#/w?x=1">武器</a><a href="#/w/1">一</a><a href="#/w/2">二</a><a href="#/t">工具</a></nav><main></main><script>console.error("共用的錯")
+const go=()=>{const p=location.hash.slice(2);document.querySelector("main").textContent={"w":"武器清單","w/1":"第一把","w/2":"第二把","t":"工具頁"}[p]||"這是首頁";if(p=="t")console.error("工具壞了")};onhashchange=go;go()</script>""")
+got, maybe, missed, seen = real(spa, ["index.html"], shots)
+assert [(n, t) for _, n, t in seen] == [("index.html", "這是首頁"), ("index.html#/w", "武器清單"), ("index.html#/t", "工具頁"), ("index.html#/w/1", "第一把")] and not missed and got == ["index.html：console.error：共用的錯", "index.html#/t：console.error：工具壞了"] and all(os.path.isfile(os.path.join(shots, f"{n}.png")) for n, *_ in seen), (seen, got); print("PASS opens every view")
 # 只有放到網路上才讀的檔案不是錯；一定會讀的還是要抓
 G = 'if(/^http/.test(location.protocol)){const s=document.createElement("script");s.src="data.js";document.head.append(s);fetch("up.json").catch(()=>{})}'
-g = site("guard", index_html=HEAD + "<h1>內容正常的網站</h1><script src='a.js'></script><img src='no.png'>", a_js=G); got, maybe, _ = real(g, ["index.html"], shots)
+g = site("guard", index_html=HEAD + "<h1>內容正常的網站</h1><script src='a.js'></script><img src='no.png'>", a_js=G); got, maybe, _, _ = real(g, ["index.html"], shots)
 assert got == ["index.html：讀不到 no.png"] and "data.js" in "".join(maybe) and "up.json" in "".join(maybe), (got, maybe)
 # 合成單一檔案：真的打開沒有錯；放不進去的寧可不合成；不能把資料夾外的檔案包進去
 one = site("one", index_html='<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="a.css"><script defer src="b.js"></script></head><body><!-- <script src="gone.js"></script> --><h1 id="t">x</h1><img src="p.svg"><script src="d.js"></script></body></html>', a_css="h1{color:red;background:url(p.svg)}", d_js='window.D="</script><!-- 甲"', b_js='document.getElementById("t").textContent=window.D+"到了"', p_svg='<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>')
