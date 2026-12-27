@@ -684,6 +684,21 @@ def reopen(asked, beat, now, closed):
     return True if now - beat > (6 if closed else 12) else None
 
 
+def busy():
+    """還有工作在做（暫停中的也算）：右下角的圖示會寫出來。"""
+    return bool(engine._running or engine._settling or rsi.S.get("on"))
+
+
+def tell(proc, word):
+    """跟 App 視窗說一句話（看 window/src/main.rs）→ 有沒有說到。用 Chrome 或 Edge 開的視窗聽不到。"""
+    try:
+        proc.stdin.write(word.encode() + b"\n")
+        proc.stdin.flush()
+        return True
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def main():
     show = only_one()
     if show is None:
@@ -711,7 +726,12 @@ def main():
         if proc is not None and proc.poll() == NO_WEBVIEW:
             proc = open_window(url, browser=True)
         closed = proc is None or proc.poll() is not None
+        if closed and proc is not None and proc.poll() == QUIT:
+            break
         if not closed:
+            tell(proc, "busy" if busy() else "idle")
+            if asked and tell(proc, "show"):   # 視窗藏在右下角：叫出來
+                asked = 0
             websearch.watch_ego()
         elif phone.is_on() and proc is not None and proc.args[0] == WINDOW:   # 視窗關了，手機馬上斷開；背景多留 30 秒只是等使用者重開。Chrome 會換手，行程結束不代表視窗關了
             phone.stop(forget=False)
@@ -742,6 +762,7 @@ def main():
     server.shutdown()
 
 
+QUIT = 4   # window/src/main.rs 回報：使用者在右下角的圖示選了「結束」
 NO_WEBVIEW = 3   # window/src/main.rs 回報：這台電腦沒有 WebView2，或視窗開不起來
 
 
@@ -749,7 +770,7 @@ def open_window(url, browser=False):
     """打開 App 的視窗（window/ 裡用 Rust 寫的）。browser：它開不起來，改用 Chrome 或 Edge。"""
     if not browser and os.path.isfile(WINDOW):
         try:
-            return subprocess.Popen([WINDOW, url, os.path.join(storage.APP_DIR, "window-app")])
+            return subprocess.Popen([WINDOW, url, os.path.join(storage.APP_DIR, "window-app")], stdin=subprocess.PIPE)
         except OSError:   # 例如被防毒擋住
             pass
     engine_name, exe = find_browser()

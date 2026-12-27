@@ -31,7 +31,7 @@ try {
     if ((Show-Box $msg "YesNo" "Question") -ne "Yes") { exit 0 }
 
     while (Get-Process ClaudeMuseArena -ErrorAction SilentlyContinue) {
-        if ((Show-Box "$Name 正在執行中，請先關閉它，再按「重試」。" "RetryCancel" "Warning") -ne "Retry") { exit 0 }
+        if ((Show-Box "$Name 正在執行中。請在螢幕右下角的 App 圖示按右鍵，選「結束」，再按「重試」。" "RetryCancel" "Warning") -ne "Retry") { exit 0 }
     }
 
     # 舊版程式檔先移除（你的討論紀錄與設定放在別處，不會被動到）

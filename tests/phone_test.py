@@ -153,4 +153,10 @@ with mock.patch.object(main, "open_window", opened), mock.patch.object(main.prov
     assert req("GET", "/api/state?fast=1", token="x")[0] == 503   # 還留在背景，但手機已經連不上
     main.STATE["last_beat"] = 0; main._k.SetEvent(show[0]); assert until(lambda: len(wins) == 2 and phone._now["state"] == "ready"), (len(wins), phone._now)
     main.STATE["quit"] = True; wins[1].code = 0; t.join(8); assert not t.is_alive() and not phone.is_on(); main.STATE["quit"] = False
+    # 按 X 只是藏到右下角：再開一次 App 會把它叫出來；在圖示選「結束」才馬上停
+    said = []; Win.stdin = type("In", (), {"write": lambda self, x: said.append(x.strip()), "flush": lambda self: None})()
+    show.clear(); wins.clear(); t = threading.Thread(target=main.main, daemon=True); t.start(); assert until(lambda: b"idle" in said), said
+    main.engine._running["x"] = 1; assert until(lambda: b"busy" in said); del main.engine._running["x"]
+    main._k.SetEvent(show[0]); assert until(lambda: b"show" in said) and len(wins) == 1 and t.is_alive()
+    wins[0].code = main.QUIT; t.join(8); assert not t.is_alive() and not phone.is_on() and len(wins) == 1
 print("PASS phone drops when the window closes")

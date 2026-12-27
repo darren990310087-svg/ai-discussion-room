@@ -17,7 +17,7 @@ try {
     if (-not $Quiet -and (Show-Box "確定要解除安裝 $Name 嗎？" "YesNo" "Question") -ne "Yes") { exit 0 }
     while (Get-Process ClaudeMuseArena -ErrorAction SilentlyContinue) {
         if ($Quiet) { exit 1 }
-        if ((Show-Box "$Name 正在執行中，請先關閉它，再按「重試」。" "RetryCancel" "Warning") -ne "Retry") { exit 0 }
+        if ((Show-Box "$Name 正在執行中。請在螢幕右下角的 App 圖示按右鍵，選「結束」，再按「重試」。" "RetryCancel" "Warning") -ne "Retry") { exit 0 }
     }
     $wipeData = $false
     if (-not $Quiet -and (Test-Path $Data)) {

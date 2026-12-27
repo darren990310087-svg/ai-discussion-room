@@ -1057,7 +1057,7 @@ function planBox(c, open) {
 function liveCodeCard(d) {
   const w = d.code.writer, files = d.code.changed || [];
   return `<div class="live-code surface" id="liveCode"><div class="lc-head"><div class="avatar ${w}">${AIS[w]?.L || ""}</div>
-    <div><b>${esc((AIS[w] || { name: w }).name)} 正在寫程式</b><small>寫一個完整功能通常要 3～15 分鐘，請不要關閉 App</small></div><span class="lc-clock">${S.clock || ""}</span></div>
+    <div><b>${esc((AIS[w] || { name: w }).name)} 正在寫程式</b><small>寫一個完整功能通常要 3～15 分鐘，關掉視窗也會在背景繼續做</small></div><span class="lc-clock">${S.clock || ""}</span></div>
     <div class="lc-bar"><i></i></div>
     <div class="files">${files.length ? files.map((f) => `<span class="${f.status}">${f.status} ${esc(f.path)}</span>`).join("") : "<span>正在閱讀專案、規劃要改的地方…</span>"}</div>${planBox(d.code, true)}</div>`;
 }
