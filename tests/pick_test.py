@@ -58,6 +58,7 @@ websearch._run_page = lambda u: ran.append(u) or ("" if "bad" in u else "<p>" + 
 got = websearch.open_pages(["https://a.tw/full", "https://a.tw/plain", "https://a.tw/bad", *(f"https://a.tw/{i}" for i in range(12))])
 assert len(ran) == websearch.MAX_RUNS == 8 and not any("full" in u or "plain" in u for u in ran) and got["https://a.tw/bad"] == thin and "配裝 配裝" in got["https://a.tw/0"][0] and "href=/b" in got["https://a.tw/0"][1] and "x" not in got["https://a.tw/0"][0], ran
 importlib.reload(websearch); assert websearch._run_page("http://a.tw/") == "" == websearch._run_page("file:///C:/Windows/win.ini")
+assert [bulk.vague(x) for x in ("武器傷害向", "換彈方向", "東北向", "單向", "救世主", "KAM - Abyss Glance")] == [True, True, False, False, False, False]
 tries, once = [], websearch._run_once; websearch._run_once = lambda u, ms, secs: tries.append(ms) or ("" if ms == 3000 and "slow" in u else "<p>" + "字" * 600)
 assert len(websearch._run_page("https://a.tw/slow")) > 600 and len(tries) == 2 and websearch._run_page("https://a.tw/ok") and len(tries) == 3; websearch._run_once = once   # 第一次是空的才再開一次
 home = socket.create_server(("127.0.0.1", 0)); home.settimeout(.5)

@@ -544,9 +544,22 @@ def pick_find(sets):
     return f"「{names}」要數多少人用哪一種：優先找很多人各自分享的網站（玩家配裝、投票、評分清單），再找幾篇不同作者的攻略。" if names else ""
 
 
+_WAY = re.compile(r"(?![東西南北上下左右前後內外正反橫直縱單雙]+向)[^\s\d]{3,}(?:向|方向)")
+
+
+def vague(name):
+    """「武器傷害向」「換彈方向」是方向，不是真的名稱；「東北向」「單向」不算。"""
+    return bool(_WAY.fullmatch(str(name).strip()))
+
+
+def vague_items(text):
+    """程式或資料檔裡，拿方向當成一項一項資料的名稱。"""
+    return [n for n in dict.fromkeys(re.findall(r"""["']?\b(?:name|title|label)["']?\s*:\s*["'`]([^"'`\n]{3,30})["'`]""", text)) if vague(n)]
+
+
 def pick_rule(sets):
     names = "、".join(f"{st['title']}的{st['fields'][f]}" for st in sets for f in st.get("pick", ()))
-    return f"\n{names}：App 要數多少人用。用陣列把每一樣分開列（[\"甲\", \"乙\"]），只寫名稱，不要數量和說明；同一頁是為哪個名稱配的就只記在那個名稱，順帶用到的不算；不同的人分享的要各自找不同的網頁，每頁一列。" if names else ""
+    return f"\n{names}：App 要數多少人用。用陣列把每一樣分開列（[\"甲\", \"乙\"]），只寫具體的名稱，不要數量和說明，也不要寫流派或「武器傷害向」這種方向；同一頁是為哪個名稱配的就只記在那個名稱，順帶用到的不算；不同的人分享的要各自找不同的網頁，每頁一列。" if names else ""
 
 
 def votes(st, name, f):
@@ -564,6 +577,11 @@ def votes(st, name, f):
         sets[frozenset(p)] = sets.get(frozenset(p), 0) + 1
     whole = [("、".join(x[0] for k, x in items.items() if k in s), n) for s, n in sorted(sets.items(), key=lambda x: -x[1])]
     return len(pages), sorted(items.values(), key=lambda x: -len(x[1])), sizes[len(sizes) // 2] if sizes else 0, whole
+
+
+def _seen(st, name, f, value):
+    """這個說法，App 有沒有在網頁或檔案上親眼看到。"""
+    return any(k in SEEN and same(_spell(st, f, v), value) for v, _, k in (st["rows"].get(name) or {}).get(f) or [])
 
 
 def _chosen(st, name, f):
@@ -596,7 +614,10 @@ def weigh(st):
                 if total > 1 and len(items) > size:
                     out.append((n, f, [v for v, _ in items[:20]], f"看到 {total} 份，每份通常 {size} 個。各有多少人用：" + "；".join(f"{i}. {v}（{int(100 * len(u) / total + .5)}%，{len(u)} 份）" for i, (v, u) in enumerate(items[:20], 1))
                                 + "。最多人用的整套：" + "；".join(f"{s}（{k} 份）" for s, k in whole[:3])))
-            elif got[0][1] < PASS and len(got) > 1 and got[0][2] and any(clash(got[0][0], x[0]) for x in got[1:]):
+                continue
+            if any(real := [_seen(st, n, f, x[0]) for x in got]):   # 有親眼看到的，就不給選「那一頁其實沒有」的：AI 看到官方網址會以為可信
+                got = [x for x, ok in zip(got, real) if ok]
+            if got[0][1] < PASS and len(got) > 1 and got[0][2] and any(clash(got[0][0], x[0]) for x in got[1:]):
                 out.append((n, f, [x[0] for x in got[:6]], "查到的說法：" + "；".join(f"{i}. {v[:200]}（{k} 個來源：{'、'.join(dict.fromkeys(map(host, urls)))[:120]}）" for i, (v, _, urls, k) in enumerate(got[:6], 1))))
     return out[:MAX_WEIGH]
 
@@ -650,9 +671,12 @@ def grade(st):
             if len(rest) < len(sides) and 100 * _odds([top, *(g for g in rest if g is not top)], trust[f])[0] >= HINT:
                 out[n][f][0] = out[n][f][0][0], HINT, *out[n][f][0][2:]
         if (c := _chosen(st, n, f)) and c["sure"] and out[n][f][0][1] < PASS:   # 沒有一個夠可信：用 AI 判斷比較合理的，但還是「待確認」
+            before = out[n][f][:]
             out[n][f].sort(key=lambda x: x[0] not in c["use"])
-            if out[n][f][0][0] in c["use"]:
+            if out[n][f][0][0] in c["use"] and (_seen(st, n, f, out[n][f][0][0]) or not any(seen(g) for g in sides)):   # 以前的紀錄可能選了「AI 說官網有寫、App 打開卻沒有」的
                 out[n][f][0] = out[n][f][0][0], HINT, *out[n][f][0][2:]
+            else:
+                out[n][f] = before
         for s in {s for g, can in zip(sides, compared.get(id(sides), ())) if can for s in seen(g)}:
             a, b = met.get(s, (0, 0))
             met[s] = a + 1, b + (s in seen(ranked[0][1]))

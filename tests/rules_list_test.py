@@ -33,7 +33,7 @@ g = engine.load_rules("", [a, b]); assert g["missing"] == "b.md" and g["content"
 r = post("/api/rules", {"remove": b}); assert [f["path"] for f in r["rules"]["talk"]["files"]] == [a] and os.path.exists(a)
 w("a.md", "x" * 13000); assert engine.rules_status([a])["over"]
 import rules
-assert list(rules.BUILTIN) == ["資料比對審核規則", "懷疑原則"]
+assert list(rules.BUILTIN) == ["資料比對審核規則", "懷疑原則", "具體原則"]
 assert [b["name"] for b in engine.rules_status([])["builtin"]] == list(rules.BUILTIN)
 for n, x in rules.BUILTIN.items(): assert post("/api/rules/view", {"path": n})["text"] == x
 for own in (None, {"name": "a.md", "content": "規則A"}):   # 不管有沒有自己加規則檔，每個 AI 的指示裡都要有完整的內建規則
@@ -48,7 +48,7 @@ c = storage.load_config(); json.dump({"rules_paths": [a]}, open(storage.CONFIG_P
 z = w("z.md", "規則Z"); main.pick = lambda k: [z]
 r = post("/api/rules", {"mode": "doc"})["rules"]; assert [len(r[k]["files"]) for k in ("talk", "code", "doc")] == [1, 1, 2], r
 r = post("/api/rules", {"mode": "code", "remove": a})["rules"]; assert [len(r[k]["files"]) for k in ("talk", "code", "doc")] == [1, 0, 2] and post("/api/rules/view", {"path": z})["text"] == "規則Z"
-assert "error" in post("/api/rules", {"mode": "x"}) and [b["name"] for b in r["doc"]["builtin"]] == ["懷疑原則"]
+assert "error" in post("/api/rules", {"mode": "x"}) and [b["name"] for b in r["doc"]["builtin"]] == ["懷疑原則", "具體原則"]
 s = engine.Session({"sub": "t", "email": "", "name": "t"}, "q", "", engine.validate_participants([{"ai": "claude"}], 1), {"rules": {"name": "舊", "content": "規則A"}}, storage.load_config())
 engine.refresh_rules(s, "", "code"); assert s.data["rules"]["content"]; s.data["rules_kind"] = "talk"; engine.refresh_rules(s, "", "code"); assert not s.data["rules"]; engine.refresh_rules(s, "", "doc"); assert "規則Z" in s.data["rules"]["content"]
 s.data.update(stage="coding", code={"writer": "claude"}); x = s.base_system("claude", ""); assert "資料比對審核規則" not in x and "懷疑原則" in x and "其他參與者：沒有" in x

@@ -87,4 +87,14 @@ g, met = bulk.grade(st); assert met == {"w.org": (6, 6), "o1.net": (6, 6)} and a
 for a, b, yes in (("271.80", "271.7997", 1), ("2,052.57", "2,052.5667 平方公里", 1), ("271.81", "271.7997", 0), ("2", "2.4", 0), ("2.4", "2.41", 0), ("15.5%", "15.52 秒", 0), ("2026年11月", "民國115年11月底", 1), ("2026年11月 / 民國115年11月", "2026年11月", 1), ("2026年11月", "2026-11", 1), ("2026-11", "2020-11", 0), ("2026年11月", "115年10月底", 0), ("2026年11月開服", "2026年11月", 0)):
     assert bulk.same(a, b) == bulk.same(b, a) == bool(yes) and bulk.clash(a, b) == (not yes), (a, b)
 one = lambda kind: bulk.grade({"name": "c", "title": "市", "from": "web", "official": [], "fields": {"pop": "人口"}, "names": ["甲"], "rows": {"甲": {"pop": [["2,417,792", W, "web"], ["2,418,066", O[0], kind]]}}})[0]["甲"]["pop"][0]
-assert one("weak")[:2] == ("2,417,792", bulk.HINT) and one("web")[1] < bulk.HINT; print("PASS same thing, unseen rival"); print("ALL OK")
+assert one("weak")[:2] == ("2,417,792", bulk.HINT) and one("web")[1] < bulk.HINT; print("PASS same thing, unseen rival")
+
+# 8 AI 說「官網寫的」、App 打開官網卻找不到：不給選，以前選過的也不算；「人」這種單位拿掉存成數字，單位混在一起的照原樣
+st = {"name": "c", "title": "市", "from": "web", "official": ["gov.tw"], "fields": {"pop": "人口"}, "names": ["甲"], "rows": {"甲": {"pop": [["2,417,792", W, "web"], ["2,688,140", O[0], "web"], ["2,485,387 人", "https://gov.tw/", "weak"]]}}}
+(_, _, use, say), = bulk.weigh(st); assert sorted(use) == ["2,417,792", "2,688,140"] and "gov.tw" not in say, (use, say)
+st["chose"] = {"甲": {"pop": {"use": ["2,485,387 人"], "sure": True, "n": 3, "why": "官方"}}}; assert bulk.grade(st)[0]["甲"]["pop"][0][0] != "2,485,387 人"
+st["chose"]["甲"]["pop"]["use"] = ["2,417,792"]; assert bulk.grade(st)[0]["甲"]["pop"][0][:2] == ("2,417,792", bulk.HINT)
+col = lambda t, *v: (lambda w: (w["columns"][1], [r[1] for r in w["rows"]]))(sheets.whole({"name": "z", "fields": {"n": t}}, [{"name": "a", "n": x, "_why": {}, "_other": {}, "_maybe": [], "_unsure": [], "_source": ""} for x in v]))
+assert col("人口", "2,485,387 人", "2,417,792", "") == ({"name": "人口", "kind": "number"}, ["2,485,387", "2,417,792", ""]) and col("重量", "5 kg", "7.5kg") == ({"name": "重量（kg）", "kind": "number"}, ["5", "7.5"])
+for v in (("5 kg", "5000"), ("5 kg", "3 g"), ("5%", "6%"), ("5～10 人", "3 人"), ("10 以上", "3")): assert col("重量", *v) == ({"name": "重量", "kind": "text"}, list(v)), v
+print("PASS unseen not offered, numbers"); print("ALL OK")

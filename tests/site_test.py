@@ -59,6 +59,16 @@ calls.clear(); probs[:] = [["一直壞"]] * 9
 def costly(ai, *a, **k): r = fake(ai, *a, **k); return {**r, "in": 900000 if ai == "gpt" else 1}
 providers.call = costly; d = run(("gemini", "gpt"), "gpt"); assert [c[0] for c in calls] == ["write", "review"] and d["code"]["status"] == "limit", ([c[0] for c in calls], d["code"]["status"])
 probs[:] = []; calls.clear(); d = run(("gemini", "gpt"), "gpt"); assert [c[0] for c in calls] == ["write", "review"] and d["code"]["status"] == "approved" and not d.get("limit_reason"), (calls, d["code"]["status"]); print("PASS reviewed even when writer is out")
+# 真的發生過：沒有查到真名稱，就拿「武器傷害向」這種方向湊成清單。App 要退回去改；一直改不掉的交給審查的人，不能卡住
+for bad, seq in ((1, ["write", "write", "review"]), (9, ["write"] * (e.SITE_FIX_TRIES + 1) + ["review"])):
+    n = [0]; calls.clear(); probs[:] = []
+    def lazy(ai, system, prompt, cfg, **k):
+        r = fake(ai, system, prompt, cfg, **k)
+        if "實際修改" in system: n[0] += 1; names = ("武器傷害向", "元素傷害向", "換彈速度向", "東北向") if n[0] <= bad else ("救世主",); r["text"] = "<<<FILE data.js>>>\nconst a=[" + ",".join(f"{{name:'{x}'}}" for x in names) + f"];//{n[0]}\n<<<END>>>\n好"
+        return r
+    providers.call = lazy; d = run(("gemini", "gpt"), "gpt"); assert [c[0] for c in calls] == seq and d["code"]["status"] == "approved", ([c[0] for c in calls], d["code"]["status"])
+    assert "「武器傷害向」、「元素傷害向」、「換彈速度向」等 3 項是方向" in calls[1][2] and "具體原則" in calls[-1][2]
+providers.call = fake; print("PASS vague names sent back")
 # 按鈕會捲動畫面：拍到的圖不能變成一片空白
 real(site("jump", index_html=HEAD + "<h1>會捲動的網站內容</h1>" + "<p>一段文字</p>" * 20 + '<button onclick="document.querySelector(`h1`).scrollIntoView();this.textContent=1">捲</button>'), ["index.html"], shots); assert os.path.getsize(os.path.join(shots, "1.png")) > 9000, os.path.getsize(os.path.join(shots, "1.png"))
 # 視窗要裝得下整個網頁，固定在底部的選單才拍得到；#/ 開頭的是同一頁切換畫面，不是壞掉的連結

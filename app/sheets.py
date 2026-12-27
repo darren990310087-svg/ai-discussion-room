@@ -101,11 +101,17 @@ def whole(st, rows):
     """App 收集的一組資料 → 一整張工作表，不用 AI 抄。rows：bulk.table 的結果。"""
     names = {"name": "名稱", **st["fields"]}
     plain = lambda v: re.sub(r"^[=\s]+", "", str(v))   # 網頁來的文字不能變成公式
-    number = lambda f: any(r[f] for r in rows) and all(isinstance(_cell(r[f], "number"), (int, float)) and "%" not in r[f] for r in rows if r[f])
+    nums = {}   # 整欄都是數字的 → {欄位: ([數字], 單位)}。「2,485,387 人」要存成數字才能算，單位放到標題；單位不一樣的照原樣當文字
+    for f, t in names.items():
+        got = [re.fullmatch(r"([-−]?[\d,]*\d(?:\.\d+)?)\s*([^\d\s,.%~～\-–以約][^\d%~～\-–]{0,9})?", plain(r[f]).strip()) if r[f] else None for r in rows]
+        units = {(m[2] or "").strip() for m in got if m}
+        if units and all(m and isinstance(_cell(m[1].replace("−", "-"), "number"), (int, float)) for m, r in zip(got, rows) if r[f]) and (len(units) == 1 or len(units - {""}) == 1 and max(units) in t):
+            nums[f] = [m[1].replace("−", "-") if m else "" for m in got], max(units)
+    title = lambda f: names[f] + (f"（{nums[f][1]}）" if f in nums and nums[f][1] and nums[f][1] not in names[f] else "")
     more = {"怎麼選的": lambda r: "\n".join(r["_why"].values()), "別的選擇": lambda r: "\n".join("；".join(v) for v in r["_other"].values() if v),
             "待確認的欄位": lambda r: "、".join(names[f] for f in r["_maybe"]), "沒有查到的欄位": lambda r: "、".join(names[f] for f in r["_unsure"]), "來源": lambda r: r["_source"]}
-    return {"columns": [*({"name": t, "kind": "number" if number(f) else "text"} for f, t in names.items()), *({"name": t, "kind": "text"} for t in more)],
-            "rows": [[*(plain(r[f]) for f in names), *(plain(get(r)) for get in more.values())] for r in rows]}
+    return {"columns": [*({"name": title(f), "kind": "number" if f in nums else "text"} for f in names), *({"name": t, "kind": "text"} for t in more)],
+            "rows": [[*(nums[f][0][i] if f in nums else plain(r[f]) for f in names), *(plain(get(r)) for get in more.values())] for i, r in enumerate(rows)]}
 
 
 def clean(j, ready=()):
