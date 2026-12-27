@@ -17,9 +17,9 @@ f = os.path.join(T, "a.html"); open(f, "w", encoding="utf-8").write("舊內容")
 def new(ais=("claude", "gpt"), **o):
     left.clear(); left.update(claude=90, gpt=90, gemini=90); calls.clear()
     return engine.start(U, "題目", "", [{"ai": a, "role": "qa", "cap_pct": 5} for a in ais], {"quota_mode": "percent", "clarify": False, "max_rounds": 2, "files": engine.load_attachments([{"name": "a.html", "path": f}]), **o})
-# 1 輪數到了停下：加 0 也能繼續，而且不寫「續加額度」（第 3 輪：2 個 AI、1 次「是不是卡住」、1 次結論）
+# 1 輪數到了停下：加 0 也能繼續，而且不寫「續加額度」（第 3 輪：2 個 AI、1 次「是不是卡住」、1 次重新判斷、1 次結論）
 i = new(); d = wait(i); assert d["status"] == "limit"; n = len(calls)
-engine.extend(U, i, {"claude": {"pct": 0}, "gpt": {"pct": 0}}, 1); d = wait(i); assert len(calls) == n + 4 and d["max_rounds"] == 3
+engine.extend(U, i, {"claude": {"pct": 0}, "gpt": {"pct": 0}}, 1); d = wait(i); assert len(calls) == n + 5 and d["max_rounds"] == 3
 assert any(m["body"].startswith("繼續討論到第 3 輪：沿用原本額度") for m in d["messages"]); print("PASS zero after rounds")
 # 2 全部重跑：新的一場、原本的留著、輪數用原本選的、檔案重新讀、設定一樣
 open(f, "w", encoding="utf-8").write("新內容"); before = storage.load_debate("t", i); seen.clear(); j = engine.rerun(U, i); e = wait(j)

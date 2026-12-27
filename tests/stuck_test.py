@@ -11,7 +11,7 @@ Q = lambda i=1: '```json\n{"questions":[{"q":"要快還是要便宜%d？","optio
 def use(judge, say=lambda pr: "disagree"):
     calls.clear()
     def fake(ai, system, prompt, cfg, **k):
-        kind = "judge" if "是不是卡住了" in prompt else "sum" if "會議書記" in system else "talk"; calls.append((kind, ai, system, prompt))
+        kind = "judge" if "是不是卡住了" in prompt else "sum" if "會議書記" in system else "again" if "判斷清楚" in system else "talk"; calls.append((kind, ai, system, prompt))
         if kind == "judge": return {"text": judge(sum(c[0] == "judge" for c in calls)), "in": 1, "out": 1, "cost": 0}
         return {"text": "【答案】結論" if kind == "sum" else J(say(prompt)), "in": 1, "out": 1, "cost": 0}
     p.call = fake

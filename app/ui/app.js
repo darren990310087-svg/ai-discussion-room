@@ -993,11 +993,6 @@ function render(d) {
         parts.push(`${name} ${fmt(u)} / ${fmt(cap.tok)}`); ratios.push(u / cap.tok);
       }
     }
-    const t = coding && d.code.total;
-    if (t && (t.pct || t.tok)) {   // 全部 AI 加起來的總上限
-      const u = t.pct ? Math.round(Object.values(q.used || {}).reduce((a, b) => a + b, 0) * 10) / 10 : (d.code.used || 0) - (d.code.seg_used || 0);
-      parts.push(t.pct ? `總計 ${u}% / ${t.pct}%` : `總計 ${fmt(u)} / ${fmt(t.tok)}`); ratios.push(u / (t.pct || t.tok));
-    }
     const r = Math.min(100, Math.max(0, ...ratios) * 100);
     $("budgetName").textContent = d.code?.doc?.draw ? "畫圖額度" : d.code?.doc ? "做文件額度" : coding ? "寫程式額度" : "討論額度";
     budgetBar(r);
@@ -1137,41 +1132,20 @@ function extendCard(d, coding) {
   const rows = d.participants.map((p) => {
     const pct = q.mode === "percent" && q.start && p.ai in q.start && caps[p.ai]?.pct;
     return `<label>${esc((AIS[p.ai] || { name: p.ai }).name)} 再加 <span class="cap-in"><input data-ext="${p.ai}" data-kind="${pct ? "pct" : "tok"}" type="number" min="0" step="${pct ? 1 : 5000}" value="${!coding ? 0 : pct ? 5 : 30000}"><i>${pct ? "%" : "tokens"}</i></span></label>`;
-  }).join("");
+  }).join(""), solo = coding && d.participants.filter((p) => !isOut(d, p.ai)).length < 2;
   return `<div class="card surface extend-card"><h3>${coding ? "要讓 AI 接著做完嗎？" : "還沒滿意？繼續討論"}</h3>
     <p class="desc">${d.final?.reason || d.limit_reason ? `停下原因：${esc(plain(d.final?.reason || d.limit_reason)).replace(/。$/, "")}。` : ""}從中斷的地方接著做，不用重來。填 0 代表那個 AI 不加${coding ? "" : "，沿用原本剩下的額度"}。${!coding && Object.keys(d.left || {}).length ? `<br>${esc(Object.keys(d.left).map((a) => (AIS[a] || { name: a }).name).join("、"))} 已退出：有加額度就會回到討論，填 0 就繼續不參加。` : ""}</p>
-    <div class="code-form">${rows}<label${coding && d.participants.filter((p) => !isOut(d, p.ai)).length < 2 ? ' class="hidden"' : ""}>${coding ? (d.code.doc ? "再審稿幾輪" : "再審查幾輪") : "再討論幾輪"}（上限 ${coding ? 4 : 8}） <input id="extRounds" type="number" min="1" max="${coding ? 4 : 8}" value="${coding ? 1 : 2}"></label></div>
-    ${coding && (d.code.total?.pct || d.code.total?.tok) ? totalRow(d, "extTotal", "總上限再加", "全部 AI 加起來再多用", d.code.total.pct ? d.participants.filter((p) => caps[p.ai]?.pct).length * 5 : d.participants.length * 30000) : ""}
+    <div class="${capGrid(d.participants.length + !solo)}">${rows}<label${solo ? ' class="hidden"' : ""}>${coding ? (d.code.doc ? "再審稿幾輪" : "再審查幾輪") : "再討論幾輪"}（上限 ${coding ? 4 : 8}） <input id="extRounds" type="number" min="1" max="${coding ? 4 : 8}" value="${coding ? 1 : 2}"></label></div>
     <label class="switch" title="之後再到上限時自動續加（額度只剩 2% 時一定會停）"><input type="checkbox" id="extAuto" ${a.on ? "checked" : ""}><span></span>之後到上限也自動續加（最多 ${a.max || 5} 次）</label>
     ${coding ? "" : `<textarea data-keep="extText" id="extText" rows="2" maxlength="5000" placeholder="還想問什麼、補充什麼？AI 會先看這裡再接著討論（可不填）"></textarea><div class="attach-list hidden" id="cardFiles"></div>`}
     <div class="row end">${coding ? "" : cardPlus() + dropBtn(d, d.limit_ai)}<button class="btn primary" id="extendBtn">${coding ? "加額度，接著做" : "繼續討論"}</button></div></div>`;
 }
-// 寫程式總上限（全部 AI 加起來）。% 模式：各帳號用掉的 % 加總；Token 模式：token 總數。填 0 = 不限總量
-const totalUnit = (d) => (d.quota?.mode === "percent" ? "pct" : "tok");
-function codeTotalDefault(d) {
-  const u = totalUnit(d), ps = d.participants.filter((p) => u === "tok" || pctOf(d, p.ai));
-  return (ps.length ? ps : d.participants).reduce((a, p) => a + codeCapOf(p.ai)[u], 0);
-}
-function totalRow(d, id, title, lead, value) {
-  const pct = totalUnit(d) === "pct";
-  return `<div class="total-row"><div><b>${title}</b><small>${lead}${pct ? "（各 AI 用掉的 % 加總）" : ""}，誰先到上限就先停；填 0 代表不限總量</small></div>
-    <span class="num-pill wide"><input id="${id}" data-keep="${id}" data-kind="${pct ? "pct" : "tok"}" type="number" min="0" step="${pct ? 1 : 10000}" value="${value}"><i>${pct ? "%" : "tokens"}</i></span></div>`;
-}
-// 各 AI 的欄位改了、總上限還沒手動改過 → 總上限跟著變成加總
-function linkTotal(sel, totalId) {
-  const tot = $(totalId); if (!tot) return;
-  tot.oninput = () => (tot.dataset.touched = "1");
-  document.querySelectorAll(sel).forEach((el) => (el.oninput = () => {
-    if (tot.dataset.touched) return;
-    const same = [...document.querySelectorAll(sel)].filter((x) => x.dataset.kind === tot.dataset.kind);
-    tot.value = same.reduce((a, x) => a + Math.max(0, +x.value || 0), 0);
-  }));
-}
-const totalOf = (id) => { const el = $(id); return el ? { [el.dataset.kind]: Math.max(0, +el.value || 0) } : null; };
 // AI 判斷不需要寫程式：卡片收起來，只留一個「還是要寫程式」的按鈕
 function noCodeCard() {
   return `<div class="nocode surface"><span>AI 們判斷這個問題<b>不需要寫程式</b>，上面的答案就是結論。</span><button class="btn ghost tiny" id="forceCodeBtn">還是要寫程式</button></div>`;
 }
+// 兩格和四格排成兩欄，其他三欄：不會空一大塊或最後一排只剩一格
+const capGrid = (n) => `code-form${n === 2 || n === 4 ? " two" : ""}`;
 // 每個 AI 這次的上限（寫程式、做文件各自一組，可以改）
 const pctOf = (d, ai) => d.quota?.mode === "percent" && d.quota.start && ai in d.quota.start && d.quota.caps?.[ai]?.pct;   // 查不到 % 的 AI 用 tokens 算
 const capInputs = (d, key) => d.participants.map((p) => {
@@ -1184,12 +1158,12 @@ function codeStartCard(d) {
   const c = S.config, need = d.needs_code === true;
   return `<div class="card surface ${need ? "need-code" : ""}">${need ? `<div class="need-badge">AI 們判斷這個問題需要寫程式，選好資料夾就能開始</div>` : ""}<h3>${need ? "進入寫程式階段" : "要讓 AI 們一起把它寫出來嗎？"}</h3><p class="desc">一位 AI 負責寫程式，其他 AI 審查程式碼並要求修正，直到審查通過或達到上限。完成後你可以再提出修正意見。</p>
     <div class="row"><button class="btn ghost" id="codeFolderBtn">${ic("folder")}${d.folder ? "更換" : "選擇"}專案資料夾</button><span class="folder" id="codeFolder" data-folder="${esc(d.folder)}">${esc(d.folder || "尚未選擇（可選空資料夾建立新專案）")}</span></div>
-    <div class="code-form">
+    <div class="code-form two">
       <label>誰來寫程式 <select id="codeWriter">${d.participants.map((p) => `<option value="${p.ai}" ${p.ai === "claude" ? "selected" : ""}>${esc(label(d, p.ai))}</option>`).join("")}</select></label>
       <label>審查最多幾輪（上限 4） <input id="codeRounds" type="number" min="1" max="4" value="${c.review_rounds}"></label>
-      ${capInputs(d, "ccap")}
     </div>
-    ${totalRow(d, "codeTotal", "寫程式總上限", "全部 AI 加起來最多用", codeTotalDefault(d))}
+    <b>寫程式上限</b><p class="desc">每個 AI 這次最多能用掉多少額度，到了就停。跟討論分開算，已照主畫面設定填好，可以改。</p>
+    <div class="${capGrid(d.participants.length)}">${capInputs(d, "ccap")}</div>
     <div class="warnbox">AI 會<b>直接修改</b>你選的資料夾中的檔案（不會執行任何指令）。開始前會自動備份文字檔，之後可一鍵還原。建議專案先用 Git 保存一次。<br>Claude 寫程式會直接編輯檔案；其他 AI 則輸出完整檔案內容，由 App 寫入。</div>
     <div class="row end"><button class="btn primary big" id="codeStartBtn">開始一起寫程式</button></div></div>`;
 }
@@ -1201,7 +1175,7 @@ function docStartCard(d) {
     <p class="desc">分工：每份工作最多選兩個 AI 分著做（Excel 表格只能一個），不選就自動分配。</p><div class="picks" id="docPicks"></div>
     <div class="code-form"><label>審稿最多幾輪（上限 4） <input id="docRounds" data-keep="docRounds" type="number" min="1" max="4" value="1"></label></div>
     <b>做文件上限</b><p class="desc">每個 AI 這次最多能用掉多少額度，到了就停。跟討論、寫程式分開算，已照主畫面設定填好，可以改。</p>
-    <div class="code-form">${capInputs(d, "dcap")}</div>
+    <div class="${capGrid(d.participants.length)}">${capInputs(d, "dcap")}</div>
     <p class="desc">圖片是 AI 畫的圖表和示意圖，不是照片。</p>
     <div class="row end"><button class="btn primary big" id="docStartBtn">開始製作</button></div></div>`;
 }
@@ -1308,12 +1282,11 @@ function bindCards(d) {
   on("answerBtn", () => { const q0 = d.q_from || 0; sendCard("answer", { answers: d.questions.slice(q0).map((_, k) => answerOf(d, q0 + k)) }); });
   on("skipBtn", () => sendCard("answer", { skip: true }));
   on("forceCodeBtn", () => { S.forceCode = { ...(S.forceCode || {}), [id]: true }; S.sig = ""; render(d); bindCards(d); });
-  linkTotal("[data-ccap]", "codeTotal"); linkTotal("[data-ext]", "extTotal");
   on("codeFolderBtn", async () => { const f = await pickFolder(); if (f) { $("codeFolder").textContent = f; $("codeFolder").dataset.folder = f; } });
   on("codeStartBtn", async () => {
     const folder = $("codeFolder").dataset.folder; if (!folder) return toast("請先選擇專案資料夾");
     if (!confirm(`AI 會修改這個資料夾中的檔案：\n${folder}\n\n（已自動備份，可一鍵還原）確定開始？`)) return;
-    const body = { folder, writer: $("codeWriter").value, review_rounds: +$("codeRounds").value, caps: capValues("ccap"), total: totalOf("codeTotal") };
+    const body = { folder, writer: $("codeWriter").value, review_rounds: +$("codeRounds").value, caps: capValues("ccap") };
     const go = async (reload) => { await askReuse((reuse) => api(`/api/debate/${id}/code`, { ...body, reload, reuse })); S.sig = ""; S.tickAt = 0; tick(); };
     try { await go(false); }
     catch (e) {
@@ -1365,7 +1338,7 @@ function bindCards(d) {
     const auto = { ...S.auto, on: $("extAuto").checked };
     if (!confirm(extendSummary(d, extra, auto, fresh))) return;
     btn.disabled = true; btn.textContent = "啟動中…";
-    try { await api(`/api/debate/${id}/extend`, { extra, rounds: +$("extRounds").value, auto, total: totalOf("extTotal"), ...($("extText") ? { text: $("extText").value, files: sendable(t.files), folder: t.folder } : {}) }); if (S.card === t) S.card = newSpot("cardFiles"); toast("繼續中…"); S.sig = ""; S.tickAt = 0; tick(); }
+    try { await api(`/api/debate/${id}/extend`, { extra, rounds: +$("extRounds").value, auto, ...($("extText") ? { text: $("extText").value, files: sendable(t.files), folder: t.folder } : {}) }); if (S.card === t) S.card = newSpot("cardFiles"); toast("繼續中…"); S.sig = ""; S.tickAt = 0; tick(); }
     catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = was; }
   });
   on("redoBtn", async (e) => { e.target.disabled = true; try { await api(`/api/debate/${id}/redo-data`, {}); toast("正在重新整理資料…"); } catch (x) { toast(x.message, true); } S.sig = ""; S.tickAt = 0; tick(); });

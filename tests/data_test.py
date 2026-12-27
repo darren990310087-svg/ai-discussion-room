@@ -326,4 +326,16 @@ with mock.patch.object(providers, "find_agy", lambda p="": sys.executable), mock
     try: providers.call("gemini", "系\0統", "位置\0代頓", {**storage.load_config(), "gemini_auth": "cli"})
     except providers.ProviderError: pass   # 只看送出去的內容
 assert sent and "代頓" in sent[0][-1] and not any("\0" in a for a in sent[0]), sent; print("PASS no NUL to AIs")
+# 19 真的發生過（2026-12-27）：最近 41 頁只有 5 頁有用，還一直讀 TapTap 的標籤頁；使用者說先查的也一直沒輪到
+bad, good = [f"https://tap.cn/moment/{k}" for k in range(20)], [f"https://db.gg/w/{k}" for k in range(20)]
+assert bulk.dry(bad, set(bad[-2:])) and not bulk.dry(bad, set(bad[-3:])) and not bulk.dry(bad[:15], set()) and not bulk.dry(good, set(good))
+got = sorted(["https://db.gg/tag/x", "https://bbs.tw/B.php", "https://tap.cn/moment/99", "https://new.gg/tags-guide", "https://db.gg/w/99"], key=bulk.page_order(bad + good[:4], set(good))); assert got == ["https://new.gg/tags-guide", "https://db.gg/w/99", "https://tap.cn/moment/99", "https://db.gg/tag/x", "https://bbs.tw/B.php"], got
+x = bare(done=False); s.data["code"].update(data=[x], pages={"todo": bad[8:], "seen": bad[:8], "bad": {}, "later": good, "for": ["guns"]}); s.data["web"] = True; s.spare = lambda part=1: ["gpt"]; s.stop_flag.clear(); opened = []
+websearch.open_pages = lambda urls: opened.extend(urls) or {u: ("沒有清單上的東西 " + "字 " * 300, "") for u in urls}; s.fan = lambda *a, **k: (_ for _ in ()).throw(AssertionError("沒有用的頁不能花額度")); s.read_pages()
+assert opened[:8] == good[:8] and len(opened) == 16 and len(s.data["code"]["pages"]["seen"]) == 24, opened   # 沒用的網站排後面；連續 16 頁沒用就停
+s.data["code"]["pages"]["for"] = ["guns"]; opened.clear(); x["done"] = False; s.read_pages(); assert not opened   # 再按一次繼續查也不會又去讀
+import types; order = []; two = [bare(name=n, done=False, listed=False) for n in ("a1", "b1")]; t = types.SimpleNamespace(data={"code": {"data": two, "first": ["b1"], "data_for": 0, "search": True}, "messages": [], "web": True}, stop_flag=s.stop_flag)
+for n in ("save", "seed_names", "tidy_names", "recheck", "same_words", "page_dates", "weigh_data", "sift_data", "put_data", "keep_data", "add", "set_phase"): setattr(t, n, lambda *a, **k: None)
+t.spare = lambda part=1: ["gpt"]; t.read_pages = lambda: order.append("pages"); t.fill_text = t.fill_table = None; t.fill_web = lambda st: (order.append(st["name"]), st.update(done=True)); t.fill_sets = lambda sets: e.Session.fill_sets(t, sets)
+e.Session.collect(t); assert order == ["b1", "pages", "a1"], order; print("PASS dry pages, first sets")
 print("ALL OK")

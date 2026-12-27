@@ -202,6 +202,7 @@ SLOW_AIS = {"grok"}         # 本來就比較慢的，多給時間。拿到一�
 LONG_WAIT = 150             # 題目是做長文字（簡報、Word、文案…）時，討論改等這麼久，加上再等一次最多 5 分鐘
 LONG_TEXT = re.compile(r"簡報|投影片|講稿|文案|文檔|文件|文章|報告|論文|企劃|劇本|小說|自傳|履歷|ppt|slides?(?![a-z])|(?<![a-z])(word|docx?)(?![a-z])", re.I)
 MANY, ASKED = 8, re.compile(r"^[ \t]*[(（]?(?:Q|第)?[ \t]*\d{1,3}[ \t]*(?:[.、)）:：]|題)(?!\d)|[?？][ \t]*$", re.M | re.I)   # 一次問這麼多題（有編號或問號結尾的行）也算長文字
+UNSOLVED = re.compile(r"無法確認|無法確定|未確認|無解|算不出")   # 提案裡還有沒有結論的項目
 CUT_MIN = 300               # 沒寫完的發言至少要這麼多字才留下來，太短的沒有參考價值
 WAIT = 90                   # 討論時等一個 AI 幾秒。時間到還連著就再等一次；斷線接不回來，或第二次也沒等到，就先退出（見 watch）
 IMAGE_WAIT = 150            # 畫圖時等幾秒，規則一樣。實測平常 35~103 秒；2026-12-22 有兩次 450 秒，是送出後乾等 6 分鐘，不是畫得久
@@ -1085,6 +1086,17 @@ def apply_file_blocks(folder: str, text: str, refused=None, blocked=None, failed
 
 # ---------------- 解析 AI 輸出 ----------------
 JSON_TAIL = re.compile(r"```json\s*(\{.*?\})\s*```|(\{[^{}]*\"(?:stance|questions|approve|read|proposal|worth|items|pages|add|done|user)\"[\s\S]*\})\s*$", re.S)
+
+
+def same_answer(a, b):
+    """兩個短答案是不是同一個：不管空白和標點；一個多寫了單位（30 和 30 小時）也算，數字不同就不算。"""
+    a, b = (gate._norm(x).strip("。.，,、；;：:*") for x in (a, b))
+    num = lambda s: re.findall(r"\d+(?:\.\d+)?", s)
+    return bool(a and b) and (a == b or bool(num(a)) and num(a) == num(b) and (a in b or b in a))
+
+
+def judged(redo):
+    return "\n".join(f"- {x['mark']}｜{x['item']}：{x['answer']}" + (f"（{x['how']}）" if x.get("how") else "") for x in redo)
 
 
 def split_json(text: str):
@@ -2441,7 +2453,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
     def check_final(self, text, msgs, tail):
         """整理好的答案交給另一個 AI，跟大家一開始各自寫的答案逐項對照：寫錯的改掉，漏掉的補回來。短的答案不用。"""
         wrote = self.cheap_ai()[0]
-        on = sorted((a for a in self.ais() if a != wrote), key=lambda a: providers.model_iq(str(self.cfg.get(providers.model_key(a, self.cfg)) or "")), reverse=True)
+        on = sorted((a for a in self.ais() if a != wrote), key=lambda a: providers.ai_iq(a, self.cfg), reverse=True)
         if not on or self.stop_flag.is_set() or max(len(m["proposal"]) for m in msgs) < gate.SHRINK:
             return text
         self.set_phase(f"{self.label(on[0])} 正在核對最終答案…", on[0])
@@ -2480,6 +2492,88 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             self.add(agent="system", kind="note", body=f"🔎 {self.name(on[0])} 核對過最終答案：改正 {done} 處，補回漏掉的 {len(add)} 項。")
         return text
 
+    def solve_again(self, msgs):
+        """有爭議或沒有結論的項目：在場最強的 AI 從頭判斷，跟目前的答案不一樣就再獨立判斷一次，兩次以上一樣才算數
+        → [{item, answer, how, mark}]，mark 是 確認、改正、未確認。每一種題目都適用。
+        只問同不同意沒有用：弱的會照抄別人的；只重算一次也不行：真的測過（2026-12-28），改對 1 題、改錯 3 題。"""
+        on = sorted(self.ais(), key=lambda a: providers.ai_iq(a, self.cfg), reverse=True)
+        if len(on) < 2 or self.stop_flag.is_set() or not (any(m["stance"] == "disagree" for m in msgs) or UNSOLVED.search(msgs[-1]["proposal"])):
+            return []
+        first = "\n\n".join(f"## 第 {i} 份\n{m['proposal'][:8000]}" for i, m in enumerate((m for m in msgs if m["stance"] == "open"), 1))
+        how = """
+- 推理、計算：從題目重新算到底，再把答案代回每一個條件；資料都在題目裡，不可以寫無法確認。
+- 事實、數字：看原始來源和日期，同一個出處轉載很多次只算一個；how 附上依據。真的沒有依據才寫無法確認，並寫出缺什麼，不可以憑印象補。
+- 做法、選擇：照使用者的需求和限制比較好處和代價，選出一個，how 寫為什麼。"""
+
+        def ask(ai, prompt, key, system="你負責把還沒有定論的項目判斷清楚。使用繁體中文。看依據，不看人數，也不要取中間。", **kw):
+            if hit := self.over_cap(self.caps()):   # 每一次都先看額度：這一步是多花的，不能超過使用者設的上限
+                raise providers.QuotaError(hit[1])
+            j = split_json(self.call(ai, system, prompt, max_tokens=16000, timeout=600, **kw)["text"])[1].get(key)
+            return [{k: re.sub(r"^第\s*\d+\s*[題题項项]\s*[＝=:：]\s*", "", str(v if v is not None else "").strip()) for k, v in x.items()} for x in j if isinstance(x, dict)] if isinstance(j, list) else []
+        given = self.context(include_digest=False)
+        try:
+            self.set_phase(f"{self.label(on[0])} 正在重新判斷有爭議的項目…", on[0])
+            redo = ask(on[0], given + f"""
+
+# 大家一開始各自的答案（不知道是誰寫的，可能全部都錯）
+{first}
+
+# 目前的答案
+{msgs[-1]['proposal'][:8000]}
+
+先挑出要重新判斷的：各份答案不一樣、會讓使用者得到不同的結論、數字或做法的，或目前寫著無法確認、無解的。只差在用詞、使用者已經決定好的、要看檔案但上面沒有附的，都不挑。一項都沒有就給空的。
+挑出來的每一項都自己從頭來，先有答案再跟上面比，不要直接從上面挑一個：{how}
+```json
+{{"redo": [{{"item": "哪一項，寫到沒看過上面答案的人也知道是在問什麼", "now": "目前的答案", "answer": "你的答案，照使用者要的格式", "how": "關鍵步驟或依據，80 字內"}}]}}
+```""", "redo", web=True)
+            redo = [x for x in redo if x.get("item") and x.get("answer")][:40]
+            for x in redo:
+                x["mark"] = "確認" if same_answer(x["answer"], x.get("now")) else ""
+            left = [x for x in redo if not x["mark"]]
+            if left and not self.stop_flag.is_set():
+                self.set_phase(f"{self.label(on[0])} 正在獨立再判斷一次不一樣的項目…", on[0])
+                again = ask(on[0], given + "\n\n# 這次只要回答這幾項\n" + "\n".join(f"{n}. {x['item']}" for n, x in enumerate(left, 1)) + f"""
+
+每一項都自己從頭來：{how}
+```json
+{{"redo": [{{"n": 1, "answer": "你的答案，照使用者要的格式", "how": "關鍵步驟或依據，80 字內"}}]}}
+```""", "redo", web=True)
+                second = {x.get("n"): x for x in again if x.get("answer")}
+                for n, x in enumerate(left, 1):
+                    y = second.get(str(n)) or {"answer": "", "how": ""}
+                    x["two"] = y["answer"]
+                    if same_answer(x["answer"], x["two"]):
+                        x["mark"] = "改正"
+                    elif same_answer(x.get("now"), x["two"]):
+                        x.update(mark="確認", how=y.get("how") or "")
+                # 短的答案（數字、名稱）App 自己比；寫成句子的，意思一樣用詞也會不同 → 請 AI 比
+                words = [x for x in left if not x["mark"] and x["two"] and max(len(x["answer"]), len(x["two"]), len(x.get("now") or "")) > 20]
+                if words and not self.stop_flag.is_set():
+                    ai, model = self.cheap_ai()
+                    got = ask(ai, "\n".join(f"{n}. {x['item']}\n   甲：{x.get('now') or '（沒有）'}\n   乙：{x['answer']}\n   丙：{x['two']}" for n, x in enumerate(words, 1)) + """
+
+每一項有三個答案。使用者照著做會得到一樣的結果，就算一樣；數字、選擇或結論不同就是不一樣。same 只能寫「乙丙」「甲丙」或「都不一樣」；三個都一樣寫「甲丙」。
+```json
+{"same": [{"n": 1, "same": "乙丙"}]}
+```""", "same", system="你負責比對答案的意思一不一樣，不用判斷誰對。使用繁體中文。", model_override=model, effort="low")
+                    for x in got:
+                        if str(x.get("n")).isdigit() and 1 <= int(x["n"]) <= len(words):
+                            words[int(x["n"]) - 1]["mark"] = {"乙丙": "改正", "甲丙": "確認"}.get(x.get("same"), "")
+        except providers.Cancelled:
+            raise
+        except providers.ProviderError:   # 少了這一步還是有答案，不能因此整份丟掉
+            return []
+        for x in redo:
+            now = x.get("now") if not UNSOLVED.search(x.get("now") or "無解") else ""
+            if x["mark"] == "確認":
+                x["answer"] = x["now"]
+            elif not x["mark"]:   # 每次都不一樣：不能因為是最後算的就蓋掉
+                other = "、".join(dict.fromkeys(a for a in (x["answer"], x.get("two")) if a))
+                x.update(mark="未確認", answer=now or other, how=f"另外算出 {other}，每次都不一樣" if now else "每次都不一樣")
+        if redo:
+            self.add(agent="system", kind="note", body=f"🧮 {self.name(on[0])} 重新判斷了 {len(redo)} 項有爭議或沒有結論的，兩次以上一樣才算數：\n" + judged(redo))
+        return redo
+
     def finalize(self, status):
         self.closing = True   # 從這裡開始的補充來不及處理：say() 會直接告訴使用者
         msgs = self.debate_msgs()
@@ -2493,13 +2587,15 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         unsure = list({c["text"]: c for c in claims if not c["ok"] and c["text"] not in sure}.values())
         final["checked"], final["unsure"] = len(sure), unsure
         if self.cfg["final_synthesis"] and msgs and not getattr(self, "deleted", False):   # 已經刪掉的不用再花額度整理
-            self.set_phase("整理最終答案…", self.cheap_ai()[0])
             try:
+                redo = [] if status == "stopped" or final["reason"] else self.solve_again(msgs)
+                new = "\n\n# 重新判斷過的項目（這幾項以這裡為準，上面不一樣的都不要用）\n" + judged(redo) if redo else ""
+                self.set_phase("整理最終答案…", self.cheap_ai()[0])
                 left = self.data.get("left") or {}
                 keep = msgs[-2 * len(self.ais()):]
                 gone = [m for m in ({m["agent"]: m for m in msgs if m["agent"] in left}).values() if m not in keep]
                 tail = "\n".join(f"- {self.label(m['agent'])}（第{m['round']}輪，{m['stance']}"
-                                 f"{'，之後退出' if m['agent'] in left else ''}）：{p}" for m, p in proposals(gone + keep))
+                                 f"{'，之後退出' if m['agent'] in left else ''}）：{p}" for m, p in proposals(gone + keep)) + new
                 why = "\n\n".join(f"### {self.label(m['agent'])}\n{m['body'][:3000]}" for m in [*last, *self.cuts()])   # 只看提案會漏掉理由和例外
                 ask = (self.context(include_digest=False) + f"\n\n# 討論中的提案演進\n{tail}\n\n# 每個 AI 最後一次發言的理由\n{why}\n\n" +
                        ("大家已達成共識。請寫出給使用者的最終答案（先用一兩句話講結論，再條列重點，具體可執行）。"
@@ -2525,6 +2621,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 ask += ("\n\n第一行只寫「【答案】」，下一行開始就是給使用者看的完整答案，不要寫草稿或筆記。最後另起一行，只寫「需要寫程式：是」或「需要寫程式：否」。" + NEEDS_CODE)
                 if self.data.get("draw") is None:   # 沒有先分析的，在這裡判斷
                     ask += "使用者要的是一張圖時，那一行改寫「需要寫程式：畫圖」。" + NEEDS_DRAW
+                ask += new and "\n\n再提醒一次：「重新判斷過的項目」的答案要照寫，不可以寫回舊的；標「未確認」的，答案旁邊要註明未確認。" + new
                 for _ in range(2):   # AI 偶爾只交出自己的草稿：開頭的標記和最後一行都沒有，就再問一次
                     r = self.call(self.cheap_ai()[0], "你是中立的會議書記，負責把專業討論整理成一般人看得懂的說明。使用繁體中文。", ask,
                                   max_tokens=16000, timeout=600)   # 使用者看的就是這一份：用他選的模型寫
@@ -2548,6 +2645,10 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                     final["unresolved"] = unresolved.strip()
                 if status != "stopped" and not final["reason"]:
                     text = self.check_final(text, msgs, tail)
+                # 真的發生過：重新算對了，整理的人還是寫舊的。shortcut: 只看答案有沒有出現在文字裡，太長的答案不比，要更準再逐項對照
+                lost = [x for x in redo if x["mark"] != "未確認" and len(x["answer"]) <= 20 and gate._norm(x["answer"]) not in gate._norm(text)]
+                if lost:
+                    text += "\n\n**更正（以這裡為準）**\n" + "\n".join(f"- {x['item']}：{x['answer']}" for x in lost)
                 final["text"] = text.strip() + ("\n\n**要做的項目**\n" + "\n".join(f"- {x}" for x in final["items"]) if final["items"] else "")
                 final["unsure"] += [c for c in self.unseen(final["text"]) if c["text"] not in {x["text"] for x in unsure}]
             except Exception as e:
@@ -2709,13 +2810,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         while True:   # 續加後一定再檢查一次；自動續加有次數上限、退出的 AI 會越來越少，所以會停
             hit = self.over_cap(caps, code)
             if not hit:
-                msg = self.total_hit() if code else None   # 寫程式：全部 AI 加起來的總上限
-                if not msg:
-                    return False
-                if self.auto_extend_total():
-                    continue
-                self.data["limit_reason"] = msg
-                return True
+                return False
             ai, msg, floor = hit
             if floor or not self.auto_extend(ai, caps, code):
                 self.data["limit_reason"], self.data["limit_ai"] = msg, ai
@@ -2749,51 +2844,6 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         cap[k] = round(new, 1) if k == "pct" else int(new)
         return f"上限 {old:g}% → {cap[k]:g}%" if k == "pct" else f"上限 {old:,} → {cap[k]:,} tokens"
 
-    def code_seg_used(self):
-        c = self.data["code"]
-        return c.get("used", 0) - c.get("seg_used", 0)
-
-    def total_used(self):
-        """寫程式這一段，全部 AI 加起來用了多少：(數字, 單位)。"""
-        t = self.data["code"].get("total") or {}
-        if t.get("pct"):
-            return round(sum((self.data["quota"].get("used") or {}).values()), 1), "pct"
-        return self.code_seg_used(), "tok"
-
-    def total_hit(self):
-        t = self.data["code"].get("total") or {}
-        if not (t.get("pct") or t.get("tok")):
-            return None
-        u, unit = self.total_used()
-        if unit == "pct" and u >= t["pct"]:
-            return f"寫程式全部 AI 加起來已用掉 {u:g}%（總上限 {t['pct']:g}%）"
-        if unit == "tok" and u >= t["tok"]:
-            return f"寫程式全部 AI 加起來已用 {u:,} tokens（總上限 {t['tok']:,}）"
-        return None
-
-    def add_total(self, pct=0, tok=0):
-        """加大寫程式總上限；已經超用時，從目前用量往上加。"""
-        t = self.data["code"].setdefault("total", {})
-        if t.get("pct") and pct:
-            t["pct"] = round(max(t["pct"], self.total_used()[0]) + pct, 1)
-            return f"總上限 +{pct:g}%"
-        if t.get("tok") and tok:
-            t["tok"] = int(max(t["tok"], self.code_seg_used()) + tok)
-            return f"總上限 +{tok:,} tokens"
-        return ""
-
-    def auto_extend_total(self):
-        a = self.data.get("auto_extend") or {}
-        if not a.get("on") or a.get("count", 0) >= a.get("max", 5):
-            return False
-        txt = self.add_total(a.get("pct", 5), a.get("tok", 30000))
-        if not txt:
-            return False
-        a["count"] = a.get("count", 0) + 1
-        self.add(agent="system", kind="note",
-                 body=f"⚡ 自動續加額度：寫程式{txt}（第 {a['count']} 次，最多 {a.get('max', 5)} 次）")
-        return True
-
     def auto_extend(self, ai, caps, code):
         a = self.data.get("auto_extend") or {}
         if not a.get("on") or a.get("count", 0) >= a.get("max", 5):
@@ -2816,12 +2866,8 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         return r
 
     def past(self, part, known=False):
-        """寫程式的額度已經用到上限的 part（0～1）的 AI；全部 AI 的總上限用到這裡就是每一個。只看，不會讓誰退出。"""
-        caps, t = self.caps(True), self.data["code"].get("total") or {}
-        used, unit = self.total_used()
-        if t.get(unit) and used >= t[unit] * part:
-            return set(self.ais())
-        return {ai for ai, *_ in self.over_all({a: {k: (v or 0) * part for k, v in x.items()} for a, x in caps.items()}, True, known)}
+        """寫程式的額度已經用到上限的 part（0～1）的 AI。只看，不會讓誰退出。"""
+        return {ai for ai, *_ in self.over_all({a: {k: (v or 0) * part for k, v in x.items()} for a, x in self.caps(True).items()}, True, known)}
 
     def spare(self, part=1):
         """還能收集資料的 AI：每個人都要留額度給後面的寫程式和審查，寫的人留多一點。part：只能用到收集額度的幾成。"""
@@ -2912,17 +2958,15 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             used = {st["file"] for st in c["data"]}
             c["names_only"] = [f["name"] for f in self.data.get("files") or [] if not f["name"].startswith(convert.OLD) and f["name"] not in used]
         better = self.recheck()
+        if first := [st for st in c.get("data") or [] if st["name"] in (c.get("first") or []) and not st["done"]]:   # 使用者說要先查的：不用等網頁讀完
+            for st in first:
+                if st["from"] == "web" and st["rows"]:
+                    bulk.again(st)
+            self.fill_sets(first)
         self.read_pages()
         self.tidy_names()   # 網頁上又多了新名稱
         self.same_words()
-        while todo := [st for st in c.get("data") or [] if not st["done"]]:   # 每一組輪流查一批：額度不夠時，每一組都有一些查好的
-            def fill(st):
-                if st["from"] == "table" or not self.stop_flag.is_set() and self.spare():
-                    {"web": self.fill_web, "text": self.fill_text, "table": self.fill_table}[st["from"]](st)
-            with ThreadPoolExecutor(FILL_PAR) as ex:   # 一次查兩組：大部分時間都在等 AI
-                list(ex.map(fill, todo))
-            if self.stop_flag.is_set() or not self.spare():
-                break
+        self.fill_sets(c.get("data") or [])
         self.same_words()
         better = self.recheck() or better
         self.page_dates()
@@ -2931,6 +2975,17 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         self.put_data(tell=better or mark() != was)
         if not doc and (better or mark() != was):   # 文件的記在這場紀錄就好，不能蓋掉專案資料夾收集的
             self.keep_data()
+
+    def fill_sets(self, sets):
+        """這幾組還沒查完的，一個一個名稱查。"""
+        while todo := [st for st in sets if not st["done"]]:   # 每一組輪流查一批：額度不夠時，每一組都有一些查好的
+            def fill(st):
+                if st["from"] == "table" or not self.stop_flag.is_set() and self.spare():
+                    {"web": self.fill_web, "text": self.fill_text, "table": self.fill_table}[st["from"]](st)
+            with ThreadPoolExecutor(FILL_PAR) as ex:   # 一次查兩組：大部分時間都在等 AI
+                list(ex.map(fill, todo))
+            if self.stop_flag.is_set() or not self.spare():
+                break
 
     def keep_data(self):
         """上網查到的另外存一份，同一個專案資料夾以後可以沿用。"""
@@ -3002,10 +3057,11 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 - official：這個主題的官方網站網域，不確定就空的。
 - site：成品是不是用瀏覽器打開的網頁。
 - search：使用者最新一則意見（沒有就看問題）是不是要再上網查資料，或要補、要更新資料內容。只是改版面、文字、功能、修錯，或說不要上網，就寫 false。
+- first：使用者說要「先查」哪幾種，就寫那幾組的代號；之後只說繼續查，就照之前說的。沒有說就空的。
 - drop、back：使用者最新一則意見明白說「整個東西」要從資料拿掉（例如「A 是皮膚，拿掉」）的放 drop，要加回來或留下的放 back，照使用者寫的名稱抄；只是改它的說明、欄位或版面就都給空陣列。
 只輸出 JSON：
 ```json
-{{"recheck": false, "search": true, "drop": [], "back": [], "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]], "pick": [], "names": []}}]}}
+{{"recheck": false, "search": true, "first": [], "drop": [], "back": [], "site": true, "official": ["example.com"], "sets": [{{"name": "weapons", "title": "武器", "from": "web", "file": "", "about": "範圍", "fields": [["type", "類型"]], "pick": [], "names": []}}]}}
 ```"""
         for more in ("", "\n\n你上一次列的資料，App 一組都沒收下：JSON 不完整、代號不對，或 names 沒有真的列出名稱（只能寫這次也有列的那一組的代號）。照規則重新列一次。"):
             r = self.ccall(ai, f"你負責判斷做這{'份文件' if doc else '個程式'}之前要先準備哪些資料。使用繁體中文。", ask + more, model_override=model, max_tokens=2500, timeout=180, effort="low")
@@ -3029,6 +3085,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             if new or not given:
                 break
         self.user_says(have, j, said)
+        c["first"] = [str(x).lower() for x in j["first"]][:bulk.MAX_SETS] if isinstance(j.get("first"), list) else []
         if not have and not doc:
             c["data_site"] = j.get("site") is not False
         c["data"] = [*have, *new][:bulk.MAX_SETS]
@@ -3161,7 +3218,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 ```""") for ai in on])
             urls = [gate.url_of(str(u).strip()[:300]) for j in got for u in ((j or {}).get("pages") if isinstance((j or {}).get("pages"), list) else [])]
             urls += [e[1] for st in new for x in st["rows"].values() for ev in x.values() for e in ev]   # 以前查到過東西的網頁
-            p = c["pages"] = {**p, "todo": [u for u in dict.fromkeys(urls) if u and u not in p["seen"]], "later": [], "idle": 0,
+            p = c["pages"] = {**p, "todo": [u for u in dict.fromkeys(urls) if u and u not in p["seen"]], "later": [], "idle": 0, "from": len(p["seen"]),   # 替新的種類找的：從這裡開始算有沒有用
                               "rest": p["todo"] + p.get("later", []) + p.get("rest", []), "for": [*p.get("for", [c["data"][0]["name"]]), *(st["name"] for st in new)]}
             self.save()
         total = lambda: sum(len(st["names"]) * (bulk.VOTES if st.get("pick") else 1) for st in sets)   # 要數多少人用的，每個名稱要看好幾頁
@@ -3189,13 +3246,19 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         old, fixed = score(), all(st.get("fixed") for st in sets)
         # 夠了就停：每一格都確認了（名稱不固定的，還要連續幾份都沒有新名稱），或一直沒有查到更多
         enough = lambda: p.get("idle", 0) >= (IDLE_READS if old[2] else 0 if fixed else IDLE_READS // 2)
-        while (p["todo"] or p["later"] or p.get("rest")) and not enough() and len(p["seen"]) < max(MAX_PAGES, 2 * total()) and not self.stop_flag.is_set() and (on := self.spare()):
+        p.setdefault("from", len(p["seen"]))   # 以前的紀錄沒有排過先後：排好以後再給一次機會
+        dry = lambda: bulk.dry(p["seen"][p["from"]:], bulk.used(sets))
+        while (p["todo"] or p["later"] or p.get("rest")) and not enough() and not dry() and len(p["seen"]) < max(MAX_PAGES, 2 * total()) and not self.stop_flag.is_set() and (on := self.spare()):
+            order = bulk.page_order(p["seen"], bulk.used(sets))
             if not p["todo"]:
-                p["later"] = [u for u in p["later"] or p.pop("rest", []) if u not in p["seen"]]   # rest：以前替別的種類排的，最後才讀
+                p["later"] = sorted((u for u in p["later"] or p.pop("rest", []) if u not in p["seen"]), key=order)   # rest：以前替別的種類排的，最後才讀
                 p["todo"], p["later"] = p["later"][:8], p["later"][8:]
                 continue
-            read = [bulk.host(u) for u in p["seen"]]
-            p["todo"].sort(key=lambda u: read.count(bulk.host(u)) // 8)   # 不同的網站輪流讀：才比得出誰寫錯
+            p["todo"].sort(key=order)
+            if any(order(p["todo"][0])[:2]):   # 剩下的都是很少有資料的：別的網站先讀
+                good = [u for u in p["later"] if not any(order(u)[:2])]
+                good.sort(key=order)
+                p["todo"], p["later"] = good[:8] + p["todo"], [u for u in p["later"] if u not in good[:8]]
             now, p["todo"] = p["todo"][:8], p["todo"][8:]
             self.set_phase(f"讀網頁：已經讀了 {len(p['seen'])} 頁，查到 {sum(len(st['rows']) for st in sets)} 筆…", ",".join(on))
             pages = websearch.open_pages(now)
@@ -4136,7 +4199,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
             self.data["error"] = ""
         c.pop("pause", None)
         if fresh:   # 新的一段：用量從現在起算（續加額度、停止後繼續時 fresh=False，接著原本的用量算）
-            c["seg_by"], c["seg_used"] = dict(c.get("by") or {}), c.get("used", 0)
+            c["seg_by"] = dict(c.get("by") or {})
             c.pop("skipped", None)   # 上一段沒存進去的，跟這次要做的事無關
         if self.pct_mode():
             if fresh:
@@ -5260,16 +5323,6 @@ def answer(user, sid, answers, skip=False, items=None, folder=""):
         s.spawn(s.run_debate)
 
 
-def make_total(mode, v):
-    """寫程式總上限（全部 AI 加起來）：% 模式 {"pct"}、Token 模式 {"tok"}；沒填或 0 = 不限總量。"""
-    v = v if isinstance(v, dict) else {}
-    if mode == "percent" and _num(v.get("pct"), 0, 300, 0):
-        return {"pct": _num(v["pct"], 0.5, 300, 10)}
-    if mode != "percent" and _num(v.get("tok"), 0, 3_000_000, 0):
-        return {"tok": int(_num(v["tok"], 2000, 3_000_000, 250000))}
-    return {}
-
-
 def _file_name(text):
     return re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", text).strip(" .")[:40].strip(" .") or "文件"
 
@@ -5351,7 +5404,7 @@ def _open_doc(s, kinds, roles, caps=None, rounds=1, count=None):
     old = None if draw else _old_data(s, s.data["folder"] or folder)   # 要在換掉 code 之前讀
     _seats(s, set() if draw else {a for v in roles.values() for a in v})
     mode, tok = (s.data.get("quota") or {}).get("mode"), int(s.cfg["code_budget"])
-    s.data["code"] = {"writer": next(iter(roles.values()))[0], "folder": folder, "status": "running", "changed": [], "used": 0, "budget": tok, "total": {}, "from": len(s.data["messages"]),
+    s.data["code"] = {"writer": next(iter(roles.values()))[0], "folder": folder, "status": "running", "changed": [], "used": 0, "budget": tok, "from": len(s.data["messages"]),
                       "review_rounds": int(_num(rounds, 1, storage.HARD_MAX_REVIEW, 1)),
                       "caps": make_caps(mode, [{"ai": a} for a in s.all_ais()], caps or {}, s.cfg.get("code_quota_pct") or 10, tok),
                       "doc": {"kinds": kinds, "roles": roles, "count": count or {}, "deck": None, "design": None, "sheets": None, "todo": [], "fix": {}, "images": {}, "files": [], "made": {},
@@ -5414,7 +5467,7 @@ def doc_file(user, sid, name=""):
 
 
 @_one_at_a_time
-def start_coding(user, sid, folder, writer, review_rounds, budget, caps=None, total=None, reload=False, skip=(), reuse=None):
+def start_coding(user, sid, folder, writer, review_rounds, budget, caps=None, reload=False, skip=(), reuse=None):
     s = _session(user, sid)
     if s.data["stage"] not in ("done", "code_done") or not s.data.get("final"):
         raise ValueError("要先有最終答案才能開始寫程式")
@@ -5453,7 +5506,7 @@ def start_coding(user, sid, folder, writer, review_rounds, budget, caps=None, to
                       "budget": max(20000, min(int(budget or cfg["code_budget"]), storage.HARD_MAX_CODE_BUDGET)),
                       "caps": make_caps((s.data.get("quota") or {}).get("mode"), [{"ai": a} for a in s.all_ais()], caps or {},
                                         cfg.get("code_quota_pct") or 10, int(budget or cfg["code_budget"])),
-                      "total": make_total((s.data.get("quota") or {}).get("mode"), total), "self_dev": self_dev}
+                      "self_dev": self_dev}
     snap = snapshot(folder, fresh=True)
     _write_json(s.snap_path(), snap, errors="surrogateescape", ensure_ascii=False)
     s.mark_expected(_fp_of(snap))
@@ -5487,7 +5540,7 @@ def quota_now(user, sid):
 
 
 @_one_at_a_time
-def extend(user, sid, extra, rounds=0, auto=None, total=None, text="", items=None, folder=""):
+def extend(user, sid, extra, rounds=0, auto=None, text="", items=None, folder=""):
     """討論或寫程式因為額度到上限而停下、使用者還不滿意 → 替每個 AI 再加額度，從中斷的地方繼續。
     text、items、folder：繼續討論時順便補充的話和檔案（寫程式、做文件有修正意見可以用，這裡不收）。"""
     s = _session(user, sid)
@@ -5526,10 +5579,6 @@ def extend(user, sid, extra, rounds=0, auto=None, total=None, text="", items=Non
     if coding:
         c = d["code"]
         c["review_rounds"] = max(1, min(int(_num(rounds, 1, storage.HARD_MAX_REVIEW, 1)), storage.HARD_MAX_REVIEW))
-        tv = total if isinstance(total, dict) else {}
-        txt = s.add_total(_num(tv.get("pct"), 0, 300, 0), int(_num(tv.get("tok"), 0, 3_000_000, 0)))
-        if txt:
-            added.append(txt)
     s.data.pop("limit_reason", None)
     # 還有人在上限而且沒加額度：一開始就會又停下，還白花一次整理結論的額度 → 先說清楚
     hits = list(s.over_all(caps, bool(coding), known=True))   # 上次的數字沒問題就不用連線再查，按下去才不會等
@@ -5537,13 +5586,11 @@ def extend(user, sid, extra, rounds=0, auto=None, total=None, text="", items=Non
         s.measure(rebase=True)
         hits = list(s.over_all(caps, bool(coding), known=True))
     empty = next((h for h in hits if h[2]), None)   # 帳號額度快沒了：加上限也沒用
-    full = s.total_hit() if coding else None
     a = d.get("auto_extend") or {}
     auto_ok = a.get("on") and a.get("count", 0) < a.get("max", 5) and not empty   # 次數用完、或帳號額度快沒了，自動續加救不了
-    if (hits or full) and not auto_ok and not (not coding and d.get("drop_on_limit") and len(s.ais()) > 2):
+    if hits and not auto_ok and not (not coding and d.get("drop_on_limit") and len(s.ais()) > 2):
         raise ValueError(f"{empty[1]}，等額度重置後再繼續" if empty else
-                         f"{'；'.join(h[1] for h in hits)}。要繼續，請替 {'、'.join(s.name(h[0]) for h in hits)} 加一點額度" if hits
-                         else f"{full}。要繼續，請把總上限加一點")
+                         f"{'；'.join(h[1] for h in hits)}。要繼續，請替 {'、'.join(s.name(h[0]) for h in hits)} 加一點額度")
     if coding:
         s.add(agent="system", kind="note", body=f"➕ 續加額度，繼續{'製作' if d['code'].get('doc') else '寫程式'}：" + ("、".join(added) or "沿用原本額度"))
         s.rebase_outside()
@@ -5904,8 +5951,6 @@ def _add_quota(s, ai, pct, tok):
         txt = s.add_allowance(ai, s.caps(coding), pct, tok, coding)
         if not txt:
             raise ValueError(f"現在查不到 {name} 的剩餘額度，請稍後再加")
-        if coding:
-            txt = "、".join(filter(None, (txt, s.add_total(pct, tok))))   # 總上限不一起加，會換成它先到
         if out:
             d["left"].pop(ai, None)
             d.get("empty", {}).pop(ai, None)

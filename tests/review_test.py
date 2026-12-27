@@ -22,13 +22,13 @@ def wait(sid):
 left.update(gpt=100.0, gemini=90.0)
 sid = engine.start(user, "q", "", [{"ai": "gpt"}, {"ai": "gemini"}], {"clarify": False, "max_rounds": 1, "quota_mode": "percent"})
 wait(sid)
-engine.start_coding(user, sid, tempfile.mkdtemp(), "gpt", 4, None, {"gpt": {"pct": 2}, "gemini": {"pct": 5}}, {"pct": 6})
+engine.start_coding(user, sid, tempfile.mkdtemp(), "gpt", 4, None, {"gpt": {"pct": 2}, "gemini": {"pct": 5}})
 d = wait(sid); used = d["quota"]["used"]; print("1a 停下", d.get("limit_reason"), "| 用掉", used, "| caps", {a: c["pct"] for a, c in d["code"]["caps"].items()})
-engine.extend(user, sid, {"gpt": {"pct": 3}, "gemini": {"pct": 0}}, 1, None, {"pct": 0})
+engine.extend(user, sid, {"gpt": {"pct": 3}, "gemini": {"pct": 0}}, 1)
 time.sleep(0.01)
 d2 = storage.load_debate("reviewtest", sid) if sid not in engine._running else engine.live(sid)
 caps = {a: c["pct"] for a, c in d2["code"]["caps"].items()}
-assert caps == {"gpt": max(2, used["gpt"]) + 3, "gemini": 5} and d2["code"]["total"] == {"pct": 6}, (caps, used, d2["code"]["total"]); print("PASS 1b 續加後", caps)
+assert caps == {"gpt": max(2, used["gpt"]) + 3, "gemini": 5}, (caps, used); print("PASS 1b 續加後", caps)
 wait(sid)
 
 # 2) 刪除進行中的討論 → 之後不會被寫回來

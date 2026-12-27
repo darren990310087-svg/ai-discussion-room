@@ -86,7 +86,7 @@ s = go(9, [("a.py", "v = 21"), ("a.py", "v = 22"), ("a.py", "v = 23")]); assert 
 rsi.start = lambda u, a, n, f, o: real_start(u, [{"ai": "gpt", "cap_pct": 4}, {"ai": "gemini", "cap_pct": 6}], n, f, {**o, "code_caps": {"gpt": {"pct": 7}, "gemini": {"pct": 12}}})
 s = go(1, [("a.py", "BAD = 1"), ("a.py", "v = 31")]); d = storage.load_debate("local", s["log"][0]["sid"]); assert s["log"][0]["ok"], s
 assert [d["quota"]["caps"][a]["pct"] for a in ("gpt", "gemini")] == [4, 6] and [d["code"]["caps"][a]["pct"] for a in ("gpt", "gemini")] == [7, 12]
-assert sum(m["kind"] == "code" for m in d["messages"]) == 2 and d["code"]["seg_used"] == 0, d["code"]
+assert sum(m["kind"] == "code" for m in d["messages"]) == 2 and not d["code"]["seg_by"], d["code"]
 assert storage.clean_prefs({"rsi": {"claude": {"pct": 3, "code": 500}, "gpt": {"pct": "x"}, "no": {"pct": 1}, "grok": 5}})["rsi"] == {"claude": {"pct": 3, "code": 100}, "gpt": {}}
 assert storage.clean_prefs({"sel": {"gpt": {"on": True, "code": 22, "codeTok": 5e9}, "grok": {"code": "x"}}})["sel"] == {"gpt": {"on": True, "role": "", "custom": "", "code": 22, "codeTok": 1000000}, "grok": {"on": False, "role": "", "custom": ""}}; print("PASS separate quota per AI")
 
@@ -121,13 +121,13 @@ def h(ph):
 hook[0] = h; s = go(3, [("a.py", "v = 52")]); hook[0] = None; assert s["items"][0]["state"] == "open" and "上限" in s["end"] and s["log"][0]["halt"], s
 assert storage.clean_prefs({"rsi": {"grok": {"on": False, "pct": 5}, "gpt": {"on": "yes"}}})["rsi"] == {"grok": {"on": False, "pct": 5}, "gpt": {}}; print("PASS interrupted is not failed")
 
-# 12 整次最多是真的上限：每一段都算進去；用完的 AI 不再參加，剩不到 2 個就停
+# 12 整次最多是真的上限：（這裡一次呼叫算 2%，8% 時還能開始，所以最多到 12%）每一段都算進去；用完的 AI 不再參加，剩不到 2 個就停
 left.update(gpt=90, gemini=90, claude=90); cost = {"gpt": 2, "gemini": 1, "claude": 0}; real_call = p.call
 def spend(ai, *a, **k): left[ai] -= cost[ai]; return real_call(ai, *a, **k)
 p.call = spend; three = [{"ai": a, "cap_pct": 20} for a in ("gpt", "gemini", "claude")]
 rsi.start = lambda u, a, n, f, o: real_start(u, three if tot.get("claude") else three[:2], n, f, {**o, "totals": tot, "code_caps": {x: {"pct": 20} for x in cost}})
 tot = {"gpt": 9, "gemini": 50}; s = go(5, [("b.py", "v = %d" % k) for k in range(9)])
-assert "整次的額度上限用完了（ChatGPT 用了 " in s["end"] and "，上限 9%" in s["end"] and "分配給" not in str(s) and len(s["log"]) == 1 and 9 <= s["used"]["gpt"] <= 11 and s["totals"] == {"gpt": 9, "gemini": 50}, (s["end"], s["used"], len(s["log"]))
+assert "整次的額度上限用完了（ChatGPT 用了 " in s["end"] and "，上限 9%" in s["end"] and "分配給" not in str(s) and len(s["log"]) == 1 and 9 <= s["used"]["gpt"] <= 12 and s["totals"] == {"gpt": 9, "gemini": 50}, (s["end"], s["used"], len(s["log"]))
 p.call = lambda ai, *a, **k: spend(ai, *a, **k); three = [{"ai": a, "cap_pct": 20} for a in ("gpt", "gemini", "grok")]; left["grok"] = 90; cost["grok"] = 0
 tot = {"gpt": 4, "gemini": 50, "grok": 50, "claude": 1}; s = go(2, [("b.py", "v = %d" % (k + 20)) for k in range(9)]); a, b = [storage.load_debate("local", x["sid"]) for x in s["log"]]
 assert [x["ok"] for x in s["log"]] == [True, True] and [x["ai"] for x in b["participants"]] == ["gemini", "grok"] and s["used"]["gpt"] == 4, (s["end"], s["used"], s["log"])   # 剛好用完就不再用

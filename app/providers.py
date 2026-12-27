@@ -866,6 +866,14 @@ def model_key(agent, cfg) -> str:
     return f"{agent}_cli_model" if cli_mode(agent, cfg) else f"{agent}_model"
 
 
+def ai_iq(agent, cfg) -> tuple:
+    """這個 AI 照現在的模型和思考強度大概多聰明。思考強度有的寫在模型名稱裡，有的另外設定。"""
+    mid = str(cfg.get(model_key(agent, cfg)) or "")
+    score, ver = model_iq(mid)
+    effort = cfg.get(f"{agent}_effort") or ("low" if agent == "mistral" else "high")   # 預設跟 call 一樣
+    return score + (0 if _split_effort(mid.lower())[1] else _EFFORTS.get(effort, 0)), ver
+
+
 def _run(args, timeout=30, input=None):
     return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
                           creationflags=CREATE_NO_WINDOW, **({"stdin": subprocess.DEVNULL} if input is None else {"input": input}))

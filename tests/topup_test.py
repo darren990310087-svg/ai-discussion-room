@@ -55,9 +55,9 @@ e.add_quota(U, i, "gemini", 5, 0); d = storage.load_debate("topup", i); assert d
 e.answer(U, i, [], True); e.pause(i, False); d = wait(i); assert d["quota"]["caps"]["gemini"]["pct"] == 15 and d["status"] == "consensus", d["status"]; print("PASS add while waiting for answers")
 
 P = tempfile.mkdtemp(); open(os.path.join(P, "a.py"), "w").write("x = 0\n"); i = go(FULL, {}, {})["id"]
-def code(h): calls.clear(); got.clear(); hook.clear(); hook.update(h); e.start_coding(U, i, P, "gpt", 4, 100000, {a: {"pct": 10} for a in FULL}, {"pct": 12}); return wait(i)
+def code(h): calls.clear(); got.clear(); hook.clear(); hook.update(h); e.start_coding(U, i, P, "gpt", 4, 100000, {a: {"pct": 10} for a in FULL}); return wait(i)
 COST.update(gemini=11); d = code({("code", 2): ("gemini", 60, 0)}); r = [a for k, a in calls if k == "review"]
-assert r.count("gemini") == 2 and d["code"]["total"]["pct"] == 72 and d["code"]["status"] == "approved" and "下一次審查會一起看" in notes(d), (r, d["code"]["total"], d["code"]["status"], got); print("PASS coding: back for the next review, total raised too")
+assert r.count("gemini") == 2 and d["code"]["status"] == "approved" and "下一次審查會一起看" in notes(d), (r, d["code"]["status"], got); print("PASS coding: back for the next review")
 
 # 畫面：正在替一個 AI 加額度時，只鎖它的按鈕；另一個可以按，送出時排隊
 import subprocess

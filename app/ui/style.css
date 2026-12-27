@@ -99,8 +99,6 @@ label>input,label>select{margin-top:4px}
 .num-pill{display:inline-flex;align-items:center;padding:0 8px 0 4px;border:2px solid var(--ink);border-radius:12px;background:var(--bg);color:var(--dim)}
 .num-pill input{border:0;background:none;width:64px;min-height:28px;margin:0;padding:0 4px;text-align:right}
 .num-pill i{font-style:normal;font-size:12px}
-.num-pill.wide{display:flex}
-.num-pill.wide input{flex:1;min-height:34px;text-align:left;padding:0 8px}
 .num-pill:focus-within{border-color:var(--mark)}
 
 /* ---------- 啟動畫面 ---------- */
@@ -363,12 +361,9 @@ details{margin-top:8px}
 .chip.sel::before{content:"✓ ";color:var(--mark)}
 .doc-files{margin-bottom:16px}
 .pics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:16px;margin:0 0 16px} .pics figure{display:flex;flex-direction:column;gap:12px;min-width:0;margin:0} .pics img{display:block;width:100%;max-height:560px;min-height:120px;object-fit:contain;border-radius:8px;background:var(--bg)} .pics figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.code-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
+.code-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0} .code-form.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .cap-in{display:flex;align-items:center;gap:8px;margin-top:4px}
-.cap-in i{font-style:normal;font-size:12px}
-.total-row{display:flex;align-items:center;gap:16px;margin:16px 0;padding-top:16px;border-top:1px solid var(--line)}
-.total-row>div{flex:1} .total-row small{display:block;color:var(--mute)}
-.total-row .num-pill{flex:0 0 200px}
+.cap-in i{flex:none;font-style:normal;font-size:12px;white-space:nowrap}
 .folder{flex:1;min-width:0;color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .warnbox,.okbox,.resume-box,.dev-card,.dev-box{margin-bottom:16px;padding:12px 16px;border-radius:8px;background:var(--bg);font-size:13px}
 .warnbox,.resume-box.warn{box-shadow:inset 2px 0 0 var(--warn)}
@@ -440,7 +435,7 @@ h4 small{margin-left:8px;font-weight:400;color:var(--mute)}
 @media (prefers-reduced-motion:reduce){*,::before,::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important} .typing i{animation-duration:1.2s!important;animation-iteration-count:infinite!important}}   /* 三個點只是變淡，不會動：照樣規律地閃 */
 @media (max-width:1140px){.hero{min-height:0}.hero::after{display:none}}
 @media (max-width:1040px){.stage{padding:16px}.sidebar{width:216px}}
-@media (max-width:760px){.code-form,.grid3,.grid3.prov{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){.code-form,.code-form.two,.grid3,.grid3.prov{grid-template-columns:minmax(0,1fr)}}
 
 /* ---------- 手機連線（設定） ---------- */
 #phoneOut{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin-top:12px}
@@ -489,7 +484,7 @@ body:not(.remote) .phone-only,.remote .pc-only{display:none!important} #reBtn{ma
   .md,.issues,.claims,.final,.card,.files span{overflow-wrap:anywhere;min-width:0}
   .doc-files .btn,.card .btn{white-space:normal;overflow-wrap:anywhere}
   .acts{grid-template-columns:1fr;gap:16px} .acts>div{display:grid;gap:8px}
-  .total-row,.nocode{flex-wrap:wrap} .total-row>div{flex:1 1 100%} .total-row .num-pill{flex:1 1 100%}
+  .nocode{flex-wrap:wrap}
   .modal-card{width:100vw;max-height:100%;padding:16px;border-radius:0} .modal-card>.row.end{margin:16px -16px -16px;padding:12px 16px;bottom:-16px}
 }
 @media (hover:none){.h-item .del{opacity:1}}

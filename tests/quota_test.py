@@ -91,7 +91,7 @@ def coder(agent, system, prompt, cfg, **kw):
     return {"text": "好", "in": 10, "out": 10, "cost": 0}
 providers.call = coder
 sid = engine.start(user, "q", F, [{"ai": "claude", "cap_pct": 50}, {"ai": "gpt", "cap_pct": 50}], {"clarify": False, "max_rounds": 1, "quota_mode": "percent"}); wait(sid)
-cost["claude"] = 8; engine.start_coding(user, sid, F, "claude", 1, None, {"claude": {"pct": 10}, "gpt": {"pct": 10}}, {"pct": 40}); d = wait(sid)
+cost["claude"] = 8; engine.start_coding(user, sid, F, "claude", 1, None, {"claude": {"pct": 10}, "gpt": {"pct": 10}}); d = wait(sid)
 assert d["code"]["status"] == "stopped" and d["quota"]["used"]["claude"] == 8, d["quota"]
 left["claude"] -= 20   # 停著時在別處用掉的不算
 engine.resume(user, sid); d = wait(sid); assert d["quota"]["used"]["claude"] == 16 and d["code"]["caps"]["claude"]["pct"] == 10 and len(wrote) == 2, d["quota"]
@@ -101,10 +101,7 @@ print("PASS 停止再繼續不歸零")
 try: engine.extend(user, sid, {}, 1); raise SystemExit("FAIL 沒擋")
 except ValueError as e: assert "加一點額度" in str(e), e
 cost["claude"] = 1; stop[0] = False; engine.extend(user, sid, {"claude": {"pct": 5}}, 1); d = wait(sid); assert d["code"]["caps"]["claude"]["pct"] == 21 and len(wrote) == 3 and d["quota"]["used"]["claude"] == 17, (d["code"]["caps"], d["quota"])
-d["code"]["total"] = {"pct": 5}; storage.save_debate("qt", d)
-try: engine.extend(user, sid, {}, 1); raise SystemExit("FAIL 總上限沒擋")
-except ValueError as e: assert "總上限加" in str(e), e
-used = sum(d["quota"]["used"].values()); engine.extend(user, sid, {}, 1, None, {"pct": 4}); d = wait(sid); assert d["code"]["total"]["pct"] == round(used + 4, 1) and len(wrote) == 4, d["code"]["total"]
+d["code"]["total"] = {"pct": 5}; storage.save_debate("qt", d); engine.extend(user, sid, {}, 1); d = wait(sid); assert len(wrote) == 4, len(wrote)   # 舊紀錄還留著總上限（功能已拿掉）：不能再擋
 engine.feedback(user, sid, "再改"); d = wait(sid); assert d["quota"]["used"]["claude"] < 5 and d["code"]["caps"]["claude"]["pct"] == 21; print("PASS 超用後續加")
 # 9 自動續加：次數用完、或帳號快沒額度，按繼續要先擋下；還有次數就放行
 def ses(auto, now=50, **q):

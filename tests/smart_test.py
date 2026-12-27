@@ -48,7 +48,7 @@ while i in e._running and time.time() < end: time.sleep(.02)
 d = storage.load_debate("t", i); says = [m for m in d["messages"] if m["kind"] == "debate"]
 assert d["status"] == "consensus" and [m["proposal"] for m in says[-3:]] == [FULL] * 3, (d["status"], [m["proposal"][:40] for m in says])
 ask = next(c[2] for c in calls if "會議書記" in c[1]); assert ask.count(FULL) == 1 and all(f"{a} 的理由" in ask for a in ("claude", "gpt", "gemini")) and "350 字" not in ask, ask.count(FULL)
-assert calls[-2][0] == "gemini" and calls[-2][2].count(FULL) == 1, calls[-2][2]   # 前兩位提案相同：只送一次
+last = [c for c in calls if "資料閘道" in c[1]][-1]; assert last[0] == "gemini" and last[2].count(FULL) == 1, last[2]   # 前兩位提案相同：只送一次
 s = e.Session.from_data(U, d, storage.load_config()); assert s.answer_for_ai().count(FULL) == 1 and d["final"]["detail"].count(FULL) == 1
 print("PASS nothing gets lost on the way")
 
@@ -107,6 +107,38 @@ if shutil.which("node"):
     js = "const S={config:{max_rounds:4}},H={},document={addEventListener:(k,f)=>H[k]=f};" + cap + "const go=(id,v)=>{const x={id,value:v,min:'1',max:'8',defaultValue:''};H.input({target:x});H.change({target:x});return +x.value};console.log(JSON.stringify([...['100','9','8','3','0','-5','2.6',''].map(v=>go('optRounds',v)),go('extRounds','50'),go('other','100')]))"
     r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8"); assert r.stdout.strip() == "[8,8,8,3,4,4,3,4,8,100]", (r.stdout, r.stderr)
 print("PASS rounds capped on screen")
+
+# 4e 弱的會照抄強的，兩個人一起錯；只重算一次又會把對的改錯（都真的測過）：不一樣的再獨立判斷一次，兩次以上一樣才算數
+def solved(redo, two=(), same=(), stance="disagree", last="第1題＝5\n第2題＝無法確認", text="【答案】5 6 7 8 9", want=None):
+    seen, left = [], [redo, two]
+    def f(ai, system, prompt, cfg, **k):
+        r = {"in": 1, "out": 1, "cost": 0}; out = lambda j: {**r, "text": f"理由\n```json\n{json.dumps(j, ensure_ascii=False)}\n```"}
+        if "會議書記" in system: seen.append(("final", ai, prompt)); return {**r, "text": f"{text}\n需要寫程式：否"}
+        if "判斷清楚" in system:
+            seen.append(("redo", ai, prompt)); x = left.pop(0)
+            if isinstance(x, Exception): raise x
+            return out({"redo": x})
+        if "意思一不一樣" in system: seen.append(("same", ai, prompt)); return out({"same": list(same)})
+        if "資料閘道" not in system: return out({})
+        assert "盡力之後還是缺資料" in system
+        return out({"proposal": f"{ai} 的初稿", "stance": "agree", "claims": [{"text": "甲", "source": "推理", "quote": ""}]} if "第一輪" in system else {"stance": stance if ai == "claude" else "agree", "proposal": last if ai == "claude" else "同上", "claims": []})
+    p.call = f; storage.edit_config(lambda c: c.update(claude_model="haiku")); i = e.start(U, "10 題推理", "", [{"ai": a} for a in ("claude", "gpt")], {"clarify": False, "max_rounds": 2, "quota_mode": "tokens"}); end = time.time() + 30
+    while i in e._running and time.time() < end: time.sleep(.02)
+    d = storage.load_debate("t", i); assert not d["error"] and d["final"]["text"] == (want or text[4:]), (d["error"], d["final"]); return seen, "".join(m["body"] for m in d["messages"] if m["body"].startswith("🧮"))
+row = lambda n, now, a: {"item": f"第{n}題", "now": now, "answer": a, "how": f"算{n}"}
+R = [row(1, "5", "5 顆"), row(2, "無法確認", "9"), row(3, "7", "70"), row(4, "8", "80"), row(5, "無解", "1"), "壞的", row(6, "3", "")]
+seen, note = solved(R, [{"n": 1, "answer": "9"}, {"n": "2", "answer": "7", "how": "重來"}, {"n": 3, "answer": "第4題 ＝ 88"}, {"n": 4, "answer": 2}, {"n": 9, "answer": "x"}])
+assert [x[:2] for x in seen] == [("redo", "gpt"), ("redo", "gpt"), ("final", "claude")] and "claude 的初稿" in seen[0][2] and not any(x in seen[1][2] for x in ("的初稿", "第1題", "70", "算2")), seen
+for x in ("確認｜第1題：5（", "改正｜第2題：9（", "確認｜第3題：7（重來", "未確認｜第4題：8（另外算出 80、88", "未確認｜第5題：1、2（", "5 項"): assert x in note and (x == "5 項" or seen[2][2].count(x) == 2), (x, note)
+assert "第6題" not in note
+A, B, C = ("用甲方案：便宜、快，而且一個人就可以做完", "用乙方案：比較穩定，之後也容易擴充和維護，不會壞", "選乙：之後好擴充、好維護，也比較穩定不會壞")
+seen, note = solved([row(1, A, B)], [{"n": 1, "answer": C}], [{"n": 1, "same": "乙丙"}, {"n": 7, "same": "甲丙"}]); assert [x[0] for x in seen] == ["redo", "redo", "same", "final"] and f"改正｜第1題：{B}" in note, note   # 寫成句子的請 AI 比意思
+assert f"未確認｜第1題：{A}" in solved([row(1, A, B)], [{"n": 1, "answer": C}], [{"n": 1, "same": "都不一樣"}])[1] and "未確認｜第1題：5" in solved([row(1, "5", "6")], "壞")[1]
+assert [x[0] for x in solved([])[0]] == [x[0] for x in solved(p.ProviderError("壞了"))[0]] == ["redo", "final"] and [x[0] for x in solved(R, stance="agree", last="第1題＝5")[0]] == ["final"]
+assert solved([row(1, "5", "6")], p.ProviderError("壞了"))[1] == ""   # 第二次沒算成：不能用只算一次的蓋掉
+solved([row(1, "5", "6")], [{"n": 1, "answer": "6"}], text="【答案】第1題 5", want="第1題 5\n\n**更正（以這裡為準）**\n- 第1題：6")   # 整理的人寫回舊答案：App 自己補更正
+assert e.same_answer("30", "30 小時。") and not e.same_answer("5", "15") and not e.same_answer("", "") and not e.same_answer("CFHJ", "CF") and e.same_answer("**ＣＦ**", "cf") and not e.same_answer("3 天 2 夜", "3 天")
+iq = lambda a, **c: p.ai_iq(a, {**storage.DEFAULT_CONFIG, "gemini_auth": "cli", **c}); assert iq("gemini", gemini_cli_model="gemini-4-hydrogen-low") > iq("claude", claude_model="haiku", claude_effort="low") and iq("claude", claude_model="opus", claude_effort="low") > iq("gemini", gemini_cli_model="gemini-helium-low") and iq("claude", claude_model="haiku", claude_effort="max") > iq("claude", claude_model="haiku"); p.call = fake; print("PASS disputed items are judged again")
 
 # 5 小雜事才想得少
 assert not any("effort" in k for *_, k in calls); s.call("claude", "s", "q", effort="low"); assert calls[-1][3]["effort"] == "low"; print("PASS chores")

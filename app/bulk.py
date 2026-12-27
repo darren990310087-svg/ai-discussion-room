@@ -35,6 +35,7 @@ MAX_WORDS = 60   # 分類用的欄位最多幾種寫法；再多就不是分類
 VOTES = 5   # 推薦、配法：看到幾份以上，「多數人用哪一種」才算數
 MAX_WEIGH = 120   # 有好幾種說法時，一次最多請 AI 判斷幾格
 ASK_WEB = 30   # 名稱是不是同一個，AI 看法不同的最多上網查幾組
+DRY_PAGES, DRY_HITS = 16, 3   # 整頁讀：最近幾頁裡不到幾頁有資料，就不再往下讀
 AUDIT = 5   # 只有一個來源的，每幾筆抽一筆去找別的來源比對
 SAID = {"官方": 9, "舊官方": 3, "實測": 6, "網站": 3, "憑記憶": 1.2}   # 討論時 AI 標的證據種類，rules.py 有說明
 
@@ -1003,6 +1004,31 @@ def links(page, url, wanted):
             count[name] = count.get(name, 0) + 1
             named.append((count[name], u))
     return [u for _, u in sorted(named, key=lambda x: x[0])], sorted((u for u, x in out.items() if not x[0]), key=lambda u: out[u][1])
+
+
+# 標籤頁、排行、搜尋頁，還有少了參數的論壇列表（B.php）：只有連結，很少有資料
+_LIST = re.compile(r"/(?:tags?|hashtags?|search|top|rank(?:ing)?s?)(?:[/.]|$)|\.php$", re.I)
+
+
+def used(sets):
+    """真的查到過資料的網址。"""
+    return {e[1] for st in sets for x in st["rows"].values() for ev in x.values() for e in ev}
+
+
+def dry(seen, hit):
+    """最近讀的網頁幾乎都沒有用：再讀下去只是浪費時間，不如一個一個查。"""
+    last = seen[-DRY_PAGES:]
+    return len(last) == DRY_PAGES and sum(u[:300] in hit for u in last) < DRY_HITS
+
+
+def page_order(seen, hit):
+    """先讀哪一頁 → 排序用的函式：列表頁最後，再來是讀了好幾頁都很少有資料的網站；其他的不同網站輪流讀，才比得出誰寫錯。"""
+    read, good = {}, {}
+    for u in seen:
+        read[host(u)] = read.get(host(u), 0) + 1
+        good[host(u)] = good.get(host(u), 0) + (u[:300] in hit)
+    n = lambda u: read.get(host(u), 0)
+    return lambda u: (bool(_LIST.search(urllib.parse.urlsplit(u).path)), n(u) >= 4 and good[host(u)] * 4 < n(u), n(u) // 8)
 
 
 def _put(path, data):

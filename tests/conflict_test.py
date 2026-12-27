@@ -22,7 +22,7 @@ print("PASS 1 only one app")
 
 U = {"sub": "local", "email": "", "name": "t", "picture": ""}; p.configured = lambda *a, **k: True; p.quota_left = lambda *a, **k: 90; slow, calls = [0.0], collections.Counter()
 def fake(ai, system, prompt, cfg, **k):
-    ph = "final" if "會議書記" in system else "write" if "實際修改" in system else "review" if "程式碼審查" in system else "debate"; calls[ph] += 1; time.sleep(slow[0])
+    ph = "final" if "會議書記" in system else "again" if "判斷清楚" in system else "write" if "實際修改" in system else "review" if "程式碼審查" in system else "debate"; calls[ph] += 1; time.sleep(slow[0])
     b = {"final": "結論\n需要寫程式：是", "write": "<<<FILE a.py>>>\nx = %f\n<<<END>>>\n好" % time.time(), "review": '```json\n{"approve":true,"issues":[]}\n```'}.get(ph) or '論點\n```json\n{"stance":"disagree","proposal":"%s"}\n```' % os.urandom(9).hex()
     return {"text": b, "in": 1, "out": 1, "cost": 0}
 p.call = fake; AI2 = [{"ai": "gpt"}, {"ai": "gemini"}]

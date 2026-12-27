@@ -493,7 +493,7 @@ ACTS = {
     "say": lambda u, sid, b: engine.say(u, sid, b.get("text"), b.get("files"), _folder(b)),   # AI 工作途中補充一句話或檔案
     "add-quota": lambda u, sid, b: _add_quota(u, sid, str(b.get("ai") or ""), b.get("pct"), b.get("tok")),   # AI 工作途中替一個 AI 加額度
     "code": lambda u, sid, b: engine.start_coding(u, sid, b.get("folder", ""), b.get("writer"), b.get("review_rounds"), b.get("budget"), b.get("caps"),
-                                                  b.get("total"), bool(b.get("reload")), reuse=b.get("reuse")),
+                                                  bool(b.get("reload")), reuse=b.get("reuse")),
     "doc": lambda u, sid, b: engine.start_doc(u, sid, b.get("kinds"), b.get("roles"), b.get("caps"), b.get("rounds"), b.get("pages")),   # 把結論做成簡報 / Word
     "pick": lambda u, sid, b: engine.pick_draw(u, sid, b.get("n")),   # 投票一直平手：使用者自己選一張
     "open": lambda u, sid, b: os.startfile(engine.doc_file(u, sid, str(b.get("name") or ""))),   # 打開做好的檔案，或它所在的資料夾
@@ -503,7 +503,7 @@ ACTS = {
     "drop": lambda u, sid, b: engine.drop_ai(u, sid, str(b.get("ai") or "")),   # 讓某個 AI 先退出，其他 AI 繼續
     "feedback": _feedback,
     "redo-data": lambda u, sid, b: engine.redo_data(u, sid),   # 查好的資料重新對照、重新計算
-    "extend": lambda u, sid, b: engine.extend(u, sid, b.get("extra"), b.get("rounds"), b.get("auto"), b.get("total"), b.get("text"), b.get("files"), _folder(b)),   # 到上限停下、還不滿意 → 替每個 AI 再加額度並繼續
+    "extend": lambda u, sid, b: engine.extend(u, sid, b.get("extra"), b.get("rounds"), b.get("auto"), b.get("text"), b.get("files"), _folder(b)),   # 到上限停下、還不滿意 → 替每個 AI 再加額度並繼續
     "revert": lambda u, sid, b: engine.revert(u, sid),
 }
 
