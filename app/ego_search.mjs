@@ -91,7 +91,9 @@ try {
       await page.goto(hit.url, { timeout: 15000 });
     } catch {}   // 載入太久：已經出來的文字還是可以讀
     try {
-      if (await page.url() === old) return;   // 根本沒打開：不要把上一頁的內容當成這一頁
+      const at = await page.url();
+      if (at === old) return;   // 根本沒打開：不要把上一頁的內容當成這一頁
+      if (!safeUrl(at)) { hit.off = true; return; }   // 轉到這台電腦、家裡的網路或個人頁面：不能讀
       const text = await page.evaluate(() => {
         const root = document.querySelector("article, main, [role=main]") || document.body;
         return (root?.innerText || "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 30000);

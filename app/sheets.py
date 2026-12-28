@@ -13,6 +13,9 @@ _REF = re.compile(r"(?:('(?:[^']|'')+'|[^\W\d]\w*)!)?\$?([A-Z]{1,3})\$?([1-9]\d*
 # 至少要幾個參數，沒列的至少 1 個（TODAY 不用）：少了 Excel 會說整份檔案壞了
 _ARGS = {"TODAY": 0, **dict.fromkeys("COUNTIF COUNTIFS SUMIF AVERAGEIF IF IFERROR ROUND ROUNDUP ROUNDDOWN MOD RANK LARGE SMALL INDEX MATCH".split(), 2),
          **dict.fromkeys("SUMIFS VLOOKUP MID DATE".split(), 3)}
+# 最多幾個參數：多了 Excel 也會說整份檔案壞了。沒列的不限（SUM、AND 這類）
+_MOST = {"TODAY": 0, **dict.fromkeys("NOT INT ABS SQRT LEN TRIM YEAR MONTH DAY".split(), 1), **dict.fromkeys("COUNTIF IFERROR ROUND ROUNDUP ROUNDDOWN MOD LARGE SMALL LEFT RIGHT".split(), 2),
+         **dict.fromkeys("SUMIF AVERAGEIF IF RANK MATCH MID DATE".split(), 3), "INDEX": 4, "VLOOKUP": 4}
 _SUM_ROW = re.compile(r"\s*(合計|總計|小計|總和|平均)")
 
 
@@ -53,7 +56,7 @@ def _cell(v, kind):
         return s
     if kind == "date":
         return _day(s).isoformat() if _day(s) else s
-    m = re.fullmatch(r"(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(%?)", s)
+    m = re.fullmatch(r"(-?(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*|0)(?:\.\d+)?)(%?)", s)   # 0050、0912… 是代號、電話：變成數字，前面的 0 就不見了
     x = float(m[1].replace(",", "")) / (100 if m[2] else 1) if m else None
     return s if x is None or abs(x) >= 1e15 else int(x) if x.is_integer() else x
 
@@ -72,7 +75,7 @@ def _reads(f):
     calls = [n for n in ast.walk(top) if isinstance(n, ast.Call)]
     names = {id(c.func) for c in calls}
     return not isinstance(top, ast.Tuple) and all(
-        isinstance(c.func, ast.Name) and not c.keywords and len(c.args) >= _ARGS.get(c.func.id, 1) for c in calls) and not any(
+        isinstance(c.func, ast.Name) and not c.keywords and _ARGS.get(c.func.id, 1) <= len(c.args) <= _MOST.get(c.func.id, 255) for c in calls) and not any(
         isinstance(n, ast.Starred) or isinstance(n, ast.Tuple) and not n.elts or isinstance(n, ast.Name) and id(n) not in names and n.id not in ("TRUE", "FALSE") for n in ast.walk(top))
 
 

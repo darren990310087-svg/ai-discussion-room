@@ -296,6 +296,7 @@ def _open_page(url):
             else:
                 part = b"..."   # 太大或太慢，沒有讀完
             cs = r.headers.get_content_charset() or (re.search(rb"charset=[\"']?([\w-]+)", raw[:3000]) or [b"", b"utf-8"])[1].decode()
+            cs = {"sjis": "cp932", "x-sjis": "cp932", "ms932": "cp932"}.get(cs.lower(), cs)
             if not re.match(r"utf|iso|windows|cp\d|big5|gb|shift|euc|koi8|latin|us-ascii|ascii|ks_c", cs, re.I):   # punycode 這類編碼解起來極慢，網頁不會真的用
                 cs = "utf-8"
         text = raw.decode(cs, "replace")

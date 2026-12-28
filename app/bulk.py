@@ -79,6 +79,7 @@ def full(path):
 # ---------- 使用者的表格：App 直接讀，每一列都在 ----------
 def _rows(lines):
     lines = [x for x in lines if any(str(v).strip() for v in x)]
+    lines = lines[next((i for i, x in enumerate(lines) if sum(bool(str(v).strip()) for v in x) > 1), 0):]   # 最上面只有一格的是整張表的標題，不是欄位名稱
     if len(lines) < 2:
         return []
     heads, seen = [], set()
@@ -105,7 +106,7 @@ def tables(name, text, raw=b""):
                 lines.append(line.split("\t")[1:])   # 第一欄是 Excel 的列號
         return [(t, r) for t, r in out if r]
     if ext in (".csv", ".tsv"):
-        head = text.split("\n", 1)[0]
+        head = "\n".join(text.split("\n", 5)[:5])   # 第一行可能是標題，沒有分隔符號
         sep = "\t" if ext == ".tsv" else max(",;\t", key=head.count)
         try:
             rows = _rows(list(csv.reader(io.StringIO(text.lstrip("\ufeff")), delimiter=sep)))
@@ -188,11 +189,27 @@ def tail(name):
     return ({key(x) for x in re.split(r"[()（）/／]", m[1]) if key(x)}, key(m[2])) if m and len(key(m[2])) > 1 else (set(), "")
 
 
-def called(page, name):
-    """網頁裡怎麼叫這個東西；沒有寫到就是空的。只寫後半名稱的，前半也要在同一頁出現過。page：key 過的。"""
+_keys = functools.lru_cache(16)(lambda names: tuple(map(key, names)))
+
+
+def _spots(page, n, names=()):
+    """網頁裡寫到這個名稱的位置。後面還接著數字的是別的東西（M4 和 M416、雷霆II 和雷霆III）；清單上有更長的名稱蓋住的，寫的是那一個。
+    shortcut: 後面接英文字母的（M4 和 M4A1）只靠清單分辨；網頁的空白已經拿掉，看不出是不是另一個字"""
+    if not n or n not in page:
+        return
+    rx = re.compile((r"(?<!\d)" if n[0].isdigit() else "") + re.escape(n) + (r"(?!\d)" if n[-1].isdigit() else "(?![ivx])" if re.search("(?:^|[^a-z])[ivx]+$", n) else ""))
+    longer = [(k, i.start()) for k in _keys(tuple(names)) if k != n and n in k for i in re.finditer(re.escape(n), k)]
+    for m in rx.finditer(page):
+        if not any(m.start() >= i and page.startswith(k, m.start() - i) for k, i in longer):
+            yield m.start()
+
+
+def called(page, name, names=()):
+    """網頁裡怎麼叫這個東西；沒有寫到就是空的。只寫後半名稱的，前半也要在同一頁出現過。page：key 過的。names：清單上的全部名稱。"""
     heads, last = tail(name)
+    has = lambda n: any(True for _ in _spots(page, n, names))
     n = key(name)
-    return n if n and n in page else last if last and last in page and any(h in page for h in heads) else ""
+    return n if has(n) else last if has(last) and any(has(h) for h in heads) else ""
 
 
 def find_name(names, x):
@@ -332,9 +349,13 @@ def sifted(st, lot, says):
         got = {s[i][0] for s in says}
         say = got.pop() if len(got) == 1 else "unsure"
         why = next((s[i][1] for s in says if s[i][0] != "need" and s[i][1]), "")
-        out[say].append((n, why))
         to = {known(st, s[i][2]) if len(s[i]) > 2 else "" for s in says}
-        if say == "no" and len(to) == 1 and (to := to.pop()) and to != n:   # 同一個東西寫了兩次：查到的要併過去，丟掉就少一個來源
+        merge = say == "no" and len(to) == 1 and (to := to.pop()) and to != n
+        if say == "no" and to == n:   # 說它跟自己重複：另一個剛剛已經併進來了，再拿掉就兩個都不見
+            say = "unsure"
+        twin = next((x for x in to if x and x != n), "") if say == "unsure" else ""   # 只有一個 AI 說是同一個：不能寫得像已經確定
+        out[say].append((n, why := f"可能跟「{twin}」是同一個，兩個 AI 看法不同" if twin else why))
+        if merge:   # 同一個東西寫了兩次：查到的要併過去，丟掉就少一個來源
             _into(st, n, to)
         elif say == "no":
             _drop(st, n)
@@ -508,20 +529,16 @@ def _clauses(text):
     return [x for x in out if len(x[0]) > 1]
 
 
-def near(page, name, value):
-    """網頁裡，這個名稱附近真的寫著這個值。太短的值到處都有，碰巧對到不算。"""
+def near(page, name, value, names=()):
+    """網頁裡，這個名稱附近真的寫著這個值。太短的值到處都有，碰巧對到不算。names：清單上的全部名稱。"""
     page, v = _page_key(page), key(value)
-    n = called(page, name)
+    n = called(page, name, names)
     if len(v) < 2 or not n:
         return False
     # 長的說明，AI 常會省掉幾個字或換標點：一小句一小句比，帶數字的都要對到，其他的對到八成
     parts = _clauses(str(value)) if len(v) >= 12 else []
     rx = re.compile((r"(?<![\d.])" if v[0].isdigit() else "") + re.escape(v) + (r"(?!\d|\.\d)" if v[-1].isdigit() else ""))
-    at = -1
-    for turn in range(50):
-        at = page.find(n, at + 1)
-        if at < 0:
-            return False
+    for turn, at in zip(range(50), _spots(page, n, names)):
         lo, hi = max(0, at - 200), at + len(n) + 1200
         if rx.search(page, lo, hi):
             return True
@@ -598,12 +615,26 @@ def same(a, b):
     if min(len(x), len(y)) < 12:
         return False
     n, m = (sorted(re.findall(gate._NUM, _TIMES.sub(lambda x: _COUNT[x[0].lower()], gate._flat(t)))) for t in (a, b))
-    if n != m:
+    if n != m or _swapped(a, b):
         return False
     if len(set(n)) > 2 and _other_words(a, b):   # 語言不同，用字比不出來：三種以上的數字全部一樣就是同一段（實測不同武器硬配四萬組，只有兩組碰巧一樣）
         return True
     w, z = gate._words(fold(gate._flat(a))), gate._words(fold(gate._flat(b)))
     return bool(w and z) and len(w & z) >= .5 * min(len(w), len(z))
+
+
+_UP, _DOWN = re.compile("提高|增加|提升|上升|increas[a-z]*"), re.compile("降低|减少|下降|(?:decreas|reduc)[a-z]*")
+_TURN = {"zzup", "zzdown"}
+
+
+def _swapped(a, b):
+    """數字都有，但說的不是同一件事：「攻擊+20%、暴傷+50%」和「攻擊+50%、暴傷+20%」、「提高20%」和「降低20%」。"""
+    x, y = ([c for c in _clauses(_DOWN.sub(" zzdown ", _UP.sub(" zzup ", fold(str(t)).lower()))) if c[2] and c[1] - _TURN] for t in (a, b))
+    pairs = [(p, q) for p in x for q in y if len(p[1] & q[1] - _TURN) >= .7 * max(len(p[1] - _TURN), len(q[1] - _TURN))]   # 說同一件事的小句
+    if any(p[2] == q[2] and len(p[1] & _TURN) == len(q[1] & _TURN) == 1 and p[1] & _TURN != q[1] & _TURN for p, q in pairs):
+        return True
+    off = [(p, q) for p, q in pairs if p[2] != q[2] and not any(p is r and r[2] == t[2] for r, t in pairs)]
+    return any(p[2] == t[2] and q[2] == r[2] for p, q in off for r, t in off)
 
 
 def _other_words(a, b):
@@ -980,7 +1011,7 @@ def table(st):
             continue
         raw = {f: v[0] for f, v in ok.items()}
         ok = {f: (_told(st, f, v[0]) or v[0], *v[1:]) for f, v in ok.items()}
-        row = {"name": name, **{f: (trad(ok[f][0]) if fold(zh) != zh else ok[f][0]) if f in ok else "" for f in st["fields"]}}
+        row = {"name": trad(name) if fold(zh) != zh else name, **{f: (trad(ok[f][0]) if fold(zh) != zh else ok[f][0]) if f in ok else "" for f in st["fields"]}}
         row["_source"] = next((v[2][0] for v in ok.values() if v[2]), "")
         row["_trust"] = min((v[1] for v in ok.values()), default=0)
         row["_unsure"] = [f for f in st["fields"] if f not in ok]
@@ -1008,7 +1039,8 @@ def table(st):
 def write_set(folder, st, rows, site=True):
     """寫成資料檔，回傳相對路徑；內容沒變就不重寫。site：給網頁用 <script src> 載入的 .js，不是網站就寫 .json。"""
     body = {"title": st["title"], "fields": {"name": "名稱", **st["fields"]} if st["from"] != "table" else {k: k for k in (rows[0] if rows else {})}, "rows": rows}
-    text = json.dumps(body, ensure_ascii=False, separators=(",", ":")).replace('},{', '},\n{')
+    one = lambda x: json.dumps(x, ensure_ascii=False, separators=(",", ":"))
+    text = one({**body, "rows": []})[:-2] + ",\n".join(map(one, rows)) + "]}"   # 一筆一行；不能整份做好再換行，內容裡剛好有 },{ 會被切壞
     rel = os.path.join(DIR, st["name"] + (".js" if site else ".json"))
     if site:
         text = f'{MARK}\nwindow.APP_DATA = window.APP_DATA || {{}};\nwindow.APP_DATA["{st["name"]}"] = {text};'

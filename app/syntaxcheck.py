@@ -20,7 +20,7 @@ MAX_FILE = 2_000_000
 JS_EXT = {".js", ".cjs"}
 HTML_EXT = {".html", ".htm"}
 SCRIPT_RE = re.compile(r"<!--.*?-->|<script\b([^>]*)>(.*?)</script\s*>", re.I | re.S)
-MODULE_RE = re.compile(r"^\s*(import\s*[\w{*'\"]|export\s)", re.M)
+MODULE_RE = re.compile(r"^\s*(import(?:\s+[\w{*'\"]|[{*'\"])|export\s)", re.M)
 
 
 BROWSERS = {"chrome": r"Google\Chrome\Application\chrome.exe", "edge": r"Microsoft\Edge\Application\msedge.exe"}

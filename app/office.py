@@ -87,7 +87,7 @@ def clean_deck(j):
             break
     if not pages:
         raise ValueError("沒有任何有內容的頁面")
-    return {"title": _str(j["title"], 120), "subtitle": _str(j.get("subtitle"), 200), "pages": pages}
+    return {"title": _str(j["title"], 120), "subtitle": _str(j.get("subtitle"), 200), "talk": _str(j.get("talk"), 600), "pages": pages}
 
 
 def _split(s):
@@ -801,12 +801,15 @@ class _Slide:
     def bars(self, x0, y0, w0, h):
         rows, k = _values(self.page["points"]), w0 / _FULL
         most, step, name, tail = max(v for _, _, v in rows), min(868680, h // len(rows)), int(2743200 * k), max(int(1737360 * k), min(1280160, w0 // 4))
+        part = most <= 100 and rows[0][1].rstrip().endswith(("%", "％"))   # 底色那一條看起來就是 100%：83% 不能畫成滿的
+        track, most = not part or most >= 20, 100 if part and most >= 20 else most   # 全部都很小時照比例放大才看得出差別，就不畫底色
         y0, long = y0 + (h - step * len(rows)) // 3, w0 - name - tail - 182880
         ls, vs = self.same([(t, name - 182880, step - 91440) for t, _, _ in rows], 20, 12), self.same([(d, tail - 137160, min(step - 91440, 353060)) for _, d, _ in rows], 22, 12)   # 高度只給一行：數字和單位不要拆開
         for i, (t, d, v) in enumerate(rows):
             y, wide = y0 + i * step, max(27432, int(long * v / most))
             self.text("text", x0, y, name - 182880, step - 91440, [(t, False)], 0, 12, "ctr", ls)
-            self.shape("rect", "card", x0 + name, y + step * 0.2, long, step * 0.48)
+            if track:
+                self.shape("rect", "card", x0 + name, y + step * 0.2, long, step * 0.48)
             self.shape("rect", _CHART[i], x0 + name, y + step * 0.2, wide, step * 0.48)
             self.text("text", x0 + name + long + 182880, y, tail - 137160, step - 91440, [(d, False)], 0, 12, "ctr", vs, ink="head", bold=True)
 
@@ -1073,7 +1076,7 @@ def _sp(n, box, color, bullet_color, font):
     return (f'<p:sp><p:nvSpPr><p:cNvPr id="{n}" name="{name}"/>{nv}</p:nvSpPr><p:spPr>{_xfrm(box["rect"])}'
             '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody>'
             f'<a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="{box["anchor"]}"><a:noAutofit/></a:bodyPr>'
-            f"<a:lstStyle/>{paras}</p:txBody></p:sp>")
+            f"<a:lstStyle/>{paras or '<a:p/>'}</p:txBody></p:sp>")
 
 
 def _shape(n, box, color, edge):
@@ -1213,7 +1216,7 @@ def pptx(path, deck, design, images):
         part(f"ppt/slides/slide{n}.xml", _PML + "slide+xml",
              f'<p:sld {_ROOT}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="{bg}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>'
              f"<p:spTree>{_EMPTY_TREE}{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>")
-        said = "".join(f'<a:p><a:r><a:rPr lang="zh-TW"/><a:t>{_q(s.strip())}</a:t></a:r></a:p>' for s in page["text"].split("\n") if s.strip()) if number else ""
+        said = "".join(f'<a:p><a:r><a:rPr lang="zh-TW"/><a:t>{_q(s.strip())}</a:t></a:r></a:p>' for s in (page["text"] if number else deck.get("talk") or "").split("\n") if s.strip())
         if said:
             part(f"ppt/notesSlides/notesSlide{n}.xml", _PML + "notesSlide+xml", _notes("notes", said, "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>"))
             parts[f"ppt/notesSlides/_rels/notesSlide{n}.xml.rels"] = _rels([("notesMaster", "../notesMasters/notesMaster1.xml"), ("slide", f"../slides/slide{n}.xml")])

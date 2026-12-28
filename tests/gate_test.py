@@ -15,7 +15,7 @@ assert gate.cites("見 a/b.py:3-5、b.js:7，時間 12:30，http://x.com:80") [:
 ASKED = [("上台大約要講多久？", "10～20 分鐘"), ("你用的是第 9 版嗎？", "")]; asked = lambda q: gate.check([{"text": "t", "source": "使用者", "quote": q}], "題目\n10～20 分鐘", {}, None, None, ASKED)[0]
 assert all(asked(q)["ok"] and not asked(q)["why"] for q in ("上台大約要講多久？ A：10～20 分鐘", "上台大約要講多久？10～20 分鐘", "Q：上台大約要講多久？\n  A：10～20 分鐘。", "10～20 分鐘", "上台大約…20 分鐘"))
 assert all(asked(q)["ok"] and asked(q)["why"] == gate.SOFT[5] for q in ("上台大約要講多久？", "你用的是第 9 版嗎？")) and gate.faked([asked("上台大約要講多久？30 分鐘")]) and gate.faked([asked("使用者說要講很久")])
-assert ok("https://gov.tw/a", "2025 年台北市人口為 2,480,681 人") and ok("https://gov.tw/a", "台北市人口為 2,480,681 人。") and ok("使用者", "預算是三萬元。") and gate._has("價格 100 元", "價格 10") and not gate._has("價格 100 元", "價格 10.")   # 句尾多一個句號不算錯；數字後面的不放寬
+assert ok("https://gov.tw/a", "2025 年台北市人口為 2,480,681 人") and ok("https://gov.tw/a", "台北市人口為 2,480,681 人。") and ok("使用者", "預算是三萬元。") and gate._has("價格 100 元", "價格 100") and not gate._has("價格 100 元", "價格 10") and not gate._has("價格 100 元", "價格 10.")   # 句尾多一個句號不算錯；數字要完整
 assert ok("pay.py:1,3", "return “NT$” + round") and ok("pay.py:3、11", "def other(): pass") and gate.faked([why("pay.py:10,11", "def pay(x):")]); print("PASS question and answer quoted together")
 t, j = e.split_json('好\n```json\n{"stance":"agree","proposal":"P","claims":[{"text":"x","quote":"print("a")"}]}\n```'); assert j == {"stance": "agree", "proposal": "P"}; print("PASS broken quote keeps stance")
 

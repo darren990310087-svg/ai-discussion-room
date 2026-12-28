@@ -209,7 +209,7 @@ def _pptx(z):
     main = "ppt/presentation.xml"
     rels, root, out = _rels(z, main), _xml(z, main), []
     size = next(((int(x.get("cx")), int(x.get("cy"))) for x in root if _tag(x) == "sldSz"), (12192000, 6858000))
-    for n, rid in enumerate((_attr2(x) for x in root.iter() if _tag(x) == "sldId"), 1):
+    for n, rid in enumerate((_attr2(x) for x in root.iter() if _tag(x) == "sldId" and _attr2(x)), 1):   # 分節清單裡也有 sldId，但沒有指到哪一頁
         part = rels[rid][1]
         slide, links = _xml(z, part), _links(z, part)
         lay = links.get("slideLayout")

@@ -38,12 +38,8 @@ time.sleep(0.5)
 engine.delete(user, sid)
 wait(sid); time.sleep(0.2); SLOW["on"] = False
 print("2 刪除後還在嗎？", storage.load_debate("reviewtest", sid) is not None)
+assert storage.load_debate("reviewtest", sid) is None
 
-# 3) 靜態檔案路徑：ui 資料夾外面的兄弟資料夾不能讀
-import main
-ui = main.UI_DIR
-print("3 ../ui2 通過檢查？", os.path.normpath(os.path.join(ui, "..\\ui2\\x.txt")).startswith(ui + os.sep),
-      "| ui/app.js 通過？", os.path.normpath(os.path.join(ui, "app.js")).startswith(ui + os.sep))
 shutil.rmtree(os.path.join(storage.APP_DIR, "users", hashlib.sha256(b"reviewtest").hexdigest()[:16]), ignore_errors=True)
 
 # 審查的 AI 可以先看沒列在 diff 裡的程式，再決定要不要退件；只有一次機會，用量兩次都算

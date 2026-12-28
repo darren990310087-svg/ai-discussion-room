@@ -70,6 +70,9 @@ check("foreign origin blocked", req("POST", "/api/beat", dict(T, Origin="https:/
 check("own origin ok", req("POST", "/api/beat", dict(T, Origin=f"http://127.0.0.1:{port}"), "{}")[0] == 200)
 check("huge body refused", req("POST", "/api/beat", dict(T, **{"Content-Length": str(main.MAX_BODY + 1)}), None)[0] == 400)
 check("path traversal", req("GET", "/..%2f..%2fmain.py")[0] == 404 and req("GET", "/../main.py")[0] == 404)
+import tempfile; near, was = tempfile.mkdtemp(), main.UI_DIR; main.UI_DIR = os.path.join(near, "ui")
+for n in ("ui", "ui2"): os.makedirs(os.path.join(near, n)); open(os.path.join(near, n, "x.js"), "w").write("1")
+check("sibling folder with a similar name", req("GET", "/x.js")[0] == 200 and req("GET", "/../ui2/x.js")[0] == 404 and req("GET", "/..\\ui2\\x.js")[0] == 404); main.UI_DIR = was
 check("open-url not whitelisted ignored", req("POST", "/api/open-url", T, json.dumps({"url": "file:///C:/Windows/System32/calc.exe"}))[0] == 200)
 srv.shutdown()
 print("ALL OK" if ok else "SOME FAILED")

@@ -256,6 +256,11 @@ def single(folder, page):
     left = {os.path.basename(x) for x in _files(root) if x not in used and ASSET.search(x)} - {"sw.js", "service-worker.js"}
     if len(out) > MAX_SINGLE or any(re.search(rf"[\"'`/(]{re.escape(n)}[\"'`?#)]", out) for n in left):
         return None
+    # 檔名是程式拼出來的（`img/${id}.png`、"img/" + id）：看不出是哪一個，有剩下的檔案就當成會用到
+    ends = {re.escape(os.path.splitext(n)[1]) for n in left}
+    dirs = {re.escape(os.path.basename(os.path.dirname(x))) for x in _files(root) if os.path.basename(x) in left and "/" in x}
+    if any(re.search(rf"[}}\"'`]{e}[\"'`?# >]", out) for e in ends) or any(re.search(rf"[\"'`(/=]{d}/(?:[\"'`]|\$\{{)", out) for d in dirs):
+        return None
     return out
 
 

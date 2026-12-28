@@ -2,6 +2,7 @@
 對不上的退回重查一次；還是對不上就標成「沒有依據」，不能當成共識，也不能寫成結論。"""
 import re
 import unicodedata
+from urllib.parse import unquote
 
 NONE = "沒有查到資料"   # AI 自己承認沒有依據：不算作假，但一樣不能寫成事實
 SOFT = ("這是推論，不是查到的資料", "AI 自己搜尋的網頁，App 沒辦法核對原文", "這是常識，沒有查來源", "App 打開了網頁，但沒有自動找到對應的句子", "這是以前討論的結論，這次沒有重新找依據",
@@ -30,6 +31,11 @@ def _norm(s):
     return re.sub(r"[\s\"'“”‘’「」『』`\\]+", "", s).lower()
 
 
+def _apart(s):
+    """相鄰的兩個數字（表格的兩格、「12, 100」）去掉空白後會黏成一個：先隔開。"""
+    return re.sub(r"(?<=[\d.,])\s+(?=\d)", "\0", str(s or ""))
+
+
 def _parts(quote):
     """摘錄的每一段（中間可以用 … 省略）。句尾多寫的句號、逗號不算；數字後面的留著，不然 10. 會對到 100。"""
     return [p for p in (re.sub(r"(?<=\D)[.。,;]$", "", _norm(x)) for x in re.split(r"…+|\.{3,}", str(quote or ""))) if p]
@@ -37,8 +43,13 @@ def _parts(quote):
 
 def _has(hay, quote):
     """摘錄的每一段都真的出現在來源裡。"""
-    hay, parts = _norm(hay), _parts(quote)
-    return bool(parts) and all(p in hay for p in parts)
+    hay, at, parts = _norm(_apart(hay)), 0, _parts(quote)
+    for p in parts:   # 照順序、數字要完整：不然「100萬」對得上「2100萬」，前後兩句倒過來拼也看不出來
+        m = re.compile((r"(?<!\d)(?<!\d[.,])" if p[0].isdigit() else "") + re.sub(r"(?<=[\d.,])(?=\d)", "\0?", re.escape(p)) + (r"(?![.,]?\d)" if p[-1].isdigit() else "")).search(hay, at)
+        if not m:
+            return False
+        at = m.end()
+    return bool(parts)
 
 
 def _user(quote, user, asked):
@@ -93,8 +104,8 @@ def find(page, text):
     key = max(nums, key=len, default="")
     if len(key) < 2 or not words:   # 沒有像樣的數字：太容易剛好碰到，不算
         return ""
-    has = lambda n, s: re.search(rf"(?<![\d.-]){re.escape(n)}(?!\d)", s)
-    for k, m in enumerate(re.finditer(rf"(?<![\d.-]){re.escape(key)}(?!\d)", page)):
+    has = lambda n, s: re.search(rf"(?<![\d.-]){re.escape(n)}(?!\.?\d)", s)
+    for k, m in enumerate(re.finditer(rf"(?<![\d.-]){re.escape(key)}(?!\.?\d)", page)):
         if k >= 300:
             break
         near = page[max(0, m.start() - 80):m.end() + 80]
@@ -126,7 +137,8 @@ def _why(src, quote, user, pages, lines_of, opened=None, asked=()):
             if got and any(_has(t, quote) for t in got):
                 return ""
             return "App 打開這個網頁，找不到這段原文" if got and len(_norm(got[0])) >= THIN else SOFT[1]
-        page = pages.get(url.split("#")[0].rstrip("/"))
+        at = unquote(url.split("#")[0].rstrip("/"))   # 中文網址有兩種寫法
+        page = next((t for u, t in pages.items() if unquote(u) == at), None)
         return "這個網址不在查到的資料裡" if page is None else "" if _has(page, quote) else "網頁裡找不到這段原文"
     m = re.fullmatch(r"(.+?)(?::(\d+(?:\s*[-~–,、/]\s*\d+)*))?", src)   # 行號可以寫好幾段：6,22
     lines = lines_of(m[1])
@@ -159,6 +171,8 @@ def check(claims, user, pages, lines_of, opened=None, asked=()):
         if "無法確認" in str(c["text"]) and not str(c.get("quote") or "").strip():   # 說的是「不知道」，不是在主張事實
             continue
         c = {k: str(c.get(k) or "").strip()[:n] for k, n in (("text", 200), ("source", 300), ("quote", 400))}
+        if len(c["quote"]) == 400:
+            c["quote"] = re.sub(r"\d[\d.,]*$", "", c["quote"])   # App 自己切斷的：剛好切在數字中間，會對不上原文
         if pages is None and url_of(c["source"]) and len(_norm(c["quote"])) < MIN_QUOTE:   # 只看到搜尋摘要、沒有原文：App 自己找
             got = (opened or {}).get(url_of(c["source"]))
             c["quote"] = find(got[0], c["text"]) if got else ""

@@ -214,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "請先登入"})
         ai = (q.get("ai") or [""])[0]
         if path == "/api/ai-info" and ai in providers.AI:   # 可用模型 + 剩餘額度；一次查一個，先查好的先顯示
-            return self._send(200, providers.ai_info(ai, storage.load_config(), fresh=q.get("fresh") == ["1"]))
+            return self._send(200, providers.ai_info(ai, self._cfg(), fresh=q.get("fresh") == ["1"]))
         if path == "/api/rsi":
             return self._send(200, rsi.status())
         if path == "/api/debates":

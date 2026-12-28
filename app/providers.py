@@ -267,7 +267,7 @@ def _claude_result(out):
 
 
 # 不管在哪個資料夾，都不准 Claude 自己打開的檔案（App 找得到的另外用 hide 給）
-NO_READ = ("**/.env", "**/.env.local", "**/.env.production", "**/*.pem", "**/*.key", "**/*.pfx", "**/id_rsa", "**/credentials.json", "**/secrets.json")
+NO_READ = ("**/.env", "**/.env.local", "**/.env.production", "**/*.env", "**/*.pem", "**/*.key", "**/*.pfx", "**/id_rsa", "**/credentials.json", "**/secrets.json")
 
 
 def call_claude(prompt, system, model, cwd=None, tools="", claude_path="", timeout=420, web=False, cancel=None, edited=None, effort="high", hide=(), see=""):
@@ -331,7 +331,8 @@ def call_claude(prompt, system, model, cwd=None, tools="", claude_path="", timeo
     if not j and r.returncode == 0:
         raise ProviderError(f"Claude CLI 輸出無法解析：{(r.stderr or out)[-400:]}")
     if j.get("is_error") or r.returncode != 0:
-        msg = str(j.get("result") or r.stderr or out[-400:])[:400]
+        msg = re.sub(r"(?m)^\[claude-code:.*\n?", "", str(j.get("result") or r.stderr or out[-400:])).strip()[:400]   # 官方工具的提醒，不是出錯的原因
+        msg = msg or "官方工具沒有說原因就結束了（關掉 App 或電腦太忙時會這樣），可以按重試"
         if re.search(r"usage limit|rate limit|hit your .*limit|limit reached|out of .*usage|credit balance", msg, re.I):
             raise QuotaError(f"Claude 的帳號額度暫時用完了：{msg}")
         raise (RefusedError if re.search(r"safeguards flagged|anthropic\.com/legal/aup", msg) else ProviderError)(f"Claude CLI 錯誤：{msg}")
@@ -350,6 +351,7 @@ def _api_conf(agent, cfg):
 
 
 def _http(url, key, body=None, timeout=180):
+    import http.client
     import urllib.error
     import urllib.request   # 只有 API key 模式才用得到，用到時才載入（加快開啟）
     req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers={
@@ -365,6 +367,8 @@ def _http(url, key, body=None, timeout=180):
         raise ProviderError(f"無法連線：{e.reason}")
     except TimeoutError:
         raise SlowError(f"API 等了 {timeout // 60} 分鐘還沒答完")
+    except (OSError, ValueError, http.client.HTTPException) as e:   # 答到一半斷線，或回來的不是 JSON
+        raise ProviderError(f"連線中斷，或回傳的內容不完整：{e}")
 
 
 def call_api(agent, messages, cfg, max_tokens=1500, timeout=240):
@@ -402,8 +406,9 @@ def _wrap(system, prompt):
             "（請直接用文字回答，不要建立或修改任何檔案，也不要執行任何指令。）")
 
 
-def _short_err(r):
-    return ((r.stderr or "") + "\n" + (r.stdout or "")).strip()[-400:]
+def _short_err(r, said=False):
+    """said：輸出的是寫到一半的回答，不是錯誤訊息。回答裡提到 429、quota，不能當成額度用完。"""
+    return ((r.stderr or "") + "\n" + ("" if said else r.stdout or "")).strip()[-400:]
 
 
 # ---------------- ChatGPT（本機 OpenAI Codex CLI，用 ChatGPT 帳號登入）----------------
@@ -464,7 +469,7 @@ def call_codex(system, prompt, cfg, timeout=420, web=False, cancel=None, thread=
     tid, u, err = _codex_events(r.stdout)
     if r.returncode != 0 or not text:
         try:
-            _cli_error("gpt", err or _short_err(r))
+            _cli_error("gpt", err or _short_err(r, '"agent_message"' in (r.stdout or "")))
         except QuotaError:
             raise
         except ProviderError:
@@ -533,7 +538,7 @@ def call_agy(system, prompt, cfg, timeout=420, cancel=None, effort="high"):
     # 模型名稱已經帶思考強度（例如 gemini-helium-high）時不能再指定 --effort，兩個不同 agy 會直接報錯
     if not re.search(r"-(none|minimal|low|medium|high|xhigh|max)$", model.lower()):
         args += ["--effort", effort]
-    if len(full) < 20000 and exe.lower().endswith(".exe"):
+    if len(subprocess.list2cmdline([full])) < 24000 and exe.lower().endswith(".exe"):
         args += ["-p", full]
     else:   # 太長放不進命令列 → 寫成檔案請它讀
         with open(os.path.join(work, "prompt.txt"), "w", encoding="utf-8") as f:
@@ -554,7 +559,7 @@ def call_agy(system, prompt, cfg, timeout=420, cancel=None, effort="high"):
     if not j and out and r.returncode == 0:
         text = wrote or out   # 舊版不支援 json 時就用純文字
     if r.returncode != 0 or not text or (j and j.get("status") not in (None, "SUCCESS")):
-        _cli_error("gemini", str(j.get("error") or "") + "\n" + _short_err(r) if j else _short_err(r))
+        _cli_error("gemini", _short_err(r, text or wrote), str(j.get("error") or ""))
     u = j.get("usage")
     tin = (u or {}).get("input_tokens") or (u or {}).get("prompt_tokens") or len(full)
     tout = (u or {}).get("output_tokens") or (u or {}).get("completion_tokens") or len(text)
@@ -574,7 +579,7 @@ def call_grok(system, prompt, cfg, timeout=420, web=False, cancel=None):
     work = tempfile.mkdtemp(prefix="grok_")   # 空資料夾：碰不到你的檔案
     full = _wrap(system, prompt) + "\n（字數限制是大約值，不要逐字計算，也不要反覆檢查格式；想清楚答案就直接寫出來。）"   # 它會花很多額度在數字數
     # 題目不長就直接當參數（grok.exe 是真的執行檔，不經過 cmd.exe）；太長放不進命令列才寫成檔案請它讀
-    if len(full) < 24000:
+    if len(subprocess.list2cmdline([full])) < 24000:   # 引號、反斜線放進命令列會變長
         ask = full
     else:
         with open(os.path.join(work, "prompt.txt"), "w", encoding="utf-8") as f:
@@ -598,7 +603,7 @@ def call_grok(system, prompt, cfg, timeout=420, web=False, cancel=None):
     j = _json_out(out) if out.startswith("{") else {}   # 舊版可能只有純文字，答案裡的大括號不能當成 JSON
     text = str(j.get("text") or "").strip() if "stopReason" in j or "usage" in j else out
     if r.returncode != 0 or not text or j.get("is_error"):
-        _cli_error("grok", str(j.get("error") or "") + "\n" + _short_err(r))
+        _cli_error("grok", _short_err(r, text and (j or (r.stderr or "").strip())), str(j.get("error") or ""))
     lines = text.splitlines()
     if ask is not full and len(lines) > 1 and "prompt.txt" in lines[0]:   # 開頭那句「我先讀取 prompt.txt…」不是答案
         text = "\n".join(lines[1:]).strip()
@@ -645,7 +650,7 @@ def call_mistral(system, prompt, cfg, timeout=420, web=False, cancel=None, effor
         shutil.rmtree(work, ignore_errors=True)
     text = (r.stdout or "").strip()
     if r.returncode != 0 or not text:
-        _cli_error("mistral", str((j.get("error") or {}).get("message") or "") + "\n" + _short_err(r))
+        _cli_error("mistral", _short_err(r, (r.stderr or "").strip()), str((j.get("error") or {}).get("message") or ""))
     u = j.get("usage") or {}   # 快取的部分很便宜，只算 10%
     return {"text": text, "in": u.get("input_tokens", len(system) + len(prompt)) - int(u.get("cached_input_tokens", 0) * 0.9),
             "out": u.get("output_tokens", len(text)), "cost": 0}
@@ -689,7 +694,7 @@ def call_copilot(system, prompt, cfg, timeout=420, web=False, cancel=None):
         shutil.rmtree(work, ignore_errors=True)
     text = (r.stdout or "").strip()
     if r.returncode != 0 or not text:
-        _cli_error("copilot", _short_err(r))
+        _cli_error("copilot", _short_err(r, (r.stderr or "").strip()))
     tok = lambda k: int((u.get(k) or {}).get("tokenCount") or 0)
     return {"text": text, "in": tok("input") + tok("cache_write") + int(tok("cache_read") * 0.1) or len(system) + len(prompt),
             "out": tok("output") or len(text), "cost": 0}
@@ -1408,8 +1413,9 @@ def all_info(cfg, fresh=False) -> dict:
         return dict(zip(AI, ex.map(lambda a: ai_info(a, cfg, fresh), AI)))
 
 
-def _cli_error(agent, err):
-    low = err.lower()
+def _cli_error(agent, err, said=""):
+    """said：官方工具自己寫的錯誤。有的話只給使用者看這句，不要整串原始輸出。"""
+    low = f"{said}\n{err}".lower()
     exe = _login_cache.pop(agent, (0, None, ""))[2]
     name, acct = CLI[agent]["name"], CLI[agent]["account"]
     code = lambda n: re.search(rf"\b{n}\b", low)   # 要是單獨的數字：編號、毫秒數裡常常剛好有 401、429
@@ -1418,7 +1424,9 @@ def _cli_error(agent, err):
         raise ProviderError(f"{name} 尚未登入。按 {name} 卡片上的「登入」，用你的 {acct}登入。")
     if code(429) or any(w in low for w in ("usage limit", "rate limit", "quota", "resource_exhausted")):
         raise QuotaError(f"{name} 的帳號額度暫時用完了，請稍後再試，或先關掉 {name} 改用其他 AI。")
-    raise ProviderError(f"{name} 錯誤：{err[-400:].strip() or '官方工具沒有說原因就結束了（關掉 App 或電腦太忙時會這樣），可以按重試'}")
+    if "certificate" in low:
+        raise ProviderError(f"{name} 連不上：安全連線的憑證沒有通過檢查。通常是網路剛好不穩，按重試就好；一直這樣的話，先關掉 VPN 或防毒的網頁掃描、換個網路再試。")
+    raise ProviderError(f"{name} 錯誤：{said.strip()[:400] or err[-400:].strip() or '官方工具沒有說原因就結束了（關掉 App 或電腦太忙時會這樣），可以按重試'}")
 
 
 # 安裝 / 登入：開一個看得見的終端機視窗，讓使用者自己在瀏覽器登入（App 不經手任何密碼）

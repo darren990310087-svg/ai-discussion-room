@@ -825,7 +825,7 @@ async function tick() {
   if (S.data?.id === id && (document.hidden || !S.data.running) && Date.now() - (S.tickAt || 0) < (S.data.running ? 6000 : S.data.quota?.settled === false ? 5000 : 60000)) return;   // 結束後只剩補量會變；按任何按鈕都會立刻重讀
   S.tickAt = Date.now(); S.ticking = true; const t0 = S.tickAt / 1000;
   try {
-    let d = await api(`/api/debate/${id}${S.data?.id === id && S.data.tag ? `?tag=${S.data.tag}` : ""}`, undefined, REMOTE() ? 30000 : 0); syncClock(d.clock, t0); if (d.same) d = S.data; offline(false); if (S.current !== id) return;
+    let d = await api(`/api/debate/${id}${S.data?.id === id && S.data.tag ? `?tag=${S.data.tag}` : ""}`, undefined, REMOTE() ? 30000 : 0); syncClock(d.clock, t0); if (d.same) { if (S.data?.id !== id) { S.tickAt = 0; return; } d = S.data; } offline(false); if (S.current !== id) return;
     const was = S.data?.id === id ? S.data.running : undefined; S.data = d;
     try { render(d); } catch (e) {   // 匯入的檔案欄位不對：只有這一場看不到，不能說成連不上 App
       console.error(e); S.sig = "";
@@ -1137,7 +1137,7 @@ function extendCard(d, coding) {
   return `<div class="card surface extend-card"><h3>${coding ? "要讓 AI 接著做完嗎？" : "還沒滿意？繼續討論"}</h3>
     <p class="desc">${d.final?.reason || d.limit_reason ? `停下原因：${esc(plain(d.final?.reason || d.limit_reason)).replace(/。$/, "")}。` : ""}從中斷的地方接著做，不用重來。填 0 代表那個 AI 不加${coding ? "" : "，沿用原本剩下的額度"}。${!coding && Object.keys(d.left || {}).length ? `<br>${esc(Object.keys(d.left).map((a) => (AIS[a] || { name: a }).name).join("、"))} 已退出：有加額度就會回到討論，填 0 就繼續不參加。` : ""}</p>
     <div class="${capGrid(d.participants.length + !solo)}">${rows}<label${solo ? ' class="hidden"' : ""}>${coding ? (d.code.doc ? "再審稿幾輪" : "再審查幾輪") : "再討論幾輪"}（上限 ${coding ? 4 : 8}） <input id="extRounds" type="number" min="1" max="${coding ? 4 : 8}" value="${coding ? 1 : 2}"></label></div>
-    <label class="switch" title="之後再到上限時自動續加（額度只剩 2% 時一定會停）"><input type="checkbox" id="extAuto" ${a.on ? "checked" : ""}><span></span>之後到上限也自動續加（最多 ${a.max || 5} 次）</label>
+    <label class="switch" title="之後再到上限時自動續加（額度只剩 2% 時一定會停）"><input type="checkbox" id="extAuto" ${a.on ? "checked" : ""}><span></span>之後到上限也自動續加（最多 ${S.auto.max} 次）</label>
     ${coding ? "" : `<textarea data-keep="extText" id="extText" rows="2" maxlength="5000" placeholder="還想問什麼、補充什麼？AI 會先看這裡再接著討論（可不填）"></textarea><div class="attach-list hidden" id="cardFiles"></div>`}
     <div class="row end">${coding ? "" : cardPlus() + dropBtn(d, d.limit_ai)}<button class="btn primary" id="extendBtn">${coding ? "加額度，接著做" : "繼續討論"}</button></div></div>`;
 }
@@ -1587,10 +1587,11 @@ function phoneUI(p) {
     ? `<p class="${["starting", "off"].includes(p.state) ? "dim" : "warn-line"}">${esc(p.note || "正在接上 Tailscale…")}</p>${p.url ? `<button class="btn primary tiny" type="button" data-open="${esc(p.url)}">${p.state === "missing" ? "打開官方下載頁" : "打開 Tailscale 網頁"}</button>` : ""}<small class="dim">弄好之後，這裡會自己出現給手機掃的 QR 碼。</small>`
     : !p.code ? `<button class="btn primary tiny" type="button" id="phoneCode">配對新手機</button>`
       : far ? `<div class="phone-pair">${qr}<div><p class="warn-line">還沒看到你的手機連上 Tailscale，先做這一步。</p><ol><li>用手機的相機掃這個 QR 碼，安裝 Tailscale。裝過的話直接打開它。</li><li>登入跟這台電腦一樣的帳號${p.who ? `：<b>${esc(p.who)}</b>` : "。"}</li><li>打開 Tailscale 裡的連線開關。</li></ol><small class="dim">連上後，這裡會自己換成配對用的 QR 碼。<button class="link-btn link" type="button" id="phoneSkip">已經連上了，直接配對</button></small></div></div>`
-      : `<div class="phone-pair">${qr}<div><ol><li>手機的 Tailscale 要保持連線。</li><li>${qr ? "已經裝了手機版：在手機版裡按「掃描 QR 碼」，掃這個就好。</li><li>還沒裝：用手機的相機掃這個 QR 碼" : `用手機打開 https://${esc(p.host)}:8443/pair.html#${p.code}`}，照畫面下載 App、按「打開 App 並配對」。</li></ol><small class="dim">不能掃的話，在手機 App 裡自己填：</small><b class="mono">${esc(p.host)}</b><b class="mono code">${p.code.slice(0, 4)} ${p.code.slice(4)}</b><small class="dim">只能用一次，還有 ${mmss(p.left)} <button class="link-btn link" type="button" id="phoneCode">換一組</button></small></div></div>`)
+      : `<div class="phone-pair">${qr}<div><ol><li>手機的 Tailscale 要保持連線。</li><li>${qr ? "已經裝了手機版：在手機版裡按「掃描 QR 碼」，掃這個就好。</li><li>還沒裝：用手機的相機掃這個 QR 碼" : `用手機打開 https://${esc(p.host)}:8443/pair.html#${p.code}`}，照畫面下載 App、按「打開 App 並配對」。</li></ol><small class="dim">不能掃的話，在手機 App 裡自己填：</small><b class="mono">${esc(p.host)}</b><b class="mono code">${p.code.slice(0, 4)} ${p.code.slice(4)}</b><small class="dim">只能用一次，還有 <span id="phoneLeft" aria-live="off"></span> <button class="link-btn link" type="button" id="phoneCode">換一組</button></small></div></div>`)
     + (p.phones.length ? `<ul class="phone-list">${p.phones.map((x) => `<li><span><b>${esc(x.name)}</b><small>${x.seen ? `${ago(x.seen)}連過` : "這次開 App 之後還沒連過"}</small></span><button class="btn ghost tiny" type="button" data-prm="${esc(x.id)}">移除</button></li>`).join("")}</ul>` : "")
     + `<small class="dim">電腦和這個 App 都要開著，手機才連得到；開著這個功能時，電腦閒置不會自動睡眠。主畫面的選項和設定，手機和電腦各記各的；歷史紀錄和對話是同一份。手機不能登入登出、刪除紀錄，或還原程式。手機掉了就按「移除」，馬上失效。</small>`;
-  if (html === S.phoneHtml) return; S.phoneHtml = html; $("phoneOut").innerHTML = html;
+  const tell = () => { if ($("phoneLeft")) $("phoneLeft").textContent = mmss(p.left); };   // 倒數只改這幾個字：整塊重畫的話，鍵盤選到的按鈕會跑掉
+  if (html === S.phoneHtml) return tell(); S.phoneHtml = html; $("phoneOut").innerHTML = html; tell();
   if ($("phoneSkip")) $("phoneSkip").onclick = () => { S.phoneSkip = true; phoneUI(p); };
   if ($("phoneCode")) $("phoneCode").onclick = () => phoneAct({ act: "code" });
   $("phoneOut").querySelectorAll("[data-prm]").forEach((b) => (b.onclick = () => { if (confirm("移除這支手機？\n\n它馬上就不能再連進來，要用的話得重新配對。")) phoneAct({ act: "remove", id: b.dataset.prm }); }));

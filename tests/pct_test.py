@@ -22,17 +22,22 @@ def run(parts, opts):
 left.update(claude=60.0, gpt=100.0, gemini=90.0)
 sid, d = run([{"ai": "claude", "cap_pct": 10}, {"ai": "gpt", "cap_pct": 50}, {"ai": "gemini", "cap_pct": 50}], {"quota_mode": "percent"})
 print("A", d["status"], "|", d["final"]["reason"], "| caps", d["quota"]["caps"], "| used", d["quota"]["used"])
+pcts = lambda c: {a: x["pct"] for a, x in c.items()}
+assert d["status"] == "limit" and d["final"]["reason"].startswith("Claude 已用掉 10%") and pcts(d["quota"]["caps"]) == {"claude": 10, "gpt": 50, "gemini": 50} and d["quota"]["used"]["claude"] >= 10, d["quota"]
 # B：Gemini 只分配 1%
 left.update(claude=60.0, gpt=100.0, gemini=90.0)
 sid, d = run([{"ai": "claude", "cap_pct": 50}, {"ai": "gemini", "cap_pct": 1}], {"quota_mode": "percent"})
 print("B", d["status"], "|", d["final"]["reason"])
+assert d["status"] == "limit" and d["final"]["reason"].startswith("Gemini 已用掉 1%"), d["final"]
 # C：ChatGPT 查不到 %（例如 API key 模式）→ 改用它自己的 Token 上限
 left.update(claude=60.0, gpt=None, gemini=90.0)
 sid, d = run([{"ai": "claude", "cap_pct": 50}, {"ai": "gpt", "cap_pct": 50, "cap_tok": 7000}], {"quota_mode": "percent"})
 print("C", d["status"], "|", d["final"]["reason"])
+assert d["status"] == "limit" and d["final"]["reason"].startswith("ChatGPT 已用 7,000 tokens"), d["final"]
 # D：Token 模式，每個 AI 各自 Token 上限
 sid, d = run([{"ai": "gpt", "cap_tok": 100000}, {"ai": "gemini", "cap_tok": 10000}], {"quota_mode": "tokens"})
 print("D", d["status"], "|", d["final"]["reason"], "| caps", d["quota"]["caps"])
+assert d["status"] == "limit" and d["final"]["reason"].startswith("Gemini 已用 ") and "上限 10,000" in d["final"]["reason"] and d["quota"]["caps"] == {"gpt": {"tok": 100000}, "gemini": {"tok": 10000}}, d["final"]
 # E：寫程式也各自分配（% 模式重新起算）
 import tempfile
 left.update(claude=60.0, gpt=100.0, gemini=90.0)
@@ -41,5 +46,6 @@ engine.start_coding(user, sid, tempfile.mkdtemp(), "gpt", 4, None, {"gpt": {"pct
 while (sid in engine._running or sid in engine._settling): time.sleep(0.05)
 d = storage.load_debate("pcttest", sid)
 print("E", d["code"]["status"], d["error"], "| caps", d["code"]["caps"], "| reason", d.get("limit_reason"))
+assert d["code"]["status"] == "limit" and not d["error"] and pcts(d["code"]["caps"]) == {"gpt": 2, "gemini": 30} and d["limit_reason"].startswith("ChatGPT 已用掉 2%"), d["code"]; print("PASS")
 shutil.rmtree(os.path.join(storage.APP_DIR, "users", hashlib.sha256(b"pcttest").hexdigest()[:16]))
 
