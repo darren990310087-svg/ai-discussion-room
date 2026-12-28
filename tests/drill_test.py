@@ -1,7 +1,7 @@
 """多個 AI 演練時找到的問題：惡意的討論檔、附加檔、網頁，暫停和停止的時機，用別的寫法指同一場討論。用假 AI，不上網。"""
 import io, json, os, socket, sys, tempfile, threading, time, tracemalloc, zipfile
 T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"])
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import engine as e, providers as p, storage, websearch as ws
 assert storage.APP_DIR.startswith(T)

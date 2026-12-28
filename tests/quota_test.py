@@ -1,6 +1,6 @@
 # 「繼續討論」的額度數字要準：停下後在別處用掉的、額度重置、最後一次發言，都要算對
 import sys, time
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, providers, storage
 providers.configured = lambda *a, **k: True
 left, slow, asked = {}, [0], []

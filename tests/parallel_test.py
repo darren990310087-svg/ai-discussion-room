@@ -1,6 +1,6 @@
 import os, sys, tempfile, time, re, json, subprocess, threading
 T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"])
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import storage, providers, engine, websearch
 assert storage.APP_DIR.startswith(T)
 U = {"sub": "t", "email": "", "name": "t", "picture": ""}
@@ -66,7 +66,7 @@ assert "沒有查到相關資料" in [p for ph, a, p, t in log if ph == "open"][
 # 6 停止
 simple[0] = False; i = new(A3); time.sleep(.05); engine.stop(i); d = wait(i); assert d["status"] == "stopped"; print("PASS stop")
 # 7 搜尋結果篩選（直接跑 ego_search.mjs 裡的函式）
-src = open(r"C:\ciaude\AI討論\app\ego_search.mjs", encoding="utf-8").read(); part = src[src.index("const BLOCK_HOST"):src.index("const out =")]
+src = open(r"C:\claude\AI討論\app\ego_search.mjs", encoding="utf-8").read(); part = src[src.index("const BLOCK_HOST"):src.index("const out =")]
 js = part + r'''
 const T=(q,title,snippet="",url="https://a.com/")=>relevant(q,`${title} ${snippet} ${url}`);
 console.log(JSON.stringify([T("VALORANT pro players average eDPI","歌喉讚 - 維基百科"),T("VALORANT deathmatch match length minutes","AV在線看"),T("VALORANT deathmatch length","Deathmatch - VALORANT Wiki"),T("台北 天氣","台北市今日天氣預報"),T("急停射擊技巧","特戰急停射擊教學"),T("Python","Python 官方網站"),T("量子力學","家常菜食譜"),T("台灣 2026 基本工資","2026 台灣旅遊行程"),T("台灣 2026 基本工資","台灣基本工資調漲"),T("go 語言","mango 芒果"),T("site:github.com/a/b Linguist 語言","Linguist 語言百分比"),T("GitHub Linguist 語言百分比 按位元組計算 官方說明","github-linguist/linguist: Language Savant"),

@@ -1,6 +1,6 @@
 # 下載 → 另一台電腦匯入：內容完整、不會蓋掉既有的、壞檔和惡意檔擋得住、匯入後能接著討論
 import sys, os, json, time, tempfile, copy
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, providers, storage
 providers.configured = lambda *a, **k: True; providers.quota_left = lambda *a, **k: 80
 providers.call = lambda ai, system, prompt, cfg, **k: {"text": "【答案】整合答案" if "會議書記" in system else f'x\n```json\n{{"stance":"disagree","proposal":"{ai} {time.time()}"}}\n```', "in": 1, "out": 1, "cost": 0}

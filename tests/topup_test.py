@@ -1,6 +1,6 @@
 # AI 工作途中替 AI 加額度：退出的會回來、一定說到話才結束；沒退出的不會到上限停下
 import sys, os, time, json, tempfile
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage
 p.configured = lambda *a: True; U = {"sub": "topup", "email": "", "name": "T", "picture": ""}
 LEFT, calls, hook, got = {}, [], {}, []
@@ -61,7 +61,7 @@ assert r.count("gemini") == 2 and d["code"]["status"] == "approved" and "下一�
 
 # 畫面：正在替一個 AI 加額度時，只鎖它的按鈕；另一個可以按，送出時排隊
 import subprocess
-ui = open(r"C:\ciaude\AI討論\app\ui\app.js", encoding="utf-8").read(); part = next(x for x in ui.splitlines() if x.startswith("const capDiff = ")) + "\nconst adding = new Set()" + ui.split("const adding = new Set()")[1].split("\n};\n")[0] + "\n};\n"
+ui = open(r"C:\claude\AI討論\app\ui\app.js", encoding="utf-8").read(); part = next(x for x in ui.splitlines() if x.startswith("const capDiff = ")) + "\nconst adding = new Set()" + ui.split("const adding = new Set()")[1].split("\n};\n")[0] + "\n};\n"
 assert 'adding.has(`${d.id} ${p.ai}`) ? " disabled>' in ui and "S.adding" not in ui
 js = r'''"use strict"; const box = {}, $ = () => box, AIS = {}, isOut = () => false, tokUsed = () => 0, fmt = String, shortTopic = String, toast = () => {}, tick = () => {}, prompt = () => fill, sent = [], open = [];
 const S = { data: { id: "d", topic: "t", stage: "debate", quota: { mode: "percent", caps: { a: { pct: 10 }, b: { pct: 10 } }, start: { a: 1, b: 1 } } } };

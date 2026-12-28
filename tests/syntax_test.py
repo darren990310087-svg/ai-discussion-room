@@ -1,5 +1,5 @@
 import sys, os, tempfile, shutil, time
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import syntaxcheck as sc
 
 ok = True

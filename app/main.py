@@ -223,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
             did = path.rsplit("/", 1)[-1]
             d = engine.live(did) or storage.load_debate(user["sub"], did)
             if d:
-                d = dict(engine.heal(user, d), running=did in engine._running, files=[])   # 畫面用不到附加檔內容，不要每次更新都傳
+                d = dict(engine.heal(user, d), running=did in engine._running, files=[], gone="" if did in engine._running else engine.gone(d))   # 畫面用不到附加檔內容，不要每次更新都傳
                 # 跟畫面手上的一樣就只回「沒變」：整份可能有幾百 KB，每 1.5 秒問一次，手機用行動網路時會吃掉很多流量
                 d.pop("collected", None)   # 收集的資料可能有好幾 MB，畫面用不到
                 if d.get("code"):

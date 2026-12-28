@@ -1,7 +1,8 @@
 ﻿# 跑全部測試：每個都用自己的暫存資料夾（不碰真正的設定和紀錄），有任何一個沒過就回傳 1
 $app = $PSScriptRoot; $tmp = Join-Path $env:TEMP ("cma_test_" + [guid]::NewGuid().ToString("N"))
 $env:PYTHONIOENCODING = "utf-8"; $env:PYTHONUTF8 = "1"; $env:PYTHONDONTWRITEBYTECODE = "1"; $env:PYTHONPATH = Join-Path $PSScriptRoot "guard"
-$todo = [Collections.Generic.Queue[object]]::new(); Get-ChildItem $app -Filter *_test.py | ForEach-Object { $todo.Enqueue($_) }
+$slow = "data", "rsi", "draw", "bigproj", "all", "conflict", "site", "cost", "gate", "parallel", "features", "doc", "wait"   # 久的先跑，才不會最後只剩一兩個慢的在跑。shortcut: 照 2026-12-28 的時間手動排，有新的慢測試時再加
+$todo = [Collections.Generic.Queue[object]]::new(); Get-ChildItem $app -Filter *_test.py | Sort-Object { $i = $slow.IndexOf($_.Name.Replace("_test.py", "")); if ($i -lt 0) { 99 } else { $i } }, Name | ForEach-Object { $todo.Enqueue($_) }
 $run = @(); $bad = @(); $again = @(); $checked = 0; $n = $todo.Count
 $jobs = if ($env:CMA_JOBS) { [int]$env:CMA_JOBS } else { 6 }   # 電腦正在忙（例如開著遊戲）時設小一點
 $keep = $env:APPDATA, $env:TEMP, $env:TMP

@@ -1,7 +1,7 @@
 import os, sys, tempfile, time, shutil, json
 TMP = tempfile.mkdtemp(prefix="feat_")
 os.environ["APPDATA"] = os.path.join(TMP, "appdata")
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import storage, providers, engine, devmode
 
 ok = True

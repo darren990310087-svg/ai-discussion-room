@@ -1,5 +1,5 @@
 import sys, time, os, shutil, hashlib, tempfile, threading
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, providers, storage
 providers.configured = lambda a, c, wait=True: True
 left = {}

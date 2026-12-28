@@ -1,6 +1,6 @@
 """大批資料：證據算成百分比、官方也可能是錯的；表格一列都不能少；很大的附加檔整份看得到。AI 和網頁都是假的。"""
 import csv, json, os, sys, tempfile, time
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\claude\AI討論\app")
 import bulk, engine as e, office, providers, sitecheck, storage, websearch
 assert storage.APP_DIR.startswith(T)
 U = {"sub": "t", "email": "", "name": "t", "picture": ""}

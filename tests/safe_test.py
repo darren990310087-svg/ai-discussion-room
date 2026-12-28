@@ -1,7 +1,7 @@
 """檔案安全、審查真的做完、資料真的送到：用模擬 AI 重現 2026-12-22 找到的 15 個問題。"""
 import os, sys, time, json, types, tempfile
 T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"])
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage, syntaxcheck
 assert storage.APP_DIR.startswith(T)
 p.configured = lambda *a: True; p.quota_left = lambda *a, **k: None; real_claude = p.call_claude

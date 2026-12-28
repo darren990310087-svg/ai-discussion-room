@@ -1011,7 +1011,7 @@ function render(d) {
 
   // 只有內容改變才重畫（保留使用者正在輸入的內容）
   // speaking 也要算進去：換下一個 AI 時訊息數不變，「輸入中」的頭像仍要跟著換
-  const sig = `${d.messages.length}|${d.stage}|${d.status}|${d.running}|${d.paused}|${speaking}|${d.q_from || 0}|${d.code?.status}|${d.code?.folder}|${d.error}|${(d.code?.changed || []).map((f) => f.status + f.path).join()}|${(d.code?.plan || []).map((x) => (x.done ? 1 : x.you ? 2 : 0)).join("")}`;
+  const sig = `${d.messages.length}|${d.stage}|${d.status}|${d.running}|${d.paused}|${speaking}|${d.q_from || 0}|${d.code?.status}|${d.code?.folder}|${d.gone}|${d.error}|${(d.code?.changed || []).map((f) => f.status + f.path).join()}|${(d.code?.plan || []).map((x) => (x.done ? 1 : x.you ? 2 : 0)).join("")}`;
   if (sig === S.sig) return; S.sig = sig;
   const ended = S.ran && !d.running; S.ran = d.running;
   const feed = $("feed"), first = !feed.childElementCount, atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120;
@@ -1029,6 +1029,7 @@ function render(d) {
   const isRsi = shortTopic(d.topic) !== d.topic;   // RSI 的討論改的是副本，由 RSI 接著做：不給「開始寫程式」「還原」這些按鈕
   if (isRsi && !d.running) html += rsiCard(d);
   const made = d.stage === "code_done";
+  if (d.gone && !isRsi) html += goneBox(d);   // 後面的按鈕都要用到這個資料夾，所以放最前面
   if (!isRsi && !d.running) {   // 順序：先說結果，再問要不要接著做，最後才是另外可以做的事
     if (made) html += !d.code?.doc ? codeDoneCard(d) : d.code.doc.draw ? drawDoneCard(d) : docDoneCard(d);
     if (d.quota?.caps && (made ? d.code?.status === "limit" : d.stage === "done" && d.final && !["consensus", "direct"].includes(d.final.kind))) html += extendCard(d, made);
@@ -1214,16 +1215,17 @@ function docDoneCard(d) {
     <div class="row end">${cardPlus()}<button class="btn primary" id="fbBtn">送出修正意見</button></div></div>`;
 }
 // 停止 / 暫停之後：重新讀取檔案 → 繼續寫程式（資料夾被移走時改成重新選擇資料夾）
+// 資料夾搬走或改名：不管在哪個階段都能指到新的位置
+const goneBox = (d) => `<div class="card surface"><h3>找不到這場用的資料夾</h3><p class="desc">${esc(d.gone)}<br>可能被搬走、改名或刪除了。告訴 App 它現在在哪裡，就能接著用；其他指向同一個位置的紀錄也會一起改好。</p><div class="row end">${REMOTE() ? "<small>請在電腦上重新選擇</small>" : `<button class="btn primary" id="reloadPickBtn">重新選擇資料夾</button>`}</div></div>`;
 function resumeBox(c) {
   const p = c.pause, missing = p?.reason === "missing";
   if (!["stopped", "paused", "error"].includes(c.status)) return "";
   if (c.status === "error" && !p) return "";   // 出錯：錯誤訊息下面已經有「重新讀取並繼續」
   return `<div class="resume-box ${p ? "warn" : ""}">
     ${p ? `<div class="rb-msg"><b>${esc(p.msg)}</b>${p.files?.length ? `<ul>${p.files.slice(0, 8).map((f) => `<li><code>${esc(f)}</code></li>`).join("")}${p.files.length > 8 ? `<li>…還有 ${p.files.length - 8} 個</li>` : ""}</ul>` : ""}
-      <small>${missing ? "資料夾被移走了，App 不會在原位置重建它。請把它移回原位後按「重新讀取檔案」，或按「重新選擇資料夾」。" : "先按「重新讀取檔案」，AI 才看得到你改過的內容，再按「繼續寫程式」。"}</small></div>`
+      <small>${missing ? "資料夾被移走了，App 不會在原位置重建它。請按上面的「重新選擇資料夾」；或把它移回原位，再按「重新讀取檔案」。" : "先按「重新讀取檔案」，AI 才看得到你改過的內容，再按「繼續寫程式」。"}</small></div>`
       : `<div class="rb-msg"><b>要接著寫嗎？</b></div>`}
-    <div class="acts">${missing ? `<div><button class="btn ghost" id="reloadPickBtn">重新選擇資料夾</button><small>告訴 App 資料夾搬到哪裡</small></div>` : ""}
-      <div><button class="btn ${p ? "primary" : "ghost"}" id="reloadBtn">重新讀取檔案</button><small>${p ? "" : "你自己改過檔案才要先按。"}不花 AI 額度</small></div>
+    <div class="acts"><div><button class="btn ${p ? "primary" : "ghost"}" id="reloadBtn">重新讀取檔案</button><small>${p ? "" : "你自己改過檔案才要先按。"}不花 AI 額度</small></div>
       <div><button class="btn ${p ? "ghost" : "primary"}" id="resumeBtn" ${p ? "disabled title=\"請先重新讀取檔案\"" : ""}>繼續寫程式</button><small>從停下的地方接著做，會花 AI 額度</small></div></div></div>`;
 }
 // 修改現有的網站可能只動到 js 或資料：App 檢查時找得到網頁（site_missed 是清單），也要有「打開網站」
@@ -1312,8 +1314,8 @@ function bindCards(d) {
   on("reloadBtn", async () => { try { await api(`/api/debate/${id}/reload`, {}); toast("已重新讀取"); S.sig = ""; S.tickAt = 0; tick(); } catch (e) { toast(e.message, true); } });
   on("reloadPickBtn", async () => {
     const f = await pickFolder(); if (!f) return;
-    if (!confirm(`改用這個位置的專案資料夾？\n${f}\n\n（請確認是同一個專案搬過去的位置）`)) return;
-    try { await api(`/api/debate/${id}/reload`, { folder: f }); toast("已重新讀取"); S.sig = ""; S.tickAt = 0; tick(); } catch (e) { toast(e.message, true); }
+    if (!confirm(`改用這個位置的資料夾？\n\n原本：${d.gone}\n現在：${f}\n\n（請確認是同一個資料夾搬過去的位置）`)) return;
+    try { await api(`/api/debate/${id}/reload`, { folder: f }); toast("已改用新的位置"); S.sig = ""; S.tickAt = 0; tick(); } catch (e) { toast(e.message, true); }
   });
   on("dropBtn", async () => {
     $("dropBtn").disabled = true;

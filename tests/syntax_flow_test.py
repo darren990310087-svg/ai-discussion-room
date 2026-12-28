@@ -1,5 +1,5 @@
 import sys, time, hashlib, os, shutil, tempfile
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, providers, storage
 
 ok = True

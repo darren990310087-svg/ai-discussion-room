@@ -1,6 +1,6 @@
 """寫程式的審查、做文件時，有一個 AI 逾時或額度用完：讓它退出、其他人接著做；沒有人審過就不能算通過。AI 都是假的。"""
 import json, os, sys, tempfile, time
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, office, providers, storage
 assert storage.APP_DIR.startswith(T); e.documents_dir = lambda: os.path.join(T, "docs")
 def png(svg, path, bg=""):

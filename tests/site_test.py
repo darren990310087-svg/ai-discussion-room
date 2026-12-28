@@ -1,7 +1,7 @@
 """App 真的用瀏覽器打開做好的網站：抓得到錯、好的不亂報、連不到這台電腦；流程會先請寫的人修，再給人審。"""
 import json, os, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers, sitecheck as s, storage
 assert storage.APP_DIR.startswith(T)
 def site(name, **files):

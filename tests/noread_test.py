@@ -1,6 +1,6 @@
 # 有專案時 Grok 不讀檔案，只審查別人的說法；沒有專案時照舊。全部用假的 AI
 import sys, os, time, json, tempfile
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage
 F = tempfile.mkdtemp(); open(os.path.join(F, "m.py"), "w", encoding="utf-8").write("def only_in_file():\n    return 'SECRET_CODE'\n")
 p.configured = lambda *a: True; p.quota_left = lambda *a, **k: None; U = {"sub": "noread", "email": "", "name": "T", "picture": ""}; calls, ASK_READ, STANCE = [], [False], ["agree"]

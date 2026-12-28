@@ -1,6 +1,6 @@
 """同樣的內容不要重複讀、重複送；檔案一改就要讀到新的。全部用假的 AI。"""
 import builtins, json, os, sys, tempfile, time
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = T; sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = T; sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage
 u = e.unread_parts
 assert u("a.py:1-100", []) == ["a.py:1-100"] and u("a.py:1-100", ["a.py:1-100"]) == [] and u("a.py:10-20", ["a.py:1-100"]) == []

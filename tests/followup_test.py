@@ -1,5 +1,5 @@
 import sys, time, hashlib, os, shutil
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, providers, storage
 providers.quota_left = lambda *a, **k: None   # 不讀真實帳號的額度
 

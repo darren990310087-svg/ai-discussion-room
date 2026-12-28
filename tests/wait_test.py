@@ -1,6 +1,6 @@
 """等 AI 回答：時間到還連著就再等一次；斷線接不回來就直接退出；看不到連線的照樣再等一次。AI 都是假的。"""
 import os, socket, sys, tempfile, threading, time
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, re, storage
 assert storage.APP_DIR.startswith(T); p.configured = lambda *a: True; p.quota_left = lambda *a, **k: None
 U = {"sub": "t", "email": "", "name": "t", "picture": ""}; me = threading.get_ident

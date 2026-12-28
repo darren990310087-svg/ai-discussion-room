@@ -1,6 +1,6 @@
 import os, sys, tempfile, time, json
 T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"])
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import storage, providers, engine
 assert storage.APP_DIR.startswith(T)
 U = {"sub": "t", "email": "", "name": "t", "picture": ""}

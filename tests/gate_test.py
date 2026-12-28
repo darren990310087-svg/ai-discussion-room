@@ -1,6 +1,6 @@
 # 資料閘道：AI 的說法由 App 用程式核對來源；對不上就退回一次，還是對不上就不能算共識、也要列給使用者看
 import sys, os, time, tempfile
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, gate, providers as p, storage
 PAGES = {"https://gov.tw/a": "2025 年台北市人口為 2,480,681 人。\n資料日期 12 月"}; CODE = ["import os", "def pay(x):", '    return "NT$" + round(x, 2)  # 四捨五入', "", "", "", "", "", "", "", "def other(): pass"]
 def why(source, quote="", pages=PAGES): return gate.check([{"text": "說法", "source": source, "quote": quote}], "我的預算是三萬元以內", pages, lambda n: CODE if n == "pay.py" else [])[0]

@@ -1,6 +1,6 @@
 """附加檔轉成文字、以前的討論只取重點。"""
 import io, json, os, sys, tempfile, zipfile
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = T; sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = T; sys.path.insert(0, r"C:\claude\AI討論\app")
 import convert as c, engine as e, gate, office, storage
 def raises(f, word):
     try: f()

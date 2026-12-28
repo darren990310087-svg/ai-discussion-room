@@ -5759,6 +5759,12 @@ def _need_folder(s):
     _lost_refs(s)
 
 
+def _same_project(s, folder):
+    old, new = s.load_expected() or _fp_of(s.load_snap()), _fp_of(snapshot(folder))
+    if old and (2 * len(old.keys() & new.keys()) < len(old) or not any(new.get(r) == h for r, h in old.items())):
+        raise ValueError("這個資料夾的檔案跟原本的專案對不上，可能選錯了，所以沒有更換（備份還在）。請選原本那個專案現在的位置")
+
+
 def _continue_task(s, why):
     """接著做：上一輪審查還沒解決的意見優先，沒有就請 AI 把沒做完的部分做完。"""
     doc = s.data["code"].get("doc")
@@ -5779,11 +5785,68 @@ def _continue_task(s, why):
     return f"{why}，請先檢查專案目前的檔案與已做的變更（檔案可能在中斷期間被使用者改過，以目前的內容為準），把尚未完成的部分做完。"
 
 
+def gone(d):
+    """這場用到、現在找不到的資料夾（被搬走、改名或刪除）；都還在是空的。文件的資料夾 App 會自己重建，不算。"""
+    c = d.get("code") or {}
+    return next((p for p in (not c.get("doc") and c.get("folder"), d.get("folder"), *(r["path"] for r in d.get("refs") or [])) if p and not os.path.isdir(p)), "")
+
+
+def _new_place(old, new, p):
+    """old 搬到 new 之後，p 在哪裡：上層資料夾改名時，一起搬走的也找得到。沒有搬、或新位置沒有這個東西，就照舊。"""
+    cut = lambda x: os.path.normpath(x).split(os.sep)
+    a, b, parts, low = cut(old), cut(new), cut(p), os.path.normcase
+    if low(os.path.normpath(p)) == low(os.path.normpath(old)):
+        return new
+    while len(a) > 1 and len(b) > 1 and low(a[-1]) == low(b[-1]):
+        a, b = a[:-1], b[:-1]
+    to = os.sep.join(b + parts[len(a):])
+    return to if [*map(low, parts[:len(a)])] == [*map(low, a)] and not os.path.exists(p) and os.path.exists(to) else p
+
+
+def _move(user, d, old, new):
+    """一場討論裡記住的位置，從 old 改成 new → 有沒有改到。"""
+    hit = False
+    for x, k in ((d, "folder"), (d.get("code") or {}, "folder"), *((r, "path") for r in d.get("refs") or []), *((f, "path") for f in d.get("files") or [])):
+        if x.get(k) and (to := _new_place(old, new, x[k])) != x[k]:
+            was, x[k], hit = x[k], to, True
+            if k == "folder" and os.path.isfile(a := _data_file(user["sub"], was)) and not os.path.exists(b := _data_file(user["sub"], to)):   # 收集過的資料是用資料夾位置記的
+                shutil.copyfile(a, b)
+    return hit
+
+
+@_one_at_a_time
+def _follow(user, sid, old, new):
+    s = _session(user, sid)
+    hit = _move(user, s.data, old, new)
+    if hit:
+        s.save()
+    return hit
+
+
 @_one_at_a_time
 def reload_files(user, sid, folder=""):
-    """暫停 / 停止之後：重新讀取專案檔案（可順便指定資料夾的新位置），把 App 以外的修改併入備份。"""
+    """暫停 / 停止之後：重新讀取專案檔案（可順便指定資料夾的新位置），把 App 以外的修改併入備份。
+    資料夾不見時，任何階段都能指定新位置；其他找不到同一個位置的紀錄也一起改。"""
     s = _session(user, sid)
-    c = s.data.get("code")
+    c, lost = s.data.get("code"), gone(s.data)
+    if folder and lost:
+        if not os.path.isdir(folder):
+            raise ValueError("找不到這個資料夾")
+        coding = bool(c and not c.get("doc") and lost == c["folder"])
+        if coding:
+            _same_project(s, folder)
+        _move(user, s.data, lost, folder)
+        n = 0
+        for r in storage.list_debates(user["sub"]):   # 封存的不動：存檔會讓它變回沒封存，打開時再按就好
+            if r["id"] != sid and not r["archived"]:
+                try:
+                    n += _follow(user, r["id"], lost, folder)
+                except (OSError, ValueError):   # 正在跑或讀不到的：之後打開那一筆再按
+                    pass
+        s.add(agent="system", kind="note", body=f"📁 資料夾改用新的位置：{folder}" + (f"。另外 {n} 筆紀錄也一起改好了" if n else ""))
+        if not coding or s.data["stage"] != "code_done":
+            return
+        folder = ""
     if not c or s.data["stage"] != "code_done":
         raise ValueError("目前不能重新讀取")
     if c.get("doc"):
@@ -5791,9 +5854,7 @@ def reload_files(user, sid, folder=""):
     if folder:
         if not os.path.isdir(folder):
             raise ValueError("找不到這個資料夾")
-        old, new = s.load_expected() or _fp_of(s.load_snap()), _fp_of(snapshot(folder))
-        if old and (2 * len(old.keys() & new.keys()) < len(old) or not any(new.get(r) == h for r, h in old.items())):
-            raise ValueError("這個資料夾的檔案跟原本的專案對不上，可能選錯了，所以沒有更換（備份還在）。請選原本那個專案現在的位置")
+        _same_project(s, folder)
         c["folder"] = s.data["folder"] = folder   # 備份用的是相對路徑，資料夾搬家後一樣能還原
     _need_folder(s)
     outside = s.rebase_outside()
@@ -5804,7 +5865,7 @@ def reload_files(user, sid, folder=""):
     c["changed"] = diff_against(c["folder"], s.load_snap(), cap=1)[1]
     s.add(agent="system", kind="note", body="🔄 已重新讀取專案檔案" + (f"（{c['folder']}）" if folder else "")
           + ("" if outside else "，沒有發現 App 以外的修改")
-          + (f"；附加檔改用資料夾裡的版本：{'、'.join(att)}" if att else "") + "。可以按「▶ 繼續寫程式」。")
+          + (f"；附加檔改用資料夾裡的版本：{'、'.join(att)}" if att else "") + ("。可以按「▶ 繼續寫程式」。" if c.get("status") in ("stopped", "error") else "。"))
 
 
 @_one_at_a_time

@@ -1,6 +1,6 @@
 """手機連線：配對、鑰匙、手機能做和不能做的事。全部用假的 Tailscale，不會動到真的設定。"""
 import gzip, http.client, json, os, re, sys, tempfile, threading, time
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import storage
 from unittest import mock
 assert "phones.json" not in os.listdir(storage.APP_DIR) if os.path.isdir(storage.APP_DIR) else True, "要用測試專用的 APPDATA"
@@ -130,7 +130,7 @@ open(phone.PATH, "w").write("{壞掉"); assert not phone.wanted() and not phone.
 
 # 手機沒連上（電腦關機一直等、App 沒開、傳到一半斷線）或離開畫面時，舊畫面要蓋住；電腦版不蓋
 import subprocess
-JS = open(r"C:\ciaude\AI討論\app\ui\app.js", encoding="utf-8").read(); cut = lambda a, b: JS[JS.index(a):JS.index(b)]
+JS = open(r"C:\claude\AI討論\app\ui\app.js", encoding="utf-8").read(); cut = lambda a, b: JS[JS.index(a):JS.index(b)]
 js = r'''let NET="ok",phone=true,TOKEN="";const document={hidden:false},S={config:{},user:{},touchAt:0},cover={on:false},REMOTE=()=>phone,toast=()=>{},renderAiCards=()=>{},webUI=()=>{},loadHistory=()=>{},loadInfo=()=>{};
 const $=(x)=>x==="offCover"?{classList:{toggle:(_,h)=>{cover.on=!h}}}:{value:"x"}, BODY={cut:'{"config":',502:"Bad"};
 globalThis.fetch=(u,o)=>NET==="hang"?new Promise((_,no)=>o.signal?.addEventListener("abort",()=>no(o.signal.reason))):NET==="off"?Promise.reject(new TypeError("x")):Promise.resolve(new Response(BODY[NET]||'{"config":{}}',{status:NET==="502"?502:200}));

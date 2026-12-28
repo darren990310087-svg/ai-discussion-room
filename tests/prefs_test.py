@@ -1,5 +1,5 @@
 import sys, os, json
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import storage
 storage.PREFS_PATH = os.path.join(os.environ["TEMP"], "prefs_tmp.json")
 ok = True

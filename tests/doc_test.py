@@ -1,6 +1,6 @@
 """做成簡報 / Word 的流程：分工順序、交接、審稿退回給對的人、額度與停止、不蓋掉使用者改過的檔案。AI 和瀏覽器都是假的。"""
 import json, os, re, shutil, sys, tempfile, time
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, office, providers, storage
 
 T = tempfile.mkdtemp(); engine.documents_dir = lambda: T   # 不能寫進真的「文件」資料夾

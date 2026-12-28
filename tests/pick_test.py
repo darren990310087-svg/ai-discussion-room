@@ -1,6 +1,6 @@
 """像人一樣選：數有多少人用哪一種，再由兩個 AI 判斷合不合理；要跑程式才有內容的網頁，用瀏覽器打開，但連不到這台電腦。AI 都是假的。"""
 import json, os, socket, sys, tempfile, threading
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\claude\AI討論\app")
 import bulk, engine as e, providers, storage, websearch
 assert storage.APP_DIR.startswith(T)
 

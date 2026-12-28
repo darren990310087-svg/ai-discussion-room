@@ -1,6 +1,6 @@
 # 討論卡住（一直爭同一點）→ 停下來問使用者；回答後照決定接著討論，不會一直問
 import sys, os, time, json
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage
 p.configured = lambda *a: True; p.quota_left = lambda *a, **k: None
 U = {"sub": "stucktest", "email": "", "name": "T", "picture": ""}; calls = []; n = [0]

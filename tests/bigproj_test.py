@@ -1,7 +1,7 @@
 """做大東西（例如整個網站）：結論附清單、照清單分批寫完、審查分批看完才算通過、新專案不要求最小修改。AI 是假的。"""
 import json, os, re, sys, tempfile, time
 T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"])
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage
 assert storage.APP_DIR.startswith(T)
 p.configured = lambda *a: True; p.quota_left = lambda *a, **k: None

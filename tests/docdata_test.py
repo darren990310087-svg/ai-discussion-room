@@ -1,6 +1,6 @@
 """做簡報、Word、Excel 之前，App 自己上網查、數有多少人用；沒打開上網時由 App 判斷要不要開。AI 和網頁都是假的。"""
 import json, os, sys, tempfile, time, zipfile
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = os.path.join(T, "ad"); os.makedirs(os.environ["APPDATA"]); sys.path.insert(0, r"C:\claude\AI討論\app")
 import bulk, engine as e, office, providers, sheets, storage, websearch
 assert storage.APP_DIR.startswith(T)
 U = {"sub": "t", "email": "", "name": "t", "picture": ""}; e.documents_dir = lambda: T

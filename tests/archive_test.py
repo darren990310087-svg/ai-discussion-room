@@ -1,6 +1,6 @@
 """第 11 筆起的紀錄自動封存、點了可以取消封存；內容不能少、正在用的不能動。"""
 import json, os, sys, tempfile, threading
-T = tempfile.mkdtemp(); os.environ["APPDATA"] = T; sys.path.insert(0, r"C:\ciaude\AI討論\app")
+T = tempfile.mkdtemp(); os.environ["APPDATA"] = T; sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, storage as s
 D = s.user_dir("a"); files = lambda: sorted(os.listdir(D)); ids = lambda rows, old: [r["id"] for r in rows if r["archived"] == old]
 def put(n, status="limit", **k): d = {"id": f"d{n:02}", "topic": f"題目{n}\n第二行", "status": status, "stage": "done", "created": n, "messages": [{"body": "內容" * 500}], **k}; s.save_debate("a", d); return d

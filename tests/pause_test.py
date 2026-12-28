@@ -1,5 +1,5 @@
 import sys, time, hashlib, os, shutil, tempfile, threading, subprocess
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, providers, storage
 
 ok = True
@@ -95,6 +95,29 @@ check("resume in new folder writes there", d["code"]["status"] == "approved" and
 engine.revert(user, sid)
 check("revert works in new folder", not os.path.exists(os.path.join(moved, "ai.py")) and R(moved, "mine.py") == "a = 1\n")
 shutil.rmtree(moved, ignore_errors=True)
+
+# 3b. 做完以後上層資料夾改名：選一次新位置，其他紀錄（不同階段、不同子資料夾）一起改好；選錯的擋下來
+top = tempfile.mkdtemp(); folder, other = os.path.join(top, "old", "site"), os.path.join(top, "old", "notes"); W(folder, "mine.py", "a = 1\n"); W(other, "n.txt", "n"); W(os.path.join(top, "bad"), "z.py", "z = 1\n")
+sid = new_session(folder); engine.start_coding(user, sid, folder, "gpt", 1, 50000); d = wait(sid)
+same, near, far = new_session(folder), new_session(other), new_session(os.path.join(top, "bad"))
+kept = engine._data_file("pausetest", folder); os.makedirs(os.path.dirname(kept), exist_ok=True); W(os.path.dirname(kept), os.path.basename(kept), "{}")
+check("nothing missing yet", not engine.gone(d) and not engine.gone(storage.load_debate("pausetest", near)))
+os.rename(os.path.join(top, "old"), os.path.join(top, "new")); new = os.path.join(top, "new", "site")
+check("missing folder is noticed", engine.gone(d) == folder, engine.gone(d))
+for wrong, why in ((os.path.join(top, "bad"), "對不上"), (os.path.join(top, "none"), "找不到")):
+    try:
+        engine.reload_files(user, sid, wrong); check("wrong folder refused", False)
+    except ValueError as e:
+        check("wrong folder refused, nothing changed", why in str(e) and storage.load_debate("pausetest", sid)["code"]["folder"] == folder, e)
+engine.reload_files(user, sid, new); got = {x: storage.load_debate("pausetest", x) for x in (sid, same, near, far)}
+check("this one moved, still done", got[sid]["code"]["folder"] == got[sid]["folder"] == new and got[sid]["code"]["status"] == d["code"]["status"] and not engine.gone(got[sid]), got[sid]["code"])
+check("others follow, unrelated kept", got[same]["folder"] == new and got[near]["folder"] == os.path.join(top, "new", "notes") and got[far]["folder"] == os.path.join(top, "bad"), {k: v["folder"] for k, v in got.items()})
+check("says how many", any("另外 2 筆" in m["body"] for m in got[sid]["messages"]), [m["body"] for m in got[sid]["messages"]][-3:])
+check("collected data follows", os.path.isfile(engine._data_file("pausetest", new)))
+engine.revert(user, sid); check("revert works after the move", not os.path.exists(os.path.join(new, "ai.py")))
+os.rename(os.path.join(top, "new"), os.path.join(top, "again")); engine.reload_files(user, near, os.path.join(top, "again", "notes"))   # 還沒寫程式的也能改
+check("works before coding too", storage.load_debate("pausetest", near)["folder"].endswith(os.path.join("again", "notes")) and storage.load_debate("pausetest", sid)["code"]["folder"] == os.path.join(top, "again", "site"))
+shutil.rmtree(top, ignore_errors=True)
 
 # 4. 附加檔跟資料夾裡的不一樣 → 停止；重新讀取後才開始
 folder = tempfile.mkdtemp()

@@ -7,7 +7,7 @@ import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
 
-sys.path.insert(0, r"C:\ciaude\AI討論\app")
+sys.path.insert(0, r"C:\claude\AI討論\app")
 TMP = tempfile.mkdtemp(prefix="office_test_")
 os.environ["APPDATA"] = TMP
 import office  # noqa: E402
