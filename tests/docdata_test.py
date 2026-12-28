@@ -14,11 +14,11 @@ plan = {"official": [], "sets": [{"name": "guns", "title": "武器配裝", "from
 DECK = {"title": "配裝推薦", "subtitle": "", "pages": [{"n": 1, "title": "冰槍怎麼配", "points": ["模組：寒爆"], "text": "冰槍的說明", "image": ""}]}
 SHEET = {"title": "配裝", "sheets": [{"name": "全部配裝", "data": "guns"}, {"name": "統計", "columns": [{"name": "幾把", "kind": "number"}], "rows": [["=COUNTA('全部配裝'!A2:A2)"]]}]}
 def fake(ai, system, prompt, cfg, web=False, **k):
-    ph = ("plan" if "要先準備哪些資料" in system else "copy" if "你負責文案" in system else "sheet" if "你負責表格" in system else "review" if "現在是審稿" in system else "weigh" if "像有經驗的人一樣選" in prompt
+    ph = ("plan" if "要先準備哪些資料" in system else "copy" if "你負責文案" in system else "sheet" if "你負責表格" in system else "review" if "現在是審稿" in system else "weigh" if "像有經驗的人一樣選" in prompt else "site" if "哪些是這個主題的官方網站" in prompt else "same" if "(1)(2) 是不同的說法" in prompt
           else "pages" if "一頁就寫了很多筆" in prompt else "read" if "下面是 App 打開的網頁" in prompt else "collect" if "收集和核對資料" in system else "talk")
     calls.append((ph, ai, bool(web), prompt, system))
     row = lambda u: {"name": "冰槍", "source": u, "mod": ["寒爆", "全能"]}
-    b = {"plan": lambda: J(plan), "copy": lambda: J(DECK), "sheet": lambda: J(SHEET), "review": lambda: J({"approve": True, "issues": []}), "weigh": lambda: J({"rows": [{"id": i, "use": [1], "why": "最合理"} for i in range(1, 16)]}),
+    b = {"site": lambda: J({"official": []}), "same": lambda: J({"rows": []}), "plan": lambda: J(plan), "copy": lambda: J(DECK), "sheet": lambda: J(SHEET), "review": lambda: J({"approve": True, "issues": []}), "weigh": lambda: J({"rows": [{"id": i, "use": [1], "why": "最合理"} for i in range(1, 16)]}),
          "pages": lambda: J({"pages": URLS}), "read": lambda: J({"rows": [{"_set": "guns", "_page": n, "name": "冰槍", "_as": "冰槍", "set": ["救世主"], "mod": ["寒爆 <月牙>" if n % 2 else "寒爆", "全能"]} for n in range(1, prompt.count("# 網頁 ") + 1)]}), "collect": lambda: J({"rows": []}), "talk": lambda: J({"stance": "agree", "proposal": "推薦冰槍", **({"needs_web": True} if state["web"] and ai == "gpt" else {})})}[ph]()
     return {"text": b, "in": 1, "out": 1, "cost": 0}
 providers.call = fake
@@ -103,7 +103,7 @@ print("PASS unseen not offered, numbers")
 en = "Weakspot DMG +25% while Sanity is above 80%"; st = {"name": "food", "title": "食物", "about": "", "from": "web", "file": "", "official": [], "fields": {"effect": "效果"}, "names": ["甲", "乙"], "done": True, "listed": True, "at": 2, "rows": {"甲": {"effect": [[en, W, "web"]]}, "乙": {"effect": [["最大生命 +10%", W, "web"]]}}}
 assert [r["name"] for r in bulk.table(st)] == ["乙"] and bulk.untold(st) == [("effect", en)]
 for bad in ("弱點傷害 +20%，理智高於 80% 時", en, None, "弱點傷害提高"): assert not bulk.tell(st, "effect", en, bad) and bulk.untold(st), bad
-s = e.Session.from_data(U, d, storage.load_config()); s.data["code"]["data"] = [st]; s.spare = lambda part=1: ["gpt"]; s.save = lambda *x: None; asked = []
+s = e.Session.from_data(U, d, storage.load_config()); s.data["code"]["data"] = [st]; s.find_official = s.same_texts = lambda: None; s.spare = lambda part=1: ["gpt"]; s.save = lambda *x: None; asked = []
 s.fan = lambda jobs, web=True: asked.append((len(jobs), web, jobs[0][1])) or [{"rows": [{"id": 1, "zh": "理智高於 80% 時，弱點傷害 +25%"}, {"id": 9, "zh": "多的 1"}, "x"]}]
 s.weigh_data(); s.weigh_data(); assert len(asked) == 1 and asked[0][:2] == (1, False) and en in asked[0][2] and "最大生命" not in asked[0][2], asked
 row = next(r for r in bulk.table(st) if r["name"] == "甲"); assert row["effect"] == "理智高於 80% 時，弱點傷害 +25%" and row["_maybe"] == ["effect"]

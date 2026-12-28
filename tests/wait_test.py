@@ -46,15 +46,20 @@ p._live[1] = 77; p.subprocess.run = broken; assert real_online(77) is None; p.su
 talk("gpt", lambda: False, 1.6); assert not cut; print("PASS connection never seen: not dropped")
 
 # 3 時間對不對，用在哪裡
-e.WAIT = 90; s = session(); assert s.patience("gpt") == 90 and s.patience("grok") == 180 and e.IMAGE_WAIT == 150
-# 長文字題目：討論時最多 5 分鐘；提問階段和其他題目不變
-def wait_for(topic, stage="debate", ai="gpt"): s = session(); s.data.update(topic=topic, stage=stage); return s.patience(ai) * 2
+e.WAIT = 90; s = session(); assert s.patience("gpt") == 120 and s.patience("grok") == 180 and s.patience("claude", read=True) == 240 and e.IMAGE_WAIT == 150
+# 長文字題目：討論時多等一點（中 5 分鐘）；提問階段和其他題目不變
+def wait_for(topic, stage="debate", ai="gpt", **cfg): s = session(); s.cfg.update({"gpt_effort": "medium", **cfg}); s.data.update(topic=topic, stage=stage); return s.patience(ai) * 2
 assert all(wait_for(x) == 300 for x in ("20頁報告pptx期末使用", "把這個檔案做成PPT", "用word做一份說明", "寫一篇文案", "幫我改Word文檔", "make slides"))
 assert all(wait_for(x) == 180 for x in ("password 忘記了怎麼辦", "這段程式有沒有錯", "2+2 等於多少")) and wait_for("做簡報", "analysis") == 180 and wait_for("做簡報", ai="grok") == 360; print("PASS long text gets 5 minutes")
 # 一次問很多題也是 5 分鐘；題數不夠、同一行又有編號又有問號，不能多算
 many = lambda n, f="{}. 甲是多少？": "請回答\n" + "\n".join(f.format(i) for i in range(1, n + 1))
 assert all(wait_for(x) == 300 for x in (many(8), many(20, "第{}題 甲乙哪個大"), many(9, "（{}）說明甲"), many(8, "甲{}是什麼？"), many(8).replace("\n", "\r\n"))), "many"
 assert all(wait_for(x) == 180 for x in (many(7), many(9, "{}.5 公斤"), many(9, "20{} 年"))); print("PASS many questions get 5 minutes")
+# 思考強度越高等越久；寫在模型名稱裡的（Gemini）也算，而且比另外設定的優先；只剩兩個 AI 時一樣照比例
+assert [wait_for("2+2", gpt_effort=x) for x in ("low", "medium", "high", "xhigh", "max", "")] == [120, 180, 240, 300, 360, 240]
+gem = lambda m, **k: wait_for("2+2", ai="gemini", gemini_auth="cli", gemini_cli_model=m, **k); assert [gem("gemini-helium-low"), gem("gemini-4-neon-high"), gem("gemini-4-neon-high", gemini_effort="low"), gem("")] == [120, 240, 240, 240]
+assert wait_for("做簡報", gpt_effort="low") == 200 and wait_for("做簡報", gpt_effort="max") == 600 and wait_for("2+2", ai="mistral") == 180
+s = session(); s.drop("claude", "測試"); assert s.patience("gpt") * 2 == 480; s.cfg["gpt_effort"] = "max"; assert s.patience("gpt") * 2 == 720; print("PASS waiting time follows the thinking level")
 
 # 4 Gemini 邊寫邊交：看得懂結果；時間到或斷線時，寫好的部分拿得回來（2026-12-24 真的發生過：20 頁寫到第 17 頁，整份丟掉）
 import json, subprocess, types
@@ -94,7 +99,7 @@ LONG = "第十七頁的內容。" * 60
 d, m, seen = talk3([slow(LONG)]); assert len(m) == 1 and m[0]["cut"] and m[0]["stance"] == "open" and "只寫到這裡" in m[0]["body"] and "已經寫好的部分有留下來" in d["left"]["gemini"], (m, d["left"])
 assert d["status"] == "consensus" and [("第十七頁" in q, "沒寫完的觀點" in q) for a, q in seen if a == "claude"][1] == (True, True) and "第十七頁" in seen[-1][1] and all(x["proposal"] != LONG for x in d["messages"] if x.get("agent") == "gpt" and x["kind"] == "debate")
 d, m, _ = talk3([slow('理由\n```json\n{"proposal": "' + LONG + '\\n第十八頁')]); assert m[0]["cut"] and m[0]["body"].startswith("理由") and m[0]["proposal"].endswith("\n第十八頁") and "json" not in m[0]["body"]
-d, m, _ = talk3([slow("太短")]); assert not m and "等了 3 分鐘還沒答完" in d["left"]["gemini"]
+d, m, _ = talk3([slow("太短")]); assert not m and "等了 4 分鐘還沒答完" in d["left"]["gemini"]
 DONE = '理由\n```json\n{"proposal": "我交的答案", "claims": [{"text": "有三成", "source": "使用者", "quote": "去年成長了三成"}]}\n```'
 for x in (slow(""), p.QuotaError("額度用完了"), p.ProviderError("壞了")):
     d, m, _ = talk3([DONE, x]); assert m[0]["proposal"] == "我交的答案" and not m[0].get("cut") and m[0]["claims"][0]["why"] and "gemini" not in d["left"], (x, m, d["left"])

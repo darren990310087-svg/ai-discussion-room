@@ -324,7 +324,7 @@ def sift(st):
 
 
 def sifted(st, lot, says):
-    """每個 AI 對這幾個名稱的判斷 [{第幾個: ("no"／"need"／"unsure", 理由)}] → {判斷: [(名稱, 理由)]}。都說不需要才拿掉，都說需要才算需要，其他的是不確定。"""
+    """每個 AI 對這幾個名稱的判斷 [{第幾個: ("no"／"need"／"unsure", 理由, 跟清單上哪一個是同一個)}] → {判斷: [(名稱, 理由)]}。都說不需要才拿掉，都說需要才算需要，其他的是不確定。"""
     out = {"no": [], "need": [], "unsure": []}
     for i, n in enumerate(lot, 1):
         if not all(i in s for s in says):   # 有人漏答：下次再問
@@ -333,7 +333,10 @@ def sifted(st, lot, says):
         say = got.pop() if len(got) == 1 else "unsure"
         why = next((s[i][1] for s in says if s[i][0] != "need" and s[i][1]), "")
         out[say].append((n, why))
-        if say == "no":
+        to = {known(st, s[i][2]) if len(s[i]) > 2 else "" for s in says}
+        if say == "no" and len(to) == 1 and (to := to.pop()) and to != n:   # 同一個東西寫了兩次：查到的要併過去，丟掉就少一個來源
+            _into(st, n, to)
+        elif say == "no":
             _drop(st, n)
         else:
             st.setdefault("sift", {})[n] = [sum(map(len, (st["rows"].get(n) or {}).values())), say, why]
@@ -398,15 +401,15 @@ def _told(st, field, v):
 
 
 def untold(st):
-    """只因為是外文，才沒放進中文網站的內容 → [(欄位, 原文)]。"""
+    """只因為是外文，才沒放進中文網站的內容 → [(欄位, 原文)]。兩個以上的網站都這樣寫的也要翻，不然會輸給只有一個網站寫的中文。"""
     if not _zh(st):
         return []
     out = {}
     for n, x in grade(st)[0].items():
         for f, got in x.items():
-            if f not in st.get("pick", ()) and got[0][1] < HINT:
-                for v, p, *_ in got:
-                    if _foreign(st["fields"][f], v, True) and not _told(st, f, v) and (p == HINT - 1 or _seen(st, n, f, v)):
+            if f not in st.get("pick", ()):
+                for v, p, _, k in got:
+                    if (got[0][1] < HINT or k > 1) and _foreign(st["fields"][f], v, True) and not _told(st, f, v) and (p == HINT - 1 or _seen(st, n, f, v)):
                         out[f, key(v)] = f, v
     return list(out.values())
 
@@ -418,6 +421,71 @@ def tell(st, field, v, said):
     if ok:
         st.setdefault("zh", {}).setdefault(field, {})[key(v)] = said.strip()[:600]
     return bool(ok)
+
+
+def texts(st):
+    """要請 AI 看內容的格子 → [(名稱, 欄位, [原文])]：還不夠可信的說明。語言、簡稱、詳細程度不同時，App 比不出是不是同一件事，也看不出錯字和短評。"""
+    out, cells, kinds = [], grade(st)[0], {f for f in st["fields"] if words(st, f)}
+    for n in st["names"]:
+        for f, got in (cells.get(n) or {}).items():
+            ev = st["rows"][n][f]
+            if f in kinds or f in st.get("pick", ()) or got[0][1] >= PASS or ((st.get("read") or {}).get(n) or {}).get(f) == len(ev):
+                continue
+            vals = list({key(v): v for v, _, k in reversed(ev) if k in SEEN and key(v) not in _bad(st, f)}.values())[:8]
+            if any(len(key(v)) >= 6 and not (amount(v) or (0, 0))[1] for v in vals):
+                out.append((n, f, vals))
+    return out
+
+
+def _bad(st, field):
+    return (st.get("bad") or {}).get(field) or ()
+
+
+def _nums(t):
+    return {float(x) for x in re.findall(r"\d+(?:\.\d+)?", t.replace(",", ""))}
+
+
+def agree(st, lot, says):
+    """每個 AI 對這幾格的看法 [{第幾格: {"same": [[1, 2]], "fix": {"1": "改好的"}, "bad": [3]}}] → (併起來幾格, 改好幾句, 不用幾句)。每個 AI 都這樣說才算。"""
+    done = [0, 0, 0]
+    for i, (n, f, vals) in enumerate(lot, 1):
+        seen, num = [s.get(i) or {} for s in says], lambda x: int(x) if str(x).isdecimal() and 0 < int(x) <= len(vals) else 0
+        lists = lambda x: x if isinstance(x, list) else []
+        bad = [set(map(num, lists(s.get("bad")))) for s in seen]
+        fix = [{num(k): str(v).strip()[:600] for k, v in s["fix"].items()} if isinstance(s.get("fix"), dict) else {} for s in seen]
+        out = set()
+        for k, v in enumerate(vals, 1):
+            new = [x.get(k, "") if x.get(k) != v else "" for x in fix]
+            if all(new) and all(_nums(x) == _nums(new[0]) and .6 * len(v) <= len(x) <= 1.4 * len(v) for x in new) and not _foreign(st["fields"][f], v, True) and not _foreign(st["fields"][f], new[0], True):   # 數字改得一樣才算
+                st.setdefault("zh", {}).setdefault(f, {})[key(v)] = new[0]
+                done[1] += 1
+            elif all(k in b or x for b, x in zip(bad, new)):
+                st.setdefault("bad", {}).setdefault(f, []).append(key(v))
+                out.add(k)
+        done[2] += len(out)
+        groups = [[g for x in lists(s.get("same")) if len(g := [k for k in map(num, lists(x)) if k and k not in out]) > 1] for s in seen]
+        sets = {}
+        for k in dict.fromkeys([k for g in groups[0] for k in g]):
+            sets.setdefault(tuple(next((j for j, g in enumerate(gs) if k in g), -k) for gs in groups), []).append(k)
+        for g in sets.values():
+            has = {k: _nums(_told(st, f, vals[k - 1]) or vals[k - 1]) for k in g}
+            for k in sorted(g, key=lambda k: bool(_zh(st)) and _foreign(st["fields"][f], vals[k - 1], True) and not _told(st, f, vals[k - 1])):   # 還沒翻譯的最後才選；網站上顯示的那一句，每個數字都要有另一個說法也這樣寫
+                both = [x for x in g if has[k] <= has[x]]
+                if len(both) > 1 and (has[k] or not any(has.values())):
+                    eq = st.setdefault("eq", {}).setdefault(f, {})
+                    eq.update({key(vals[x - 1]): vals[k - 1] for x in both})
+                    eq.update({a: eq[key(b)] for a, b in eq.items() if key(b) in eq})   # 以前併到這幾句的跟著換
+                    done[0] += 1
+                    break
+        st.setdefault("read", {}).setdefault(n, {})[f] = len(st["rows"][n][f])
+    return done
+
+
+def make_official(st, hosts):
+    """知道哪些是官方網站了：以前查到的也改算官方寫的。"""
+    st["official"] = clean_sites(hosts)
+    for e in (e for x in st["rows"].values() for ev in x.values() for e in ev if is_official(e[1], st["official"])):
+        e[2] = {"web": "official", "maybe": "maybe_official"}.get(e[2], e[2])
 
 
 def merge(st):
@@ -623,14 +691,15 @@ def add(st, name, field, value, url, kind):
 def _sides(ev, far=lambda v: False):
     """一格的證據照說法分開：[(內容, {來源: 種類}, [網址])]。同一個網站只算一次；長說明一字不差的是互相抄的，也只算一次。"""
     out, copied = [], {}
-    for value, url, kind in sorted(ev, key=lambda e: (far(e[0]), not (amount(e[0]) or (0, 0))[1])):   # 看得懂的、只有數字的排前面：其他寫法跟它比，網站上也顯示它
+    for value, url, kind, *raw in sorted(ev, key=lambda e: (far(e[0]), not (amount(e[0]) or (0, 0))[1])):   # 看得懂的、只有數字的排前面：其他寫法跟它比，網站上也顯示它
         g = next((g for g in out if same(g[0], value)), None)
         if not g:
             g = (value, {}, [])
             out.append(g)
         site = host(url) or kind
-        if len(key(value)) >= 20:
-            site = copied.setdefault(key(value), site)
+        raw = key(raw[0] if raw else value)   # 看原文：AI 說意思一樣、換成同一種寫法的不是互相抄
+        if len(raw) >= 20:
+            site = copied.setdefault(raw, site)
         if WEIGHT[kind] > WEIGHT.get(g[1].get(site), 0):
             g[1][site] = kind
         if url and url not in g[2]:
@@ -771,8 +840,8 @@ def grade(st):
     # 看不懂的說明、只有關鍵字的只當參考：排最後，不會放進網站
     far = lambda f, v: thin(f, v) or bool(zh) and not _told(st, f, v) and _foreign(st["fields"][f], v, f in long)
     empty = {n: _unfilled(x) for n, x in st["rows"].items()}
-    filled = lambda n, ev: [e for e in ev if not (empty[n] and host(e[1]) == empty[n] and _ZERO.fullmatch(e[0].strip()))]
-    cells = {(n, f): _stale(st, ev, _sides([[_spell(st, f, v), u, k] for v, u, k in ev], functools.partial(far, f))) for n in st["names"] for f, all_ in (st["rows"].get(n) or {}).items() if f in st["fields"] and f not in st.get("pick", ()) and (ev := filled(n, all_))}
+    filled = lambda n, f, ev: [e for e in ev if key(e[0]) not in _bad(st, f) and not (empty[n] and host(e[1]) == empty[n] and _ZERO.fullmatch(e[0].strip()))]
+    cells = {(n, f): _stale(st, ev, _sides([[_spell(st, f, v), u, k, v] for v, u, k in ev], functools.partial(far, f))) for n in st["names"] for f, all_ in (st["rows"].get(n) or {}).items() if f in st["fields"] and f not in st.get("pick", ()) and (ev := filled(n, f, all_))}
     start = {s: WEIGHT[k] / (1 + WEIGHT[k]) for sides in cells.values() for g in sides for s, k in g[1].items() if k in SEEN}
     seen = lambda g: [s for s, k in g[1].items() if k in SEEN]
     many = [(f, sides, [not thin(f, g[0]) and (len(seen(g)) > 1 or any(set(seen(h)) - set(seen(g)) and clash(g[0], h[0]) for h in sides)) for g in sides]) for (_, f), sides in cells.items() if sum(len(seen(g)) for g in sides) > 1]
@@ -856,9 +925,11 @@ def saved(o):
             x["skip"] = [str(v)[:80] for v in st["skip"][:MAX_ROWS]] if isinstance(st.get("skip"), list) else []
             x["sift"] = {n: [int(s[0]), s[1], str(s[2])[:200]] for n, s in st["sift"].items() if n in x["names"] and s[1] in ("need", "unsure", "keep")} if isinstance(st.get("sift"), dict) else {}
             eq = st["eq"] if isinstance(st.get("eq"), dict) else {}
-            x["eq"] = {f: {str(a)[:80]: str(b)[:80] for a, b in list(eq[f].items())[:MAX_WORDS]} for f in x["fields"] if isinstance(eq.get(f), dict)}
+            x["eq"] = {f: {str(a)[:2000]: str(b)[:MAX_VALUE] for a, b in list(eq[f].items())[:4 * MAX_ROWS]} for f in x["fields"] if isinstance(eq.get(f), dict)}
             zh = st["zh"] if isinstance(st.get("zh"), dict) else {}
             x["zh"] = {f: {str(a)[:2000]: str(b)[:600] for a, b in list(zh[f].items())[:MAX_ROWS]} for f in x["fields"] if isinstance(zh.get(f), dict)}
+            bad = st["bad"] if isinstance(st.get("bad"), dict) else {}
+            x["bad"] = {f: [str(v)[:2000] for v in bad[f][:MAX_ROWS]] for f in x["fields"] if isinstance(bad.get(f), list)}
             x["dates"] = {str(u)[:300]: str(t)[:10] for u, t in list(st["dates"].items())[:MAX_ROWS]} if isinstance(st.get("dates"), dict) else {}
             for n in x["names"]:
                 for f in x["fields"]:
@@ -907,6 +978,7 @@ def table(st):
         need = _said(st, name) in ("need", "keep")
         if _bare(st, ok) and not need:   # 只有名稱、幾乎什麼都還沒查到：不放進網站
             continue
+        raw = {f: v[0] for f, v in ok.items()}
         ok = {f: (_told(st, f, v[0]) or v[0], *v[1:]) for f, v in ok.items()}
         row = {"name": name, **{f: (trad(ok[f][0]) if fold(zh) != zh else ok[f][0]) if f in ok else "" for f in st["fields"]}}
         row["_source"] = next((v[2][0] for v in ok.values() if v[2]), "")
@@ -915,14 +987,18 @@ def table(st):
         row["_maybe"] = [f for f, v in ok.items() if v[1] < PASS]
         row["_why"], row["_other"] = dict.fromkeys(row["_unsure"] if need else (), "還沒查到"), {}
         for f in ok:
-            why = (_chosen(st, name, f) or {}).get("why") or ""
+            c = _chosen(st, name, f) or {}
+            why = c.get("why") or ""
             if f in st.get("pick", ()):
                 n, items, *_ = votes(st, name, f)
                 used = ok[f][0].split("、")
-                row["_why"][f] = f"看到 {n} 份：" + "、".join(f"{v} {int(100 * len(u) / n + .5)}% 的人用" for v, u in items if v in used) + (f"。{why}" if why else "")
-                row["_other"][f] = [f"{v}（{p}%）" for v, p, *_ in cells[name][f][1:4]]
-            elif why:
+                part = lambda p, k: f"{p}% 的人用" if n >= VOTES else f"{k} 份用"   # 只看到一兩份就寫 100%，會以為大家都這樣用
+                row["_why"][f] = (f"看到 {n} 份：" if n >= VOTES else f"只看到 {n} 份，看不出多少人用：") + "、".join(f"{v} {part(int(100 * len(u) / n + .5), len(u))}" for v, u in items if v in used) + (f"。{why}" if why else "")
+                row["_other"][f] = [f"{v}（{p}%）" if n >= VOTES else f"{v}（{k} 份）" for v, p, _, k in cells[name][f][1:4]]
+            elif why and (not c["use"] or raw[f] in c["use"]):   # 後來採用別的說法，以前的理由就不對了
                 row["_why"][f] = why
+            if ok[f][0] != raw[f] and not _foreign(st["fields"][f], raw[f], True):
+                row["_why"][f] = (row["_why"].get(f, "") + f" 原文有錯字，照前後文改過，原本寫「{raw[f][:200]}」。").strip()
         if fold(zh) != zh:
             row["_why"] = {f: trad(v) for f, v in row["_why"].items()}
         out.append(row)

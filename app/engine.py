@@ -204,7 +204,8 @@ LONG_TEXT = re.compile(r"簡報|投影片|講稿|文案|文檔|文件|文章|報
 MANY, ASKED = 8, re.compile(r"^[ \t]*[(（]?(?:Q|第)?[ \t]*\d{1,3}[ \t]*(?:[.、)）:：]|題)(?!\d)|[?？][ \t]*$", re.M | re.I)   # 一次問這麼多題（有編號或問號結尾的行）也算長文字
 UNSOLVED = re.compile(r"無法確認|無法確定|未確認|無解|算不出")   # 提案裡還有沒有結論的項目
 CUT_MIN = 300               # 沒寫完的發言至少要這麼多字才留下來，太短的沒有參考價值
-WAIT = 90                   # 討論時等一個 AI 幾秒。時間到還連著就再等一次；斷線接不回來，或第二次也沒等到，就先退出（見 watch）
+WAIT = 90                   # 討論時等一個 AI 幾秒（思考強度「中」的時間，其他見 THINK_TIME）。時間到還連著就再等一次；斷線接不回來，或第二次也沒等到，就先退出（見 watch）
+THINK_TIME = {"low": 2 / 3, "medium": 1, "high": 4 / 3, "xhigh": 5 / 3, "max": 2}   # 想得越深等越久。實測 10 題推理：低 1.5～2.5 分，高 5～6 分以上（2026-12-28）
 IMAGE_WAIT = 150            # 畫圖時等幾秒，規則一樣。實測平常 35~103 秒；2026-12-22 有兩次 450 秒，是送出後乾等 6 分鐘，不是畫得久
 NET_GAP = 5                 # 時間到之後，每隔幾秒看一次連線
 NET_MISS = 4                # 連續幾次都沒有連線才算斷線（約 15 秒，讓官方工具有機會自己重連）
@@ -2008,13 +2009,16 @@ class Session:
         last = {m["agent"]: m for m in self.data["messages"] if m["kind"] == "debate"}
         return [m for m in last.values() if m.get("cut")]
 
-    def patience(self, ai=""):
-        """先等一個 AI 幾秒（call 的 wait，最多會等到兩倍）：還有 3 個以上時太慢的可以先退出；只剩兩個不能少人，就等久一點。"""
-        big = sum(len(f.get("content") or "") for f in self.data.get("files") or []) > FILES_PEEK_CAP   # 要讀大檔案，多給時間
+    def patience(self, ai="", read=False):
+        """先等一個 AI 幾秒（call 的 wait，最多會等到兩倍）：還有 3 個以上時太慢的可以先退出；只剩兩個不能少人，就等久一點。read：這次還要自己開專案檔案。
+        最後照這個 AI 的思考強度加長或縮短；沒選的照官方預設：Claude、ChatGPT、Gemini 是高，其他的時間不變。"""
+        big = read or sum(len(f.get("content") or "") for f in self.data.get("files") or []) > FILES_PEEK_CAP   # 要讀大檔案，多給時間
         secs = WAIT * 2 if len(self.ais()) < 3 or big or ai in SLOW_AIS else WAIT
         topic = self.data["topic"]
         long = LONG_TEXT.search(topic) or len({topic.count("\n", 0, m.end()) for m in ASKED.finditer(topic)}) >= MANY   # 同一行只算一題
-        return max(secs, LONG_WAIT) if self.data["stage"] == "debate" and long else secs
+        secs = max(secs, LONG_WAIT) if self.data["stage"] == "debate" and long else secs
+        effort = providers.effort_of(ai, self.cfg) or ("high" if ai in ("claude", "gpt", "gemini") else "medium")
+        return round(secs * THINK_TIME.get(effort, 1))
 
     def ask_all(self, jobs, text, ask=None):
         """同時問好幾個 AI，依順序給 (ai, 回答)。有人出錯時，等其他人的回答都收好才報錯（重試只補沒講完的）。
@@ -2069,7 +2073,7 @@ questions 和 options 是直接給使用者看、由使用者回答的：用日�
             jobs[ai] = (self.base_system(ai, task),
                         self.context(ai=ai) + ("\n\n（你可以用 Read/Glob/Grep 看專案關鍵檔案，請節制。）" if can_read else ""),
                         {"max_tokens": 2500, "cwd": self.data["folder"] or None,
-                         **({"tools": "read", "wait": WAIT * 2} if can_read else {})})   # 要讀專案檔案，等久一點
+                         **({"tools": "read", "wait": self.patience(ai, read=True)} if can_read else {})})   # 要讀專案檔案，等久一點
         simple, asks = any(m.get("simple") for m in self.data["messages"] if m["kind"] == "analysis"), []
         try:
             for ai, r in self.ask_all(jobs, "AI 們同時分析你的問題…" if len(jobs) > 1 else "正在分析你的問題…"):
@@ -3368,7 +3372,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 st["seed"] = at + len(now)
             self.save()
 
-    def tidy_names(self, early=False):
+    def tidy_names(self, early=False, web=True):
         """同一個東西的不同寫法和別種語言的名稱併在一起，不屬於這一組的拿掉。不先做的話，英文網頁上的會全部變成新的一筆，來源也對不起來。
         early：還沒讀網頁。這時不上網查，額度用掉一半也先不整理，留給讀網頁；讀完再補做。"""
         c = self.data["code"]
@@ -3397,7 +3401,26 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 ```""") for ai in on], web=False) if j]   # 不上網：實測上網對照三百個名稱要三十幾萬 tokens
             joined, gone = bulk.tidy(st, got) if got else ([], [])
             st["ask"] = [g for g in st.get("ask") or [] if len({bulk.known(st, x) or x for x in g}) > 1] if same else bulk.unsure(st, got)
-            if not early and self.data.get("web_ok", self.data.get("web")) and (ask := st["ask"]) and not self.stop_flag.is_set() and (on := self.spare()[:1]):
+            st["ask"] = [g for g in st["ask"] if "｜".join(g) not in st.get("asked", ())]
+            if not early and (ask := st["ask"]) and not self.stop_flag.is_set():   # 第一次只是沒提到，不一定是反對：指名問一次，不用上網，額度用完了也要做
+                self.set_phase(f"核對「{st['title']}」的名稱：{len(ask)} 組看法不同…", ",".join(on))
+                again = self.fan([(ai, f"""要收集：{st['title']}（{st['about']}）
+下面每一行的名稱可能是同一個東西，只是語言或翻譯不同。逐行判斷，後面附上已經查到的內容。
+{chr(10).join('- ' + '｜'.join(g) for g in ask)}
+# 已經查到的內容
+{bulk.hints(st, [n for n in dict.fromkeys(n for g in ask for n in g) if n in st["names"]])}
+
+same：確定是同一個的寫成一組；一行裡只有幾個是同一個，就只寫那幾個。名稱照抄每一行的，不要改。內容對得上（數字、作用一樣）或確定是正式譯名才算；內容明顯不同、同系列但不同款的不是。不確定就不要寫。
+不要上網，也不要用工具，看完直接回答。
+```json
+{{"same": [["名稱", "名稱"]]}}
+```""") for ai in on], web=False)
+                if all(again):
+                    joined += bulk.tidy(st, [{"same": j.get("same")} for j in again])[0]
+                    st["ask"] = [g for g in ask if len({bulk.known(st, x) or x for x in g}) > 1]
+                    if not web or not self.spare():
+                        st["asked"] = [*st.get("asked", []), *("｜".join(g) for g in st["ask"])]
+            if not early and web and self.data.get("web_ok", self.data.get("web")) and (ask := st["ask"]) and not self.stop_flag.is_set() and (on := self.spare()[:1]):
                 self.set_phase(f"上網查「{st['title']}」的名稱：{len(ask)} 組看法不同…", on[0])
                 more = [j for j in self.fan([(on[0], f"""要收集：{st['title']}（{st['about']}）
 下面每一行的名稱，有的 AI 說是同一個東西，有的沒有這樣說。上網查清楚，先找同時寫了兩種語言或兩種名稱的網頁，一頁常常可以對好幾組。最多搜尋和打開網頁共 12 次，查不到的就不要寫。
@@ -3466,9 +3489,67 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
             if n:
                 self.add(agent="system", kind="note", body=f"🌏 「{st['title']}」有 {n} 句查到的是外文，已經翻成中文；原文在核對結果裡。")
 
+    def find_official(self):
+        """還不知道哪個是官方網站：從已經讀過的網站裡認。官方自己寫的，不能只當成一個普通網站。"""
+        c = self.data["code"]
+        sets = [st for st in c.get("data") or [] if st["from"] == "web" and not st["file"] and not st["official"]]
+        seen = {bulk.host(e[1]): e[1] for st in sets for x in st["rows"].values() for ev in x.values() for e in ev if e[2] in bulk.SEEN and bulk.host(e[1])}
+        on = sorted(self.ais(), key=lambda a: a not in self.spare())[:2]
+        if not set(seen) - set(c.get("hosts", [])) or self.stop_flag.is_set() or len(on) < 2:
+            return
+        self.set_phase("看哪些是官方網站…", ",".join(on))
+        got = self.fan([(ai, f"""主題：{self.data['topic'][:600]}
+要收集：{'、'.join(st['title'] for st in sets)}
+下面是查到資料的網站和其中一個網址。哪些是這個主題的官方網站？只算出這個東西的公司、機關或主辦單位自己經營的。百科、論壇、攻略站、資料庫、新聞、商店、影片和社群網站都不算，名稱很像官方的也不算。只寫確定的，沒有就給空陣列。不要上網，看完直接回答。
+{chr(10).join(f'- {h}　{u}' for h, u in seen.items())}
+```json
+{{"official": ["網站"]}}
+```""") for ai in on], web=False)
+        if not all(got):
+            return
+        c["hosts"] = list({*c.get("hosts", []), *seen})
+        both = set.intersection(*(set(bulk.clean_sites(j.get("official"))) for j in got)) & set(seen)
+        for st in sets if both else ():
+            bulk.make_official(st, sorted(both))
+        if both:
+            self.add(agent="system", kind="note", body=f"🏛️ 認出官方網站：{'、'.join(sorted(both))}。這裡寫的會當成官方說法來比對。")
+        self.save()
+
+    def same_texts(self):
+        """中文和英文、簡稱和整句，說的其實是同一件事；錯字；玩家短評。這些 App 看不懂，兩個 AI 看過都這樣說才算。"""
+        for st in self.data["code"].get("data") or []:
+            todo, done = bulk.texts(st) if st["from"] == "web" and not st["file"] else [], [0, 0, 0]
+            while todo and not self.stop_flag.is_set():
+                on = sorted(self.ais(), key=lambda a: a not in self.spare())[:2]   # 跟判斷合理一樣，額度用完也要做：不然查到的用不上
+                if len(on) < 2:
+                    return
+                lot, todo = todo[:50], todo[50:]
+                self.set_phase(f"核對「{st['title']}」查到的說明：剩 {len(lot) + len(todo)} 格…", ",".join(on))
+                ask = "\n".join(f"{i}. {n}・{st['fields'][f]}\n" + "\n".join(f"   ({k}) {re.sub(chr(92) + 's+', ' ', v)}" for k, v in enumerate(vals, 1)) for i, (n, f, vals) in enumerate(lot, 1))
+                got = self.fan([(ai, f"""要收集：{st['title']}（{st['about']}）
+下面每一格是從不同網頁抄來的說明，(1)(2) 是不同的說法。每一格看三件事，有問題的才列：
+- same：說的是同一件事的寫成一組。語言、簡繁體、叫法、詳細程度不同都沒關係，但對象、條件、作用和主要的數字要一樣；一個有寫數字、一個沒寫就不算。一組裡把寫得最清楚的放第一個，跟使用者同一種語言的優先。
+- fix：有錯字或符號辨識錯（例如把「5%」認成「596」），照前後文看得出原本寫什麼：寫出改好的整句，語言不變，沒錯的字照抄。數字不確定就不要改，放到 bad。
+- bad：不能當成這一欄的內容。只有短評、心得、建議（「必備」「某某專用」），講的是別的東西，或錯到看不懂。寫得短、沒寫數字、是外文，都不算 bad。
+不要上網，也不要憑記憶補資料，看完直接回答。
+{ask}
+```json
+{{"rows": [{{"id": 1, "same": [[1, 2]], "fix": {{"3": "改好的整句"}}, "bad": [4]}}]}}
+```""") for ai in on], web=False)
+                if not all(isinstance((j or {}).get("rows"), list) for j in got):   # 有人沒答：下次再問
+                    continue
+                done = [a + b for a, b in zip(done, bulk.agree(st, lot, [{x["id"]: x for x in j["rows"] if isinstance(x, dict) and isinstance(x.get("id"), int)} for j in got]))]
+                self.save()
+            if any(done):
+                self.add(agent="system", kind="note", body=f"🔍 「{st['title']}」的說明，兩個 AI 核對過：" + "；".join(x for x in (
+                    f"{done[0]} 欄寫法不同，但說的是同一件事，已經併在一起比對" if done[0] else "", f"{done[1]} 句有錯字，照前後文改好了" if done[1] else "", f"{done[2]} 句只是短評或看不懂，不採用" if done[2] else "") if x) + "。原文在核對結果裡。")
+
     def weigh_data(self):
         """像人一樣選：看過各種說法、各有多少人用，再判斷哪一個合理。兩個 AI 各自選，一樣才算。"""
         self.tell_data()
+        self.find_official()
+        self.same_texts()
+        self.tell_data()   # 併起來以後，可能改成顯示還沒翻譯的那一句
         asked = sure = 0
         for st in self.data["code"].get("data") or []:
             todo = bulk.weigh(st) if st["from"] == "web" and not st["file"] else []
@@ -3529,15 +3610,16 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
 - no：不是。只是別的東西換外觀、皮膚或自訂的版本，或是別類的東西、活動道具、一整類的總稱、同一個東西寫了兩次。一定要說得出是哪一種。
 - need：是真的要收集的東西，只是還沒查到資料。
 - unsure：看不出來。
+同一個東西寫了兩次的，of 寫它跟全部名稱裡的哪一個是同一個（照抄）；其他的給空字串。
 沒有資料不能當成 no 的理由。不要猜，沒有把握就寫 unsure。why 用 20 個字以內寫給一般人看。
 # 這一組的全部名稱（對照用）
 {'、'.join(st['names'])}
 # 要判斷的（｜後面是查到的內容，數字全是 0 通常是網站沒有填）
 {chr(10).join(f'{i}. {x}' for i, x in enumerate(bulk.hints(st, lot).splitlines(), 1))}
 ```json
-{{"rows": [{{"id": 1, "is": "unsure", "why": "理由"}}]}}
+{{"rows": [{{"id": 1, "is": "unsure", "of": "", "why": "理由"}}]}}
 ```""") for ai in on], web=False)
-                says = [{x["id"]: (x["is"], str(x.get("why") or "").strip()[:60]) for x in j["rows"] if isinstance(x, dict) and isinstance(x.get("id"), int) and x.get("is") in ("no", "need", "unsure")} if isinstance((j or {}).get("rows"), list) else {} for j in got]
+                says = [{x["id"]: (x["is"], str(x.get("why") or "").strip()[:60], str(x.get("of") or "")) for x in j["rows"] if isinstance(x, dict) and isinstance(x.get("id"), int) and x.get("is") in ("no", "need", "unsure")} if isinstance((j or {}).get("rows"), list) else {} for j in got]
                 for k, v in bulk.sifted(st, lot, says).items() if all(says) else ():   # 有人沒答：下次再問
                     out.setdefault(k, []).extend(v)
                 self.save()
@@ -3556,6 +3638,7 @@ same：真的查到是同一個的，寫成一組；一行裡只有幾個是同�
         was, n = c["status"], len(self.data["messages"])
         self.data["stage"], c["status"] = "coding", "running"
         try:
+            self.tidy_names(web=False)
             self.same_words()
             self.page_dates()
             self.weigh_data()

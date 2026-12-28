@@ -127,10 +127,10 @@ story = os.path.join(T, "故事.txt"); open(story, "w", encoding="utf-8").write(
 web = {O: "官方 頭盔 防禦 50 套裝 狼群。 靴子 防禦 10 套裝 熊王", A: "頭盔 防禦 50 套裝 狼群。 靴子 防禦 12 套裝 熊王。 手套 防禦 77 套裝 鷹眼", B: "靴子 防禦 12 套裝 熊王"}
 websearch.open_pages = lambda urls: {u: (web[u] + " " + "字" * 600, "") if u in web else None for u in urls}
 def fake(ai, system, prompt, cfg, web=False, **k):
-    ph = "weigh" if "像有經驗的人一樣選" in prompt else "ask" if "有的沒有這樣說" in prompt else "tidy" if "目前的名稱清單" in prompt else "pages" if "一頁就寫了很多筆" in prompt else "copy" if "下面是 App 打開的網頁" in prompt else "plan" if "要先準備哪些資料" in system else "names" if "上網找出名稱" in prompt else "fill" if "收集和核對資料" in system and "要查：" in prompt else "audit" if "目前只有一個來源" in prompt else "official" if "先找官方的原始資料" in prompt else "again" if "只查這些欄位" in prompt else "text" if "收集和核對資料" in system else "write" if "實際修改" in system else "review"
+    ph = "site" if "哪些是這個主題的官方網站" in prompt else "same" if "(1)(2) 是不同的說法" in prompt else "pair" if "逐行判斷" in prompt else "weigh" if "像有經驗的人一樣選" in prompt else "ask" if "有的沒有這樣說" in prompt else "tidy" if "目前的名稱清單" in prompt else "pages" if "一頁就寫了很多筆" in prompt else "copy" if "下面是 App 打開的網頁" in prompt else "plan" if "要先準備哪些資料" in system else "names" if "上網找出名稱" in prompt else "fill" if "收集和核對資料" in system and "要查：" in prompt else "audit" if "目前只有一個來源" in prompt else "official" if "先找官方的原始資料" in prompt else "again" if "只查這些欄位" in prompt else "text" if "收集和核對資料" in system else "write" if "實際修改" in system else "review"
     calls.append((ph, ai, bool(web), prompt, system))
     row = lambda n, u, d="", s="": {"name": n, "source": u, "def": d, "set": s}
-    b = {"weigh": lambda: J({"rows": [{"id": k, "use": []} for k in range(1, 16)]}), "ask": lambda: J({"same": SPLIT}), "tidy": lambda: J({**TIDY, "same": [*TIDY.get("same", []), *(SPLIT if ai == "gpt" else [])]}), "pages": lambda: J({"pages": INDEX}), "copy": lambda: J({"rows": COPY(prompt)}), "plan": lambda: J(plan), "names": lambda: J({"names": ["頭盔", "靴子", "手套", "頭 盔"], "done": True, "official": ["https://www.game.com"]}),
+    b = {"site": lambda: J({"official": []}), "same": lambda: J({"rows": []}), "pair": lambda: J({"same": []}), "weigh": lambda: J({"rows": [{"id": k, "use": []} for k in range(1, 16)]}), "ask": lambda: J({"same": SPLIT}), "tidy": lambda: J({**TIDY, "same": [*TIDY.get("same", []), *(SPLIT if ai == "gpt" else [])]}), "pages": lambda: J({"pages": INDEX}), "copy": lambda: J({"rows": COPY(prompt)}), "plan": lambda: J(plan), "names": lambda: J({"names": ["頭盔", "靴子", "手套", "頭 盔"], "done": True, "official": ["https://www.game.com"]}),
          "fill": lambda: J({"rows": [row("頭盔", O, "50", "狼群"), row("靴子", O, "10", "熊王"), row("手套", A, "99", "鷹眼"), row("不存在", O, "1", "1")]}),
          "again": lambda: J({"rows": [row("手套", "", "88", ""), row("靴子", A, "12", "熊王")]}),
          "official": lambda: J({"rows": [row("手套", B, "", ""), row("手套", "https://c.io/x", "", "鷹眼")]}),
@@ -282,14 +282,16 @@ s.fan = lambda jobs, web=True: asked.append((len(jobs), web, jobs[0][1])) or [{"
 # 15 「重新整理資料」：不上網、不寫程式，更新資料檔後回到原本的狀態；出錯也不會變成失敗
 d = storage.load_debate("t", d["id"]); c = d["code"]; st = c["data"][0]; c["data"] = [st]; c.update(status="approved", folder=F9); d["stage"] = "code_done"
 st.update({**json.loads(json.dumps(kinds)), "name": "armor", "done": False, "count": 9}); st.pop("eq"); storage.save_debate("t", d); assert e.has_data(d) and not e.has_data({"code": {"data": [{"from": "web", "rows": {}}]}}) and not e.has_data({})
+more = []
 def redo(ai, system, prompt, cfg, web=False, **k):
+    if (own := "哪些是這個主題的官方網站" in prompt) or "(1)(2) 是不同的說法" in prompt or "目前的名稱清單" in prompt: more.append((own, web)); return {"text": J({"official": ["沒看過.com"]} if own else {"rows": [], "same": []}), "in": 1, "out": 1, "cost": 0}
     calls.append(("redo", ai, web, prompt)); judge = "像有經驗的人一樣選" in prompt; assert judge or "各網站查到的寫法" in prompt, prompt[:200]
     if FAIL: raise RuntimeError("壞了")
     return {"text": J({"rows": [{"id": k, "use": [1], "why": "較合理"} for k in range(1, 16)]} if judge else {"t": [["衝鋒槍", "SMG"], ["步槍", "Rifle"]]}), "in": 1, "out": 1, "cost": 0}
 providers.call = redo; calls.clear(); FAIL = [1]; e.redo_data(U, d["id"]); x = wait(d["id"]); assert x["code"]["status"] == "approved" and x["stage"] == "code_done" and not x["error"] and "沒有重新整理好" in x["messages"][-1]["body"], x["messages"][-1]
 FAIL.clear(); calls.clear(); e.redo_data(U, d["id"]); x = wait(d["id"]); assert x["code"]["status"] == "approved" and x["stage"] == "code_done" and len(calls) == 4 and sum("像有經驗的人一樣選" in z[3] for z in calls) == 2 and not any(z[2] for z in calls), (x["code"]["status"], len(calls))
 assert {r["name"]: r["t"] for r in data("armor", F9)["rows"]}["乙"] == "衝鋒槍" and any(m["body"].startswith("📚 資料準備好了") for m in x["messages"][-2:])
-calls.clear(); e.redo_data(U, d["id"]); x = wait(d["id"]); assert not calls and "檔案沒有變" in x["messages"][-1]["body"]   # 再按一次不花額度
+assert more and not any(w for _, w in more); more.clear(); calls.clear(); e.redo_data(U, d["id"]); x = wait(d["id"]); assert not calls and not more and "檔案沒有變" in x["messages"][-1]["body"]   # 再按一次不花額度
 print("PASS redo data")
 # 16 真的發生過（2026-12-27）：上次還沒查完，使用者只要改版面、也寫了不要上網，App 還是花 18 分鐘先去查
 providers.call = fake; plan.update(sets=[], search=False); SEARCH = {"pages", "copy", "seed", "tidy", "ask", "fill", "again", "official", "audit", "miss", "slow"}

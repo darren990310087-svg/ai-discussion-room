@@ -402,7 +402,7 @@ function modelSelect(id, cur = S.info[id]?.model || "", pre = "") {   // 主畫�
 const EFFORTS = { low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
 const EFFORT_AUTO = { claude: "high", gpt: "high", gemini: "high", mistral: "low" };   // 跟後端 providers.call 一樣
 const nowModel = (id, model = S.info[id].model) => S.info[id].models.find((m) => (model ? m.id === model : m.default));
-const effortNote = (e) => (e === "xhigh" || e === "max" ? "。想得久、較耗額度，超過等待時間會先退出討論" : "");
+const effortNote = (e) => (e === "xhigh" || e === "max" ? "。想得久、較耗額度，等待時間會跟著加長" : "");
 function effortSelect(id, model = S.info[id]?.model, cur = S.config[id + "_effort"] || "", pre = "") {
   if (!S.info[id] || !S.config.cli?.[id]?.mode) return "";
   const m = nowModel(id, model), pick = (attr, opts) => `<label class="ai-model" title="越高想得越仔細，也越慢、越耗額度">思考<select ${attr}>${opts}</select></label>`;

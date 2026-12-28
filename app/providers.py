@@ -866,6 +866,11 @@ def model_key(agent, cfg) -> str:
     return f"{agent}_cli_model" if cli_mode(agent, cfg) else f"{agent}_model"
 
 
+def effort_of(agent, cfg) -> str:
+    """使用者選的思考強度：有的寫在模型名稱裡，有的另外設定。沒選（自動）是空的。"""
+    return _split_effort(str(cfg.get(model_key(agent, cfg)) or "").lower())[1] or cfg.get(f"{agent}_effort") or ""
+
+
 def ai_iq(agent, cfg) -> tuple:
     """這個 AI 照現在的模型和思考強度大概多聰明。思考強度有的寫在模型名稱裡，有的另外設定。"""
     mid = str(cfg.get(model_key(agent, cfg)) or "")
