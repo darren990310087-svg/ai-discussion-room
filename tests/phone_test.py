@@ -149,6 +149,7 @@ phone.start(main.phone_port()); assert until(lambda: phone._now["state"] == "rea
 with mock.patch.object(main, "open_window", opened), mock.patch.object(main.providers, "warm_up", lambda c: None), mock.patch.object(main.providers, "kill_all", lambda: None), mock.patch.object(main.websearch, "watch_ego", lambda: None), mock.patch.object(main.websearch, "close_ego", lambda: None), mock.patch.object(main, "only_one", lambda: main._k.CreateEventW(None, False, False, None)) as _:
     show = []; main.only_one = lambda real=main.only_one: show.append(real()) or show[0]
     t = threading.Thread(target=main.main, daemon=True); t.start(); assert until(lambda: wins and phone._now["state"] == "ready"); time.sleep(.3); assert phone.is_on()
+    phone._now.update(state="error", host="", at=0.0); assert until(lambda: phone._now["state"] == "ready"), phone._now   # 剛開機沒接上：沒人打開設定頁也要自己接好
     calls.clear(); wins[0].code = 0; t0 = time.time(); assert until(lambda: not phone.is_on()) and time.time() - t0 < 3 and until(lambda: any(c[-1] == "off" for c in calls)) and t.is_alive() and phone.wanted()
     assert req("GET", "/api/state?fast=1", token="x")[0] == 503   # 還留在背景，但手機已經連不上
     main.STATE["last_beat"] = 0; main._k.SetEvent(show[0]); assert until(lambda: len(wins) == 2 and phone._now["state"] == "ready"), (len(wins), phone._now)

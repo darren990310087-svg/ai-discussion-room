@@ -721,6 +721,8 @@ def main():
     while True:
         if phone.is_on():
             _k.SetThreadExecutionState(1)   # 開著手機連線時，電腦閒置也不要自動睡眠（睡了手機就連不到）
+            if phone._now["state"] != "ready":
+                phone.refresh(15)   # 剛開機時 Tailscale 可能還沒準備好：自己再試，不能等使用者打開設定頁
         if _signaled(show, 300 if STATE.get("quit") or asked else 2000):   # 平常等 2 秒，順便等「又有人打開 App」
             asked = time.time()
         if proc is not None and proc.poll() == NO_WEBVIEW:
