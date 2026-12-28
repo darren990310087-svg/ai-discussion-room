@@ -71,8 +71,8 @@ assert "refs" not in e.portable(storage.load_debate("attachtest", i)); j = e.rer
 d = wait(e.start(U, "題目", "", [{"ai": "claude"}, {"ai": "gpt"}], {"clarify": False, "max_rounds": 1, "refs": [{"name": "x", "path": R1}]})); assert d["refs"] == []; print("PASS missing, limit, rerun, export, no path from the page")
 
 # 6 等使用者回答時也能暫停和停止
-i = ask(); no(lambda: e.pause(i, True), "已經停下來"); e.pause(i, True, U); d = storage.load_debate("attachtest", i); assert d["paused"] and d["stage"] == "awaiting_user"
-e.answer(U, i, ["甲", "乙"]); time.sleep(1); assert not calls and e._running[i].data["paused"] and e._running[i].data["ran"][1] == 0; e.pause(i, False, U); d = wait(i); assert d["stage"] == "done" and of("talk") and not d["paused"] and d["ran"][0] < 5, d["ran"]
+began = time.time(); i = ask(); no(lambda: e.pause(i, True), "已經停下來"); e.pause(i, True, U); d = storage.load_debate("attachtest", i); assert d["paused"] and d["stage"] == "awaiting_user"
+e.answer(U, i, ["甲", "乙"]); time.sleep(1); assert not calls and e._running[i].data["paused"] and e._running[i].data["ran"][1] == 0; e.pause(i, False, U); d = wait(i); assert d["stage"] == "done" and of("talk") and not d["paused"] and d["ran"][0] < time.time() - began - .8, d["ran"]   # 暫停的那 1 秒不能算進去；跟實際時間比，電腦忙也不會誤判
 i = ask(); e.pause(i, True, U); e.pause(i, False, U); e.answer(U, i, ["甲", "乙"]); wait(i); assert of("talk")
 i = ask(); e.pause(i, True, U); e.stop(i, U); d = storage.load_debate("attachtest", i); assert (d["stage"], d["status"], d["paused"]) == ("done", "stopped", False) and not calls and i not in e._busy; no(lambda: e.answer(U, i, ["甲"]), "目前不需要"); no(lambda: e.stop(i, U), "已經停下來")
 e.extend(U, i, {}, 1); d = wait(i); assert d["stage"] == "done" and {c[1] for c in calls if c[0] == "talk"} == {"claude", "gpt"}; print("PASS pause and stop while waiting for the user")

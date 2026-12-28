@@ -703,6 +703,7 @@ def main():
     show = only_one()
     if show is None:
         return
+    os.chdir(os.path.expanduser("~"))   # 從 App 打開的 PowerPoint 會沿用這個位置：留在程式資料夾的話，簡報沒關就不能更新 App
     cfg = storage.load_config()
     STATE["user"] = storage.local_user()   # 不用登入，直接進主畫面
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

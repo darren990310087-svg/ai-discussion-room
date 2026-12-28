@@ -333,4 +333,26 @@ def 長條圖和封面講稿():
     assert "大家好" in z.read("ppt/notesSlides/notesSlide1.xml").decode() and "這是內頁" in z.read("ppt/notesSlides/notesSlide2.xml").decode()
     assert "ppt/notesSlides/notesSlide1.xml" not in made(["甲：10 元", "乙：5 元"], "")[0].namelist()
 
+@test
+def 更新時舊版被占用不能刪掉():
+    ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = open(os.path.join(ROOT, "tools", "installer", "install.ps1"), encoding="utf-8-sig").read()
+    part = src[src.index("    $Old = "):src.index("    Copy-Item (Join-Path $PSScriptRoot")]   # 只跑換檔案這一段：後面會動到真的桌面和登錄檔
+    def go(name, lock=False, bad=False):
+        dest = os.path.join(T, name); app = os.path.join(dest, "app"); os.makedirs(app)
+        open(os.path.join(app, "old.txt"), "w").close(); pay = os.path.join(T, name + ".zip")
+        with zipfile.ZipFile(pay, "w") as z: z.writestr("new.txt", "x")
+        if bad: open(pay, "wb").write(b"not a zip")
+        hold = subprocess.Popen(["ping", "-n", "60", "127.0.0.1"], cwd=app, stdout=subprocess.DEVNULL) if lock else None
+        ps = os.path.join(T, name + ".ps1")
+        open(ps, "w", encoding="utf-8-sig").write(f"$ErrorActionPreference = 'Stop'; $Dest = '{dest}'; $Payload = '{pay}'\nfunction Show-Box {{ Write-Host ASKED; 'Cancel' }}\n" + part)
+        try: out = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps], capture_output=True, text=True, errors="replace", timeout=90).stdout
+        finally:
+            if hold: hold.kill(); hold.wait()
+        return sorted(os.listdir(dest)), sorted(os.listdir(app)), "ASKED" in out
+    assert go("free") == (["app"], ["new.txt"], False)
+    assert go("held", lock=True) == (["app"], ["old.txt"], True)
+    assert go("broken", bad=True) == (["app"], ["old.txt"], False)
+    main = open(os.path.join(ROOT, "app", "main.py"), encoding="utf-8").read(); assert main.index("os.chdir(") < main.index("proc = open_window(url)")
+
 print("沒過的：" + "、".join(bad) if bad else "ALL OK"); sys.stdout.flush(); os._exit(1 if bad else 0)

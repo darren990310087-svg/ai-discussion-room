@@ -34,10 +34,27 @@ try {
         if ((Show-Box "$Name 正在執行中。請在螢幕右下角的 App 圖示按右鍵，選「結束」，再按「重試」。" "RetryCancel" "Warning") -ne "Retry") { exit 0 }
     }
 
-    # 舊版程式檔先移除（你的討論紀錄與設定放在別處，不會被動到）
-    if (Test-Path "$Dest\app") { Remove-Item "$Dest\app" -Recurse -Force }
-    New-Item -ItemType Directory -Force $Dest | Out-Null
-    Expand-Archive -LiteralPath $Payload -DestinationPath "$Dest\app" -Force
+    # 舊版先改名，新版放好才刪：被占用時改名會失敗，但一個檔案都不會少（你的討論紀錄與設定放在別處，不會被動到）
+    $Old = "$Dest\app_old"
+    if ((Test-Path "$Dest\app") -and (Test-Path $Old)) { Remove-Item $Old -Recurse -Force }
+    while (Test-Path "$Dest\app") {
+        try { Rename-Item "$Dest\app" "app_old" }
+        catch {
+            if ((Show-Box "舊版的資料夾還在使用中，現在不能更新。舊版沒有被改動。`n`n請先關掉從 App 打開的檔案（例如 PowerPoint、Word、Excel），再按「重試」。" "RetryCancel" "Warning") -ne "Retry") { exit 0 }
+        }
+    }
+    try {
+        New-Item -ItemType Directory -Force $Dest | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem   # 不用 Expand-Archive：從新版 PowerShell 啟動時會抓錯版本
+        [IO.Compression.ZipFile]::ExtractToDirectory($Payload, "$Dest\app")
+    } catch {
+        if (Test-Path $Old) {   # 沒裝成：把舊版放回去
+            if (Test-Path "$Dest\app") { Remove-Item "$Dest\app" -Recurse -Force }
+            Rename-Item $Old "app"
+        }
+        throw
+    }
+    Remove-Item $Old -Recurse -Force -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $PSScriptRoot "uninstall.ps1") (Join-Path $Dest "uninstall.ps1") -Force
     Get-ChildItem $Dest -Recurse -File | Unblock-File
 
