@@ -913,6 +913,10 @@ function diffHtml(t) {
 }
 // AI 之間用的精確版：預設收起來，想看細節再打開（重畫時保留展開狀態）
 function techBox(key, title, inner) { return `<details class="tech" data-fold="${esc(key)}"><summary>${title}</summary><div class="tech-in">${inner}</div></details>`; }
+// 這個答案靠什麼成立：幾個來源由 App 數，AI 的人數不算證據
+const basisList = (xs) => `<ul class="claims">${xs.map((x) => { const n = x.from.length, redo = { 確認: "抽查過：重新做的結果一樣", 改正: "抽查後改正過", 未確認: "抽查時得到不同的答案，還不能確定" }[x.redo];
+  const [cls, name] = x.redo === "未確認" ? ["low-t", "還不能確定"] : n > 1 ? ["ok-t", "兩個以上來源"] : n ? ["mid-t", "只有一個來源"] : [x.redo && !x.fact ? "mid-t" : "low-t", x.fact ? "只有 AI 這樣說" : "AI 推算的"];
+  return `<li><b class="${cls}">${name}</b> ${esc(x.item)}　${esc(x.now)}<small>${esc([n ? x.from.join("、") : "沒有外部證據", redo].filter(Boolean).join("；"))}</small></li>`; }).join("")}</ul>`;
 const claimList = (cs) => `<ul class="claims">${cs.map((c) => `<li><b class="${!c.ok ? "low-t" : c.why ? "mid-t" : "ok-t"}">${!c.ok ? "沒有依據" : c.why ? "沒有核對" : "已核對"}</b> ${esc(c.text)}<small>${esc([c.source, c.why].filter(Boolean).join("：") + (c.quote ? `　${c.found ? "App 在網頁找到：" : ""}「${c.quote}」` : ""))}</small></li>`).join("")}</ul>`;
 const readsTag = (m) => m.reads?.length ? `<span class="tag" title="${esc(m.reads.map((x) => (x[0] === "?" ? "找「" + x.slice(1) + "」" : x)).join("\n"))}">看了 ${m.reads.length} 處程式</span>` : "";
 function msgHtml(d, m) {
@@ -1095,7 +1099,8 @@ function finalCard(d) {
   return `<div class="final surface ${f.kind}"><h3>${titles[f.kind] || "結論"}</h3>${f.alone ? `<div class="unres"><b>只有一個 AI 回答，沒有互相核對。</b>其他 AI 沒有答完。重要的內容請自己再確認，或按下面的「繼續討論」再試一次。</div>` : ""}<div class="md">${md(f.text || "（無）")}</div>
     ${f.unresolved ? `<div class="unres"><b>仍有分歧</b><div class="md">${md(f.unresolved)}</div></div>` : ""}
     ${f.unsure?.length ? `<div class="unres"><b>App 查核：這些說法沒有依據，請不要直接採用</b>${claimList(f.unsure)}</div>` : ""}
-    ${f.checked === 0 && !f.unsure?.length ? `<div class="hint small">App 查核：這個結論沒有附上 App 能核對的資料，重要的內容請自己再確認。</div>` : ""}
+    ${f.basis?.length ? `<div class="unres"><b>這個答案靠什麼成立</b><div class="hint small">AI 都同意不等於正確。沒有外部證據的，重要時請自己再查。</div>${basisList(f.basis)}</div>` : ""}
+    ${f.checked === 0 && !f.unsure?.length && !f.basis?.length ? `<div class="hint small">App 查核：這個結論沒有附上 App 能核對的資料，重要的內容請自己再確認。</div>` : ""}
     ${f.detail && f.detail !== f.text ? techBox("final", "看詳細版（各 AI 最後的提案原文）", `<div class="md">${md(f.detail)}</div>`) : ""}
     ${f.note ? `<div class="hint small">${esc(f.note)}</div>` : ""}
     ${f.reason ? `<div class="hint small">停止原因：${esc(plain(f.reason))}</div>` : ""}
@@ -1208,6 +1213,7 @@ async function showPic(id, img) {
 function docDoneCard(d) {
   const c = d.code, t = { approved: "做好了，審稿通過", fixed: "做好了，最後一次意見也改了（沒有再審）", solo: "做好了（只有一個 AI，沒有別人審稿）", limit: d.limit_reason ? "額度到上限，先停在這裡" : "做好了，但審稿沒有結論", stopped: "已停止", error: "發生錯誤" }[c.status] || "完成";
   return `<div class="card surface end-card"><h3>${t}</h3><p class="desc">存在：${esc(c.folder)}　·　用了 ${fmt(c.used)} tokens</p>
+    ${c.doc.undrawn?.length ? `<p class="desc mid-t">第 ${c.doc.undrawn.join("、")} 頁的圖還沒畫好，先用沒有圖的版面。想補的話，在下面寫「補上第 ${c.doc.undrawn.join("、")} 頁的圖，其他頁不要改」。</p>` : ""}
     <div class="row doc-files">${c.doc.files.map((f) => `<button class="btn primary" data-dopen="${esc(f)}">打開 ${esc(f)}</button>`).join("")}<button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button>${c.status === "stopped" ? `<button class="btn ghost" id="resumeBtn">繼續製作</button>` : ""}</div>
     <textarea data-keep="fb" id="fbText" rows="3" placeholder="還想改什麼？例如：${c.doc.kinds.includes("pptx") ? "第 3 頁文字太多、換成藍色系、加一張流程圖" : c.doc.kinds.includes("docx") ? "第二段寫詳細一點、標題改成綠色、加一張流程圖" : "加一欄小計、多一張總表"}…"></textarea>
     <p class="desc">你自己改過或正在開著的檔案不會被蓋掉，新版會另存一份。</p>

@@ -205,6 +205,10 @@ GPT_THREAD_TURNS = 10       # ChatGPT 同一段對話最多接幾次：太長會
 SLOW_AIS = {"grok"}         # 本來就比較慢的，多給時間。拿到一大段程式碼時，4 分鐘也答不完（2026-12-22 實測兩次）→ 有專案時不讀檔，見 no_read
 LONG_WAIT = 150             # 題目是做長文字（簡報、Word、文案…）時，討論改等這麼久，加上再等一次最多 5 分鐘
 LONG_TEXT = re.compile(r"簡報|投影片|講稿|文案|文檔|文件|文章|報告|論文|企劃|劇本|小說|自傳|履歷|ppt|slides?(?![a-z])|(?<![a-z])(word|docx?)(?![a-z])", re.I)
+JUDGE_HOW = """
+- 推理、計算：從題目重新算到底，再把答案代回每一個條件；資料都在題目裡，不可以寫無法確認。
+- 事實、數字：看原始來源和日期，同一個出處轉載很多次只算一個；how 附上依據。真的沒有依據才寫無法確認，並寫出缺什麼，不可以憑印象補。
+- 做法、選擇：照使用者的需求和限制比較好處和代價，選出一個，how 寫為什麼。"""   # 重新判斷時，每一種題目怎麼做
 MANY, ASKED = 8, re.compile(r"^[ \t]*[(（]?(?:Q|第)?[ \t]*\d{1,3}[ \t]*(?:[.、)）:：]|題)(?!\d)|[?？][ \t]*$", re.M | re.I)   # 一次問這麼多題（有編號或問號結尾的行）也算長文字
 UNSOLVED = re.compile(r"無法確認|無法確定|未確認|無解|算不出")   # 提案裡還有沒有結論的項目
 CUT_MIN = 300               # 沒寫完的發言至少要這麼多字才留下來，太短的沒有參考價值
@@ -2543,20 +2547,10 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         if len(on) < 2 or self.stop_flag.is_set() or not (any(m["stance"] == "disagree" for m in msgs) or UNSOLVED.search(msgs[-1]["proposal"])):
             return []
         first = "\n\n".join(f"## 第 {i} 份\n{m['proposal'][:8000]}" for i, m in enumerate((m for m in msgs if m["stance"] == "open"), 1))
-        how = """
-- 推理、計算：從題目重新算到底，再把答案代回每一個條件；資料都在題目裡，不可以寫無法確認。
-- 事實、數字：看原始來源和日期，同一個出處轉載很多次只算一個；how 附上依據。真的沒有依據才寫無法確認，並寫出缺什麼，不可以憑印象補。
-- 做法、選擇：照使用者的需求和限制比較好處和代價，選出一個，how 寫為什麼。"""
-
-        def ask(ai, prompt, key, system="你負責把還沒有定論的項目判斷清楚。使用繁體中文。看依據，不看人數，也不要取中間。", **kw):
-            if hit := self.over_cap(self.caps()):   # 每一次都先看額度：這一步是多花的，不能超過使用者設的上限
-                raise providers.QuotaError(hit[1])
-            j = split_json(self.call(ai, system, prompt, max_tokens=16000, timeout=600, **kw)["text"])[1].get(key)
-            return [{k: re.sub(r"^第\s*\d+\s*[題题項项]\s*[＝=:：]\s*", "", str(v if v is not None else "").strip()) for k, v in x.items()} for x in j if isinstance(x, dict)] if isinstance(j, list) else []
         given = self.context(include_digest=False)
         try:
             self.set_phase(f"{self.label(on[0])} 正在重新判斷有爭議的項目…", on[0])
-            redo = ask(on[0], given + f"""
+            redo = self.judge(on[0], given + f"""
 
 # 大家一開始各自的答案（不知道是誰寫的，可能全部都錯）
 {first}
@@ -2565,47 +2559,63 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 {msgs[-1]['proposal'][:8000]}
 
 先挑出要重新判斷的：各份答案不一樣、會讓使用者得到不同的結論、數字或做法的，或目前寫著無法確認、無解的。只差在用詞、使用者已經決定好的、要看檔案但上面沒有附的、沒有標準答案而且最後大家已經同意的安排，都不挑。一項都沒有就給空的。
-挑出來的每一項都自己從頭來，先有答案再跟上面比，不要直接從上面挑一個：{how}
+挑出來的每一項都自己從頭來，先有答案再跟上面比，不要直接從上面挑一個：{JUDGE_HOW}
 ```json
 {{"redo": [{{"item": "哪一項，寫到沒看過上面答案的人也知道是在問什麼", "now": "目前的答案", "answer": "只寫結論本身，40 字內，理由寫在 how", "how": "關鍵步驟或依據，80 字內"}}]}}
 ```""", "redo", web=True)
             redo = [x for x in redo if x.get("item") and x.get("answer")][:40]
-            for x in redo:
-                x["mark"] = "確認" if same_answer(x["answer"], x.get("now")) else ""
-            left = [x for x in redo if not x["mark"]]
-            if left and not self.stop_flag.is_set():
-                self.set_phase(f"{self.label(on[0])} 正在獨立再判斷一次不一樣的項目…", on[0])
-                again = ask(on[0], given + "\n\n# 這次只要回答這幾項\n" + "\n".join(f"{n}. {x['item']}" for n, x in enumerate(left, 1)) + f"""
+            self.twice(on[0], given, redo)
+        except providers.Cancelled:
+            raise
+        except providers.ProviderError:   # 少了這一步還是有答案，不能因此整份丟掉
+            return []
+        if redo:
+            self.add(agent="system", kind="note", body=f"🧮 {self.name(on[0])} 重新判斷了 {len(redo)} 項有爭議或沒有結論的，兩次以上一樣才算數：\n" + judged(redo))
+        return redo
 
-每一項都自己從頭來：{how}
+    def judge(self, ai, prompt, key, system="你負責把還沒有定論的項目判斷清楚。使用繁體中文。看依據，不看人數，也不要取中間。", **kw):
+        """請 AI 逐項回答 → JSON 裡 key 那個清單，每一格都是文字。"""
+        if hit := self.over_cap(self.caps()):   # 每一次都先看額度：這一步是多花的，不能超過使用者設的上限
+            raise providers.QuotaError(hit[1])
+        if own := (self.data.get("rules") or {}).get("content"):
+            system += f"\n\n【使用者規定的規則（與任務格式衝突時，以任務格式為準）】\n{own}\n【規則結束】"
+        j = split_json(self.call(ai, system, prompt, max_tokens=16000, timeout=600, **kw)["text"])[1].get(key)
+        return [{k: re.sub(r"^第\s*\d+\s*[題题項项]\s*[＝=:：]\s*", "", str(v if v is not None else "").strip()) for k, v in x.items()} for x in j if isinstance(x, dict)] if isinstance(j, list) else []
+
+    def twice(self, ai, given, redo):
+        """重新做的答案跟目前的不一樣 → 再獨立做一次，兩次以上一樣才算數。結果寫進每一項的 mark、answer。"""
+        for x in redo:
+            x["mark"] = "確認" if same_answer(x["answer"], x.get("now")) else ""
+        left = [x for x in redo if not x["mark"]]
+        if left and not self.stop_flag.is_set():
+            self.set_phase(f"{self.label(ai)} 正在獨立再判斷一次不一樣的項目…", ai)
+            again = self.judge(ai, given + "\n\n# 這次只要回答這幾項\n" + "\n".join(f"{n}. {x['item']}" for n, x in enumerate(left, 1)) + f"""
+
+每一項都自己從頭來：{JUDGE_HOW}
 ```json
 {{"redo": [{{"n": 1, "answer": "只寫結論本身，40 字內，理由寫在 how", "how": "關鍵步驟或依據，80 字內"}}]}}
 ```""", "redo", web=True)
-                second = {x.get("n"): x for x in again if x.get("answer")}
-                for n, x in enumerate(left, 1):
-                    y = second.get(str(n)) or {"answer": "", "how": ""}
-                    x["two"] = y["answer"]
-                    if same_answer(x["answer"], x["two"]):
-                        x["mark"] = "改正"
-                    elif same_answer(x.get("now"), x["two"]):
-                        x.update(mark="確認", how=y.get("how") or "")
-                # 短的答案（數字、名稱）App 自己比；寫成句子的，意思一樣用詞也會不同 → 請 AI 比
-                words = [x for x in left if not x["mark"] and x["two"] and max(len(x["answer"]), len(x["two"]), len(x.get("now") or "")) > 20]
-                if words and not self.stop_flag.is_set():
-                    ai, model = self.cheap_ai()
-                    got = ask(ai, "\n".join(f"{n}. {x['item']}\n   甲：{x.get('now') or '（沒有）'}\n   乙：{x['answer']}\n   丙：{x['two']}" for n, x in enumerate(words, 1)) + """
+            second = {x.get("n"): x for x in again if x.get("answer")}
+            for n, x in enumerate(left, 1):
+                y = second.get(str(n)) or {"answer": "", "how": ""}
+                x["two"] = y["answer"]
+                if same_answer(x["answer"], x["two"]):
+                    x["mark"] = "改正"
+                elif same_answer(x.get("now"), x["two"]):
+                    x.update(mark="確認", how=y.get("how") or "")
+            # 短的答案（數字、名稱）App 自己比；寫成句子的，意思一樣用詞也會不同 → 請 AI 比
+            words = [x for x in left if not x["mark"] and x["two"] and max(len(x["answer"]), len(x["two"]), len(x.get("now") or "")) > 20]
+            if words and not self.stop_flag.is_set():
+                small, model = self.cheap_ai()
+                got = self.judge(small, "\n".join(f"{n}. {x['item']}\n   甲：{x.get('now') or '（沒有）'}\n   乙：{x['answer']}\n   丙：{x['two']}" for n, x in enumerate(words, 1)) + """
 
 每一項有三個答案。使用者照著做會得到一樣的結果，就算一樣；只比那一項問的事，其中一個多寫了細節或理由不算不同。數字、選擇或結論不同就是不一樣。same 只能寫「乙丙」「甲丙」或「都不一樣」；三個都一樣寫「甲丙」。
 ```json
 {"same": [{"n": 1, "same": "乙丙"}]}
 ```""", "same", system="你負責比對答案的意思一不一樣，不用判斷誰對。使用繁體中文。", model_override=model, effort="low")
-                    for x in got:
-                        if str(x.get("n")).isdigit() and 1 <= int(x["n"]) <= len(words):
-                            words[int(x["n"]) - 1]["mark"] = {"乙丙": "改正", "甲丙": "確認"}.get(x.get("same"), "")
-        except providers.Cancelled:
-            raise
-        except providers.ProviderError:   # 少了這一步還是有答案，不能因此整份丟掉
-            return []
+                for x in got:
+                    if str(x.get("n")).isdigit() and 1 <= int(x["n"]) <= len(words):
+                        words[int(x["n"]) - 1]["mark"] = {"乙丙": "改正", "甲丙": "確認"}.get(x.get("same"), "")
         for x in redo:
             now = x.get("now") if not UNSOLVED.search(x.get("now") or "無解") else ""
             if x["mark"] == "確認":
@@ -2613,9 +2623,71 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             elif not x["mark"]:   # 每次都不一樣：不能因為是最後算的就蓋掉
                 other = "、".join(dict.fromkeys(a for a in (x["answer"], x.get("two")) if a))
                 x.update(mark="未確認", answer=now or other, how=f"另外算出 {other}，每次都不一樣" if now else "每次都不一樣")
-        if redo:
-            self.add(agent="system", kind="note", body=f"🧮 {self.name(on[0])} 重新判斷了 {len(redo)} 項有爭議或沒有結論的，兩次以上一樣才算數：\n" + judged(redo))
-        return redo
+
+    def audit(self, msgs, redo):
+        """大家都同意也可能一起錯 → (答案裡的關鍵項目各靠什麼成立, 抽查後跟原本不同的)。
+        AI 只負責列項目、對編號；有幾個來源由 App 數。抽查的人看不到大家的答案；事實沒有 App 核對過的來源，不能拿來改答案。"""
+        on = sorted(self.ais(), key=lambda a: providers.ai_iq(a, self.cfg), reverse=True)
+        if len(on) < 2 or self.stop_flag.is_set() or self.data.get("draw") or not self.data.get("ask", True):   # 畫圖沒有對錯；RSI 有自己的測試把關
+            return [], []
+        proof = list({(c["text"], c["source"]): c for m in msgs for c in m.get("claims") or [] if c["ok"] and not c["why"]}.values())[-40:]
+        given, items, rows = self.context(include_digest=False), [], []
+        try:
+            ai, model = self.cheap_ai()
+            self.set_phase("列出答案裡的關鍵項目…", ai)
+            for x in self.judge(ai, given + f"""
+
+# 目前的答案（可能是錯的）
+{msgs[-1]['proposal'][:8000]}
+""" + ("\n# 剛才重新判斷過的（以這裡為準，check 一律寫 false）\n" + judged(redo) + "\n" if redo else "") + """
+# App 已經對過原文的依據
+""" + ("\n".join(f"{n}. {c['text']}（{c['source']}）" for n, c in enumerate(proof, 1)) or "（沒有）") + """
+
+列出答案裡最重要的事實、數字、推理或計算的結果，最多 8 項，錯了影響越大的放越前面。使用者的喜好、安排、文案和沒有對錯的建議不要列；一項都沒有就給空的。
+- item：寫成一個問題，條件寫完整，讓沒看過答案的人也能單獨回答。不可以透露答案。
+- now：目前的答案，只寫結論本身，40 字內。
+- kind：查得到的寫「事實」，從題目算出來或推出來的寫「推理」。
+- by：上面哪幾個依據直接說了這個答案，寫編號；只是有關係的不算，沒有就給空的。
+- check：錯了影響最大、別人也能重新做一次的寫 true，最多 3 項；要看檔案才知道的寫 false。
+```json
+{"items": [{"item": "", "now": "", "kind": "事實", "by": [1], "check": true}]}
+```""", "items", system="你負責列出答案裡的關鍵項目，不用判斷對錯。使用繁體中文。", model_override=model, effort="low")[:8]:
+                if x.get("item") and x.get("now"):
+                    by = [proof[int(n) - 1] for n in dict.fromkeys(re.findall(r"\d+", x.get("by") or "")) if 1 <= int(n) <= len(proof)]
+                    items.append({"item": x["item"][:200], "now": x["now"][:200], "fact": x.get("kind") != "推理", "from": gate.origins([c for c in by if gate.backs(c, x["now"])]),
+                                  "check": x.get("check", "").lower() == "true"})
+            pick = [x for x in items if x["check"]][:3]
+            if pick and not self.stop_flag.is_set():
+                self.set_phase(f"{self.label(on[0])} 正在抽查關鍵答案…", on[0])
+                got = {x.get("n"): x for x in self.judge(on[0], given + "\n\n# 請回答這幾項\n" + "\n".join(f"{n}. {x['item']}" for n, x in enumerate(pick, 1)) + f"""
+
+每一項都自己從頭來：{JUDGE_HOW}
+source 和 quote：事實要附，source 寫網址，quote 從那個網頁照抄至少 {gate.MIN_QUOTE} 個字；看不到原文時 quote 留空。推理就都留空。
+```json
+{{"redo": [{{"n": 1, "answer": "只寫結論本身，40 字內，理由寫在 how", "how": "關鍵步驟或依據，80 字內", "source": "", "quote": ""}}]}}
+```""", "redo", web=True)}
+                rows = [{**got[str(n)], "item": x["item"], "now": x["now"], "of": x} for n, x in enumerate(pick, 1)
+                        if got.get(str(n), {}).get("answer") and not (x["fact"] and UNSOLVED.search(got[str(n)]["answer"]))]   # 查不到不代表原本的錯
+                self.twice(on[0], given, rows)
+        except providers.Cancelled:
+            raise
+        except providers.ProviderError:   # 抽查到一半失敗：還是可以說明靠什麼成立，但沒做完的不能算
+            rows = []
+        for x in rows:
+            of, src = x["of"], []
+            if x["mark"] == "改正" and of["fact"]:
+                claim = {"text": f"{of['item']} {x['answer']}", "source": x.get("source", ""), "quote": x.get("quote", "")}
+                src = gate.origins([c for c in (self.gate(on[0], "```json\n" + json.dumps({"claims": [claim]}, ensure_ascii=False) + "\n```", ())[0] or [])[:1] if c["ok"] and not c["why"] and gate.backs(c, x["answer"])])
+                if not src:
+                    x.update(mark="未確認", how=f"重新查了兩次都是 {x['answer']}，但沒有 App 核對得到的來源", answer=of["now"])
+            of["redo"] = x["mark"]
+            if x["mark"] == "改正":
+                of.update(now=x["answer"][:200], **{"from": src})
+        if rows:
+            self.add(agent="system", kind="note", body=f"🔍 {self.name(on[0])} 在看不到大家答案的情況下，抽查了 {len(rows)} 項關鍵答案：\n" + judged(rows))
+        for x in items:
+            del x["check"]
+        return items, [x for x in rows if x["mark"] != "確認"]
 
     def finalize(self, status):
         self.closing = True   # 從這裡開始的補充來不及處理：say() 會直接告訴使用者
@@ -2632,6 +2704,9 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         if self.cfg["final_synthesis"] and msgs and not getattr(self, "deleted", False):   # 已經刪掉的不用再花額度整理
             try:
                 redo = [] if status == "stopped" or final["reason"] else self.solve_again(msgs)
+                if status != "stopped" and not final["reason"]:
+                    final["basis"], more = self.audit(msgs, redo)
+                    redo += more
                 new = "\n\n# 重新判斷過的項目（這幾項以這裡為準，上面不一樣的都不要用）\n" + judged(redo) if redo else ""
                 self.set_phase("整理最終答案…", self.cheap_ai()[0])
                 left = self.data.get("left") or {}
@@ -4504,12 +4579,17 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
                 pass
         return out
 
+    def doc_spare(self, job):
+        """別人到上限了，但排版或畫圖的人自己還有額度：把這一份做完再停，不然成品會缺圖。使用者選「有人到上限就全部停」的照停。"""
+        over = {ai for ai, _, _ in self.over_all(self.caps(code=True), True, known=True)}
+        return job != "copy" and bool(self.data.get("drop_on_limit")) and self.doc_need(job) and not over & set(self.doc_who(job))
+
     def doc_do(self, job):
         """做完一份工作：份量大的分幾次做，兩個人負責就輪流。回傳 False = 停止或到上限，還沒做完。"""
         todo, tried = self.data["code"]["doc"].setdefault("fix", {}).get(job) or "前面的人改過了，請把你的部分補齊，配合現在的內容。", set()
         again = job == "copy" and self.data["code"]["doc"].get("todo") and todo != DOC_START   # 上次沒寫完，又有修正意見：補完之後，寫好的頁也要照意見改
         for turn in itertools.count():
-            if self.stop_flag.is_set() or self.budget_hit(code=True):
+            if self.stop_flag.is_set() or self.budget_hit(code=True) and not self.doc_spare(job):
                 return False
             who, before = self.doc_who(job), set(tried)
             ai = who[turn % len(who)]
@@ -4850,6 +4930,10 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         c = self.data["code"]
         doc, parts = c["doc"], self.doc_parts()
         self.set_phase("正在組成檔案…")
+        gone = doc["undrawn"] = self.doc_undrawn() if doc["deck"] else []
+        if gone:   # 圖還沒畫好：留給圖的位置會整塊空白，先換成沒有圖的版面；原本的排版留著，補畫後就會用回來
+            deck, design, images = parts
+            parts = deck, {**design, "pages": [office._pick("bullets", deck["pages"][i - 1]["points"]) if i in gone else x for i, x in enumerate(design["pages"], 1)]}, images
         doc["name"] = doc.get("name") or _file_name((doc["deck"] or doc["sheets"])["title"])
         doc["files"] = []
         for kind in doc["kinds"]:
@@ -4875,7 +4959,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
             finally:
                 if os.path.exists(tmp):
                     os.remove(tmp)
-        self.add(agent="system", kind="note", body=f"📄 已產生：{'、'.join(doc['files'])}")
+        self.add(agent="system", kind="note", body=f"📄 已產生：{'、'.join(doc['files'])}" + (f"（第 {'、'.join(map(str, gone))} 頁的圖還沒畫好，先用沒有圖的版面）" if gone else ""))
 
     def doc_probs(self):
         """App 自己量得出來的問題：投影片放不下、缺圖。"""

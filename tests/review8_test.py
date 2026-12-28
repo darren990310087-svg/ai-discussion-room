@@ -8,7 +8,7 @@ assert storage.APP_DIR.startswith(T)
 U = {"sub": "local", "email": "", "name": "t", "picture": ""}; p.configured = lambda *a, **k: True
 left = {}; p.quota_left = lambda a, *x, **k: left.get(a); log = []; hook = [None]
 def fake(ai, system, prompt, cfg, **k):
-    ph = "final" if "會議書記" in system else "again" if "判斷清楚" in system else "write" if "實際修改" in system else "review" if "程式碼審查" in system else "debate"
+    ph = "final" if "會議書記" in system else "again" if "判斷清楚" in system or "關鍵項目" in system else "write" if "實際修改" in system else "review" if "程式碼審查" in system else "debate"
     log.append((ph, ai, system + prompt))
     if hook[0]: hook[0](ph, ai)
     b = {"final": "結論\n需要寫程式：是", "write": "<<<FILE a.py>>>\nx = %d\n<<<END>>>\n好" % len(log), "review": '```json\n{"approve":true,"issues":[]}\n```'}.get(ph) or '論點\n```json\n{"stance":"disagree","proposal":"%s"}\n```' % os.urandom(12).hex()

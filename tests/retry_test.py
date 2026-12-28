@@ -9,14 +9,14 @@ providers.configured = lambda *a: True; providers.quota_left = lambda *a, **k: N
 calls, fail, seen = [], {}, []
 def phase(s):
     return ("followup" if "追問階段" in s else "analysis" if "釐清需求" in s else "debate" if "討論出答案" in s else
-            "final" if "會議書記" in s else "write" if "實際修改" in s else "review" if "審查" in s else "?")
+            "final" if "會議書記" in s else "list" if "關鍵項目" in s else "write" if "實際修改" in s else "review" if "審查" in s else "?")
 def fake(ai, system, prompt, cfg, **k):
     ph = phase(system); calls.append((ph, ai)); seen.append((system, prompt, cfg["gemini_cli_model"]))
     if fail.get((ph, ai), 0) > 0:
         fail[(ph, ai)] -= 1; raise providers.ProviderError("模擬錯誤")
     body = {"analysis": '分析%s\n```json\n{"simple":false,"needs_code":true,"questions":[{"q":"問題%s","options":[]}]}\n```' % (ai, ai),
             "followup": '夠了\n```json\n{"questions":[]}\n```', "debate": '說%s\n```json\n{"stance":"agree","proposal":"答案甲"}\n```' % ai,
-            "final": "答案甲\n需要寫程式：是", "write": "<<<FILE a.py>>>\nx = 1\n<<<END>>>\n好", "review": '```json\n{"approve":true,"issues":[]}\n```'}[ph]
+            "list": '```json\n{"items":[]}\n```', "final": "答案甲\n需要寫程式：是", "write": "<<<FILE a.py>>>\nx = 1\n<<<END>>>\n好", "review": '```json\n{"approve":true,"issues":[]}\n```'}[ph]
     return {"text": body, "in": 1, "out": 1, "cost": 0}
 providers.call = fake
 def wait(i):
@@ -45,7 +45,7 @@ assert calls[0] == ("followup", "gemini") and sorted(calls[1:]) == [("debate", a
 assert d["followups"] == 1 and d["status"] == "error" and d["stage"] == "debate"; print("PASS followup")
 calls.clear(); engine.retry(U, i); d = wait(i); assert d["status"] == "error" and calls == [("debate", "gpt")]   # 又錯一次還能再按
 calls.clear(); engine.retry(U, i); d = wait(i)
-assert calls == [("debate", "gpt"), ("debate", "claude"), ("debate", "gpt"), ("debate", "gemini"), ("final", "claude")], calls   # gemini 還沒表態前不能算共識
+assert calls == [("debate", "gpt"), ("debate", "claude"), ("debate", "gpt"), ("debate", "gemini"), ("list", "claude"), ("final", "claude")], calls   # gemini 還沒表態前不能算共識
 assert d["stage"] == "done" and d["status"] == "consensus" and [m["agent"] for m in d["messages"] if m["kind"] == "debate"] == ["claude", "gemini", "gpt", "claude", "gpt", "gemini"]; print("PASS debate")
 try: engine.retry(U, i); assert 0
 except ValueError as e: assert "沒有發生錯誤" in str(e)

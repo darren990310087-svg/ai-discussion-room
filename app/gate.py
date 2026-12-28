@@ -183,6 +183,25 @@ def check(claims, user, pages, lines_of, opened=None, asked=()):
     return out
 
 
+def backs(claim, now):
+    """這個依據講的是不是答案裡的同一個數字：編號是 AI 對的，數字對不上就不能拿來撐可信度。"""
+    want, got = ({n for n in re.findall(_NUM, _flat(t)) if len(n) > 1} for t in (now, f"{claim['text']} {claim['quote']}"))
+    return not want or bool(want & got)
+
+
+def origins(claims):
+    """這幾個核對過的依據算幾個來源 → 名稱。同一個網站只算一個；原文一字不差的多半是轉載，也只算一個。
+    shortcut: 換句話說的轉載、同一個單位的不同網站看不出來，要更準得另外比對內容。"""
+    out, seen = [], set()
+    for c in claims:
+        src, quote = c["source"], _norm(c["quote"])
+        name = re.sub(r"^https?://(www\.)?|[/:?#].*$", "", url_of(src).lower()) or ("你提供的內容" if src.startswith("使用者") else re.sub(r":\d.*$", "", src))
+        if name not in out and quote not in seen:
+            out.append(name)
+        seen.add(quote)
+    return out
+
+
 def faked(claims):
     """附了來源卻對不上的說法。"""
     return [c for c in claims or [] if not c["ok"] and c["why"] != NONE]

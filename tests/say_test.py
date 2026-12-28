@@ -11,11 +11,11 @@ J = lambda t, o: t + "\n```json\n" + json.dumps(o, ensure_ascii=False) + "\n```"
 DECK = {"title": "標題", "subtitle": "", "pages": [{"title": "甲", "points": ["重點"], "text": "講稿", "image": ""}]}
 def fake(ai, system, prompt, cfg, **k):
     if "整理成一般人看得懂" in system: assert ai == "claude" and not k.get("model_override"); wrote.append(ai)   # 最終答案用使用者選的模型，不是 haiku
-    kind = next((v for w, v in (("你負責文案", "copy"), ("你負責排版", "layout"), ("你負責圖片", "image"), ("現在是審稿", "check"), ("會議書記", "sum"), ("釐清需求", "ask"), ("實際修改專案程式碼", "code"), ("程式碼審查", "review")) if w in system), "talk")
+    kind = next((v for w, v in (("你負責文案", "copy"), ("你負責排版", "layout"), ("你負責圖片", "image"), ("現在是審稿", "check"), ("會議書記", "sum"), ("關鍵項目", "list"), ("釐清需求", "ask"), ("實際修改專案程式碼", "code"), ("程式碼審查", "review")) if w in system), "talk")
     calls.append((kind, ai, system, prompt)); n = sum(c[0] == kind for c in calls)
     if (kind, n) in hook: h = hook[kind, n]; e.say(U, next(iter(e._running)), *h if isinstance(h, tuple) else (h,))
     out = {"copy": J("文案", DECK), "layout": J("排版", {"pages": ["bullets"]}), "image": "不用改", "check": J("好", {"approve": True, "issues": []}), "review": J("好", {"approve": True, "issues": []}),
-           "sum": SUM.pop(0) if SUM and kind == "sum" else "【答案】\n結論", "ask": J("分析", {"questions": []}), "code": f"<<<FILE a.py>>>\nx = {n}\n<<<END>>>\n改好了", "talk": J("論點", {"stance": "agree", "proposal": "同一個答案", "claims": []})}[kind]
+           "list": J("", {"items": []}), "sum": SUM.pop(0) if SUM and kind == "sum" else "【答案】\n結論", "ask": J("分析", {"questions": []}), "code": f"<<<FILE a.py>>>\nx = {n}\n<<<END>>>\n改好了", "talk": J("論點", {"stance": "agree", "proposal": "同一個答案", "claims": []})}[kind]
     return {"text": out, "in": 1, "out": 1, "cost": 0}
 p.call = fake
 def wait(i):

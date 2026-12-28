@@ -41,7 +41,7 @@ def run(reply, folder="", rounds=2, topic="我的預算是三萬元以內", **o)
     p.call = fake; i = e.start(U, topic, folder, [{"ai": "claude"}, {"ai": "gpt"}], {"clarify": False, "max_rounds": rounds, **o})
     while i in e._running or i in e._settling: time.sleep(.02)
     d = storage.load_debate("gatetest", i); assert not d["error"], d["error"]; return d
-says = lambda d: [m for m in d["messages"] if m["kind"] == "debate"]; talk = lambda: [c for c in calls if "會議書記" not in c[1]]
+says = lambda d: [m for m in d["messages"] if m["kind"] == "debate"]; talk = lambda: [c for c in calls if "會議書記" not in c[1] and "關鍵項目" not in c[1]]
 d = run(lambda ai, pr: J([GOOD])); assert d["status"] == "consensus" and len(talk()) == len(says(d)) and d["final"]["unsure"] == [] and d["final"]["checked"] == 1 and "資料閘道" in calls[0][1]
 d = run(lambda ai, pr: J([GOOD]) if "App 查核沒有通過" in pr else J([FAKE])); assert d["status"] == "consensus" and len(talk()) == 2 * len(says(d)) and d["final"]["unsure"] == []; print("PASS sent back once, fixed")
 d = run(lambda ai, pr: J([FAKE])); assert d["status"] == "limit" and len(talk()) == 2 * len(says(d)) == 8 and [c["text"] for c in d["final"]["unsure"]] == ["成長三成"]

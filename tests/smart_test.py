@@ -140,6 +140,45 @@ solved([row(1, "5", "6")], [{"n": 1, "answer": "6"}], text="【答案】第1題 
 assert e.same_answer("30", "30 小時。") and not e.same_answer("5", "15") and not e.same_answer("", "") and not e.same_answer("CFHJ", "CF") and e.same_answer("**ＣＦ**", "cf") and not e.same_answer("3 天 2 夜", "3 天")
 iq = lambda a, **c: p.ai_iq(a, {**storage.DEFAULT_CONFIG, "gemini_auth": "cli", **c}); assert iq("gemini", gemini_cli_model="gemini-4-hydrogen-low") > iq("claude", claude_model="haiku", claude_effort="low") and iq("claude", claude_model="opus", claude_effort="low") > iq("gemini", gemini_cli_model="gemini-helium-low") and iq("claude", claude_model="haiku", claude_effort="max") > iq("claude", claude_model="haiku"); p.call = fake; print("PASS disputed items are judged again")
 
+# 4f 大家都同意也可能一起錯：看不到答案的人抽查，兩次一樣才改；事實沒有 App 核對過的來源不能改；靠什麼成立由 App 數
+import websearch
+U1, U2, U3 = "https://www.a.com/p", "https://b.org/q", "https://a.com/z"; PAGE = {U1: "玉山高度是 3952 公尺喔", U2: "根據測量，玉山高 3952 公尺", U3: "另一頁寫玉山 3952 公尺高", "https://c.tw": "新版說明：總長度是 88 公里整"}
+websearch.open_pages = lambda us: {u: (PAGE[u], "") for u in us if u in PAGE}
+def blind(items, first=(), again=(), text="【答案】整理好的"):
+    seen, left = [], [first, again]
+    def f(ai, system, prompt, cfg, **k):
+        r = {"in": 1, "out": 1, "cost": 0}; out = lambda j: {**r, "text": f"理由\n```json\n{json.dumps(j, ensure_ascii=False)}\n```"}
+        if "會議書記" in system: seen.append(("final", ai, prompt)); return {**r, "text": f"{text}\n需要寫程式：否"}
+        if "列出答案裡的關鍵項目" in system: seen.append(("list", ai, prompt)); return out({"items": items})
+        if "判斷清楚" in system:
+            seen.append(("blind", ai, prompt)); x = left.pop(0)
+            if isinstance(x, Exception): raise x
+            return out({"redo": x})
+        if "資料閘道" not in system: return out({})
+        c = lambda u, q: {"text": "玉山高 3952 公尺", "source": u, "quote": q}
+        return out({"proposal": "祕密共識答案", "stance": "agree", "claims": [c(U1, "玉山高度是 3952 公尺"), c(U2, "玉山高 3952 公尺"), c(U3, "玉山 3952 公尺高"), c("常識", "")]})
+    p.call = f; i = e.start(U, "題目", "", [{"ai": a} for a in ("claude", "gpt")], {"clarify": False, "max_rounds": 2, "quota_mode": "tokens", "web": True}); end = time.time() + 30
+    while i in e._running and time.time() < end: time.sleep(.02)
+    d = storage.load_debate("t", i); assert d["status"] == "consensus" and not d["error"] and "總結失敗" not in str(d["final"].get("note")), (d["status"], d["error"], d["final"])
+    return d["final"], seen, "".join(m["body"] for m in d["messages"] if m["body"].startswith("🔍"))
+it = lambda item, now, kind="事實", by=(), check=True: {"item": item, "now": now, "kind": kind, "by": list(by), "check": check}
+got = lambda n, a, **k: {"n": n, "answer": a, "how": "算過", **k}
+f, seen, note = blind([it("玉山多高", "3952 公尺", by=[1, 2, 3, 99], check=False), it("玉山幾公尺", "3952", by=[1, 3], check=False), it("別的數字", "777", by=[1], check=False), it("雞兔各幾隻", "5", "推理"), it("多長", "77 公里"), it("多重", "60 公斤"), it("第四項", "4", "推理")],
+    [got(1, "9"), got(2, "88 公里", source="https://c.tw", quote="總長度是 88 公里整"), got(3, "70 公斤", source="https://沒有.tw", quote="總重量是 70 公斤")], [got(1, "9"), got(2, "88 公里"), got(3, "70 公斤")])
+assert [(x["from"], x["now"], x.get("redo")) for x in f["basis"]] == [(["a.com", "b.org"], "3952 公尺", None), (["a.com"], "3952", None), ([], "777", None), ([], "9", "改正"), (["c.tw"], "88 公里", "改正"), ([], "60 公斤", "未確認"), ([], "4", None)], f["basis"]   # 同一個網站只算一個；數字對不上的依據不算；最多抽 3 項
+assert [x[0] for x in seen] == ["list", "blind", "blind", "final"] and [x[1] for x in seen][1:3] == ["gpt", "gpt"] and not any(x in s[2] for s in seen[1:3] for x in ("祕密共識", "77 公里", "初稿")), [x[:2] for x in seen]
+assert "**更正（以這裡為準）**\n- 雞兔各幾隻：9\n- 多長：88 公里" in f["text"] and "多重：7" not in f["text"] and "未確認｜多重：60 公斤" in note and "未確認｜多重：60 公斤" in seen[-1][2] and "第四項" not in note, (f["text"], note)
+f, seen, note = blind([it("甲", "5", "推理"), it("乙", "台北")], [got(1, "5 隻"), got(2, "無法確認")]); assert [x.get("redo") for x in f["basis"]] == ["確認", None] and f["text"] == "整理好的" and "確認｜甲：5" in note and len(seen) == 3   # 一樣就不用再算；查不到不代表原本的錯
+f, seen, note = blind([it("甲", "5", "推理")], [got(1, "6")], [got(1, "7")]); assert f["basis"][0]["redo"] == "未確認" and f["basis"][0]["now"] == "5" and "更正" not in f["text"]   # 兩次不一樣不能改
+f, seen, note = blind([it("甲", "5", "推理")], p.ProviderError("壞了")); assert "redo" not in f["basis"][0] and f["text"] == "整理好的" and not note
+assert blind("壞的")[0]["basis"] == blind([])[0]["basis"] == blind([{"item": "", "now": None}, 3])[0]["basis"] == []
+assert gate.origins([{"source": U1, "quote": "同一句轉載的話"}, {"source": U2, "quote": "同一句 轉載的話"}, {"source": "a.py:3", "quote": "x"}, {"source": "a.py:9", "quote": "y"}, {"source": "使用者", "quote": "z"}]) == ["a.com", "a.py", "你提供的內容"]
+if shutil.which("node"):
+    fn = JS[JS.index("const basisList"):JS.index("const claimList")]; row = lambda **k: {"item": "<b>", "now": "5", "fact": True, "from": [], **k}
+    h = subprocess.run(["node", "-e", "const esc = (s) => String(s).replace(/</g, '&lt;');" + fn + f"console.log(basisList({json.dumps([row(**{'from': ['a', 'b']}), row(**{'from': ['a']}), row(), row(fact=False, redo='確認'), row(**{'from': ['a', 'b']}, redo='未確認')])}))"], capture_output=True, text=True, encoding="utf-8").stdout
+    assert [h.count(x) for x in ("兩個以上來源", "只有一個來源", "只有 AI 這樣說", "AI 推算的", "還不能確定</b>", "重新做的結果一樣", "<b>\u3000")] == [1, 1, 1, 1, 1, 1, 0], h
+print("PASS everyone agreeing is not proof")
+
 # 5 小雜事才想得少
-assert not any("effort" in k for *_, k in calls); s.call("claude", "s", "q", effort="low"); assert calls[-1][3]["effort"] == "low"; print("PASS chores")
+assert not any("effort" in k for _, x, _, k in calls if "關鍵項目" not in x); p.call = fake; s.call("claude", "s", "q", effort="low"); assert calls[-1][3]["effort"] == "low"; print("PASS chores")
 print("ALL OK")

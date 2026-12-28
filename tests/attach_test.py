@@ -6,11 +6,11 @@ T = tempfile.mkdtemp(); p.configured = lambda *a: True; p.quota_left = lambda *a
 U = {"sub": "attachtest", "email": "", "name": "T", "picture": ""}; calls, hook, want = [], {}, {}
 J = lambda o: "好\n```json\n" + json.dumps(o, ensure_ascii=False) + "\n```"
 def fake(ai, system, prompt, cfg, **k):
-    kind = next((v for w, v in (("追問階段", "more"), ("釐清需求", "ask"), ("會議書記", "sum"), ("實際修改專案程式碼", "code"), ("程式碼審查", "review")) if w in system), "talk")
+    kind = next((v for w, v in (("追問階段", "more"), ("釐清需求", "ask"), ("會議書記", "sum"), ("關鍵項目", "list"), ("實際修改專案程式碼", "code"), ("程式碼審查", "review")) if w in system), "talk")
     calls.append((kind, ai, system + prompt)); n = sum(c[0] == kind for c in calls)
     if (kind, n) in hook: hook.pop((kind, n))()
     if want.get(kind): return {"text": J({"read": want.pop(kind)}), "in": 1, "out": 1, "cost": 0}
-    return {"text": {"ask": J({"questions": [{"q": "規格是什麼？"}, {"q": "預算多少？"}]}), "more": J({"questions": []}), "sum": "【答案】\n結論", "code": f"<<<FILE a.py>>>\nx = {n}\n<<<END>>>\n好",
+    return {"text": {"ask": J({"questions": [{"q": "規格是什麼？"}, {"q": "預算多少？"}]}), "more": J({"questions": []}), "list": J({"items": []}), "sum": "【答案】\n結論", "code": f"<<<FILE a.py>>>\nx = {n}\n<<<END>>>\n好",
                      "review": J({"approve": True, "issues": []}), "talk": J({"stance": "agree", "proposal": "同一個答案", "claims": []})}[kind], "in": 1, "out": 1, "cost": 0}
 p.call = fake
 def wait(i):

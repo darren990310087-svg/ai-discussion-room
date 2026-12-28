@@ -113,6 +113,19 @@ try:
     i = new(); mode["in"] = 60000; d = make(i, caps={a: {"tok": 50000} for a in ("claude", "mistral", "copilot")}); assert d["code"]["status"] == "limit" and order() == [("copy", "claude")] and d["code"]["doc"]["files"], (order(), d["code"]["status"])
     mode.clear(); calls.clear(); engine.extend(U, i, {a: {"tok": 100000} for a in ("claude", "mistral", "copilot")}, 1); d = wait(i); assert d["code"]["status"] == "approved", (order(), d["code"]["status"])
 
+    # 真的發生過：審稿後文案換了圖，寫文案的人剛好到上限 → 畫圖的人還有額度就畫完；選「有人到上限就全部停」，就換成沒有圖的版面並說清楚
+    BOX = lambda **k: {"x": 5, "y": 5, "w": 40, "h": 10, **k}; LAY = [[BOX(title=True), BOX(y=20, h=60, image=True), BOX(x=50, y=20, h=60, point=1)], "bullets"]
+    swap = json.loads(json.dumps(DECK)); swap["pages"][0]["image"] = "新的圖"
+    def capped(caps, drop=True):
+        i = new(("claude", "gpt")); s = storage.load_debate(U["sub"], i); s["drop_on_limit"] = drop; storage.save_debate(U["sub"], s)
+        mode.update(**{"in": 60000}, layout=lambda n, p: J("排版", {"pages": LAY}), copy=lambda n, p: J("改圖", swap if n > 1 else DECK), review=lambda n, p: J("改", {"approve": False, "issues": [{"who": "文案", "text": "第 1 頁的圖畫錯了"}]}))
+        d = make(i, {"copy": "claude", "layout": "gpt", "image": "gpt"}, kinds=["pptx"], rounds=2, caps={a: {"tok": t} for a, t in caps.items()}); x = d["code"]
+        page = str(office.zipfile.ZipFile(os.path.join(x["folder"], x["doc"]["files"][0])).read("ppt/slides/slide2.xml"), "utf-8"); assert x["status"] == "limit" and sum(t == "copy" for t, _ in order()) == 2, (x["status"], order())
+        return d, page.count("<p:pic>"), any("第 1 頁的圖還沒畫好" in m["body"] for m in d["messages"]), sum(t == "image" for t, _ in order())
+    d, pics, said, drew = capped({"claude": 170000, "gpt": 900000}); assert (pics, said, drew, d["code"]["doc"]["undrawn"]) == (1, False, 2, []), (pics, said, drew)
+    d, pics, said, drew = capped({"claude": 170000, "gpt": 900000}, False); assert (pics, said, drew, d["code"]["doc"]["undrawn"]) == (0, True, 1, [1]) and any(e.get("image") for e in d["code"]["doc"]["design"]["pages"][0]), (pics, said, drew)
+    mode.clear(); calls.clear(); engine.feedback(U, d["id"], "補上第 1 頁的圖，其他頁不要改"); d = wait(d["id"]); assert d["code"]["doc"]["undrawn"] == [] and "image" in [o[0] for o in order()], order()
+
     # 停止：立刻停，之後可以繼續；匯出的檔案不帶這台電腦的位置；做完文件還是可以寫程式
     i = new(); mode["layout"] = lambda n, p: engine._running[i].stop_flag.set() or J("好", {"pages": ["bullets", "bullets"]}); d = make(i); assert d["code"]["status"] == "stopped" and "image" not in [o[0] for o in order()], order()
     mode.clear(); calls.clear(); engine.resume(U, i); d = wait(i); assert d["code"]["status"] == "approved" and "image" in [o[0] for o in order()], order()
