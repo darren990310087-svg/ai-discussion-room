@@ -16,13 +16,13 @@ calls, mode = [], {}
 DECK = {"title": "標題/一", "subtitle": "副標", "pages": [{"title": "甲", "points": ["重點"], "text": "Word 用的長段落", "image": "流程圖"}, {"title": "乙", "points": ["二"], "text": "", "image": ""}]}
 def J(text, o): return f"{text}\n```json\n{json.dumps(o, ensure_ascii=False)}\n```"
 def fake(ai, system, prompt, cfg, **kw):
-    t = "copy" if "你負責文案" in system else "layout" if "你負責排版" in system else "image" if "你負責圖片" in system else "review" if "現在是審稿" in system else "talk"
+    t = "copy" if "你負責文案" in system else "layout" if "你負責排版" in system else "image" if "你負責圖片" in system else "review" if "現在是審稿" in system else "same" if "現在是檢查重複" in system else "talk"
     calls.append((t, ai, system, prompt)); out = mode.get(t)
     if callable(out): out = out(len([c for c in calls if c[0] == t]), prompt)
     if out is None:
         out = {"copy": J("文案交接", DECK), "layout": J("排版交接", {"accent": "1F5F8B", "pages": ["image_left", "bullets"]}),
                "image": "圖片說明\n<<<FILE 圖1.svg>>>\n<svg onload='x'><text x='1'>步驟一</text><script>1</script></svg>\n<<<END>>",
-               "review": J("可以", {"approve": True, "issues": []}), "talk": J("x", {"stance": "agree", "proposal": "答案"})}[t]
+               "review": J("可以", {"approve": True, "issues": []}), "same": J("", {"issues": [], "example": "有"}), "talk": J("x", {"stance": "agree", "proposal": "答案"})}[t]
     return {"text": out, "in": mode.get("in", 100), "out": 50, "cost": 0}
 providers.call = fake; engine.Session.plan_data = lambda *a: False   # 要不要先查資料另外測（docdata_test）
 
@@ -70,6 +70,28 @@ try:
     i = new(); mode["review"] = "看起來不錯"; d = make(i); assert d["code"]["status"] != "approved", d["code"]["status"]
     mode.clear()
 
+    # 排版前先檢查各頁有沒有重複：由沒寫的人看，有就先改好文案再排版；只看一次，沒看成也不能卡住
+    four = {**DECK, "pages": [{"title": x, "points": [f"{x}：說明{x}{x}"], "text": "長段落", "image": ""} for x in "甲乙丙丁"]}
+    notes = lambda d: "\n".join(m["body"] for m in d["messages"] if m["kind"] == "note")
+    def redone(n, p): return J("改好", {"pages": [{**four["pages"][2], "n": 3, "title": "換成新內容"}]}) if "排版前先檢查" in p else J("寫好", four)
+    lay = J("排好", {"pages": ["bullets"] * 4})
+    i = new(); mode.update(copy=redone, layout=lay, same=J("", {"issues": ["第 3 頁跟第 1 頁都在講甲"], "example": "沒有"})); d = make(i, kinds=["pptx"])
+    assert order()[:4] == [("copy", "claude"), ("same", "mistral"), ("copy", "claude"), ("layout", "copilot")] and [t for t, _ in order()].count("same") == 1, order()
+    assert "第 3 頁跟第 1 頁" in calls[2][3] and "長段落" not in calls[1][3] and "換成新內容" in calls[3][3] and d["code"]["status"] == "approved" and not d["code"]["doc"]["check"]
+    assert "第 3 頁跟第 1 頁" in notes(d) and "沒有真實的例子" in notes(d), notes(d)
+    calls.clear(); engine.feedback(U, i, "第一頁改短"); wait(i); assert "same" not in [t for t, _ in order()], order()   # 之後的修正由審稿看
+    i = new(); mode["same"] = J("", {"issues": [], "example": "有"}); d = make(i, kinds=["docx"])
+    assert [t for t, _ in order()].count("copy") == 1 and "沒有找到" in notes(d) and "真實的例子" not in notes(d) and "長段落" in next(c for c in calls if c[0] == "same")[3], order()
+    def broke(n, p): raise providers.ProviderError("壞掉")
+    i = new(); mode["same"] = broke; d = make(i, kinds=["pptx"]); assert d["code"]["status"] == "approved" and "先跳過" in notes(d), (d["error"], notes(d))
+    def junk(n, p): return "看不懂" if "排版前先檢查" in p else J("寫好", four)
+    i = new(); mode.update(copy=junk, same=J("", {"issues": ["重複"]})); d = make(i, kinds=["pptx"]); assert d["code"]["status"] == "approved" and "先用原本的內容" in notes(d), (d["error"], notes(d))
+    def halt(n, p): engine._running[i].stop_flag.set(); raise providers.Cancelled("停")
+    i = new(); mode.update(copy=redone, same=halt); d = make(i, kinds=["pptx"]); assert d["code"]["doc"]["check"] and not d["code"]["doc"]["fix"].get("copy") and "layout" not in [t for t, _ in order()], (order(), d["code"]["doc"]["fix"])
+    calls.clear(); mode["same"] = J("", {"issues": ["第 3 頁重複"]}); engine.resume(U, i); d = wait(i); assert order()[:3] == [("same", "mistral"), ("copy", "claude"), ("layout", "copilot")] and d["code"]["status"] == "approved", order()   # 停在檢查時：接著檢查，文案不重寫
+    i = new(); mode.clear(); d = make(i, kinds=["pptx"]); assert "same" not in [t for t, _ in order()], order()   # 只有 2 頁不用另外看
+    mode.clear()
+
     # 沒有人閒著時互相審；有閒著的人時由他審
     i = new(("claude", "copilot", "gpt")); d = make(i, {"copy": "claude", "layout": "claude", "image": "copilot"}); assert [a for t, a in order() if t == "review"] == ["gpt"], order()
 
@@ -111,7 +133,7 @@ try:
     mode.update(copy=big_copy, layout=big_layout, image=big_image)
     i = new(("claude", "gpt", "gemini", "grok")); d = make(i, {"copy": ["claude", "gpt"], "layout": ["gemini", "claude"], "image": ["gpt", "gemini"]}); c = d["code"]; doc = c["doc"]
     assert c["status"] == "approved" and [p["title"] for p in doc["deck"]["pages"]] == [f"題{n}" for n in range(1, N + 1)] and not doc["todo"], (c["status"], d["error"], order())
-    assert order() == [("copy", "claude"), ("copy", "gpt"), ("copy", "claude"), ("layout", "gemini"), ("layout", "claude"), ("image", "gpt"), ("image", "gemini"), ("image", "gpt"), ("review", "grok")], order()
+    assert order() == [("copy", "claude"), ("copy", "gpt"), ("copy", "claude"), ("same", "gemini"), ("layout", "gemini"), ("layout", "claude"), ("image", "gpt"), ("image", "gemini"), ("image", "gpt"), ("review", "grok")], order()
     assert [isinstance(x, list) for x in doc["design"]["pages"]].index(True) == 1 and doc["design"]["pages"][24] == "image_right" and len(doc["images"]) == 13
     assert len([n for n in office.zipfile.ZipFile(os.path.join(c["folder"], "大報告.pptx")).namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)]) == N + 1
     # 只改第 5 頁：不重寫別頁；插一頁、刪一頁：其他頁的內容和版型跟著走
@@ -167,10 +189,10 @@ try:
     src = os.path.join(T, "proj"); os.makedirs(os.path.join(src, "app")); open(os.path.join(src, "app", "a.py"), "w", encoding="utf-8").write("SECRET_LIMIT = 42\n" * 200); open(os.path.join(src, "app", "b.js"), "w", encoding="utf-8").write("let a = 1;\n" * 100)
     bad = {"title": "t", "pages": [{"title": "一", "points": ["審查流程：先看有沒有錯字，再看數字對不對"], "text": ""}, {"title": "二", "points": ["審查流程：先看有沒有錯字，再看數字對不對。", "安全：【待補】", "甲｜乙"], "text": ""}]}
     good = {"title": "t", "pages": [bad["pages"][0], {"n": 2, "title": "二", "points": ["上限：程式裡寫的是 42，到了就停"], "text": ""}]}
-    def reader(k, p): return J("", {"read": ["app/a.py:1-3"]}) if "SECRET_LIMIT" not in p else J("改好", {"pages": good["pages"][1:]}) if "審稿的意見" in p else J("寫好", bad)
+    def reader(k, p): return "不用改" if "排版前先檢查" in p else J("", {"read": ["app/a.py:1-3"]}) if "SECRET_LIMIT" not in p else J("改好", {"pages": good["pages"][1:]}) if "審稿的意見" in p else J("寫好", bad)
     mode.update(copy=reader, layout=lambda k, p: "不用改" if "已經做過" in p else J("排", {"pages": ["cards", "cards"]})); calls.clear()
     i = engine.start(U, "介紹這個專案", src, [{"ai": a} for a in ("claude", "gpt")], {"clarify": False}); wait(i); calls.clear(); d = make(i, {"copy": ["claude"], "layout": ["claude"], "image": ["claude"]}, kinds=["pptx"]); m = [x for x in d["messages"] if x["kind"] == "doc" and x["job"] == "copy"]
-    assert [o[0] for o in order()][:4] == ["copy", "copy", "layout", "review"] and "Python 76.0%" in calls[0][2] and "app\\a.py 3800" in calls[0][2] and "你要看的 app/a.py:1-3" in calls[1][3] and "檔案統計" not in calls[2][2] and "檔案統計" in calls[3][2], (order(), calls[0][2][:1500])
+    assert [o[0] for o in order()][:5] == ["copy", "copy", "copy", "layout", "review"] and "跟第 1 頁講的一樣" in calls[2][3] and "Python 76.0%" in calls[0][2] and "app\\a.py 3800" in calls[0][2] and "你要看的 app/a.py:1-3" in calls[1][3] and "檔案統計" not in calls[3][2] and "檔案統計" in calls[4][2], (order(), calls[0][2][:1500])
     assert m[0]["reads"] == ["app/a.py:1-3"] and any("1 個地方空著沒填" in c[3] and "跟第 1 頁講的一樣" in c[3] and "第 2 頁的表格排不出來" in c[3] for c in calls if c[0] == "copy") and "42" in d["code"]["doc"]["deck"]["pages"][1]["points"][0] and not any("還有問題沒改好" in x["body"] for x in d["messages"]), (m, d["error"], d["code"]["status"])
     mode["copy"] = lambda k, p: J("", {"read": ["app/a.py:1-3"]}); i = engine.start(U, "介紹這個專案", src, [{"ai": "claude"}, {"ai": "gpt"}], {"clarify": False}); wait(i); calls.clear(); d = make(i, {"copy": ["claude"]}, kinds=["pptx"])   # 一直只要看檔案：不會沒完沒了
     assert len([1 for c in calls if c[0] == "copy"]) <= 4 and d["error"], (order(), d["error"]); mode.clear()
@@ -183,7 +205,7 @@ try:
     # 填了要做幾頁：第一次就寫錯張數，排版前就退回；一直不對會列出來；修正意見說要加頁，就不再照填的
     P = lambda n, words=200: J("寫", {"title": "頁數", "plan": [f"題{k}" for k in range(1, n + 1)], "pages": [{"n": k, "title": f"題{k}", "points": [f"重點{k}"], "text": "字" * words, "image": ""} for k in range(1, n + 1)]})
     mode["copy"] = lambda k, p: P(5 if k == 1 else 7); i = new(("claude", "gpt")); d = make(i, {"copy": ["claude"], "layout": ["claude"]}, kinds=["pptx"], pages={"pptx": "8", "docx": 3}); doc = d["code"]["doc"]
-    assert doc["count"] == {"pptx": 8} and [o[0] for o in order()][:3] == ["copy", "copy", "layout"] and "plan 要剛好 7 頁" in calls[0][3] and "這次是 5 頁" in calls[1][3] and len(doc["deck"]["pages"]) == 7 and d["code"]["status"] == "approved" and "剛好 8 張" in calls[-1][3] and any("簡報 8 張（含封面）" in m["body"] for m in d["messages"]), (order(), doc["count"], d["error"])
+    assert doc["count"] == {"pptx": 8} and [o[0] for o in order()][:4] == ["copy", "copy", "same", "layout"] and "plan 要剛好 7 頁" in calls[0][3] and "這次是 5 頁" in calls[1][3] and len(doc["deck"]["pages"]) == 7 and d["code"]["status"] == "approved" and "剛好 8 張" in calls[-1][3] and any("簡報 8 張（含封面）" in m["body"] for m in d["messages"]), (order(), doc["count"], d["error"])
     mode["copy"] = lambda k, p: P(8); calls.clear(); engine.feedback(U, i, "最後加一頁問答"); d = wait(i); assert len(d["code"]["doc"]["deck"]["pages"]) == 8 and "指定要做幾頁" not in calls[0][3] and not any("還有問題" in m["body"] for m in d["messages"]), (order(), d["error"])
     mode["copy"] = lambda k, p: P(5); d = make(new(("claude", "gpt")), {"copy": ["claude"]}, kinds=["pptx"], pages={"pptx": 8}); assert any("還有問題沒改好" in m["body"] and "現在是 6 張" in m["body"] for m in d["messages"]) and d["code"]["doc"]["files"], d["error"]
     mode["copy"] = lambda k, p: P(6, 1550 if "Word 要大約 10 頁，現在" in p else 200); d = make(new(("claude", "gpt")), {"copy": ["claude"]}, kinds=["docx"], pages={"docx": 10}); assert "大約 8000 字" in calls[0][3] and [o[0] for o in order()].count("copy") == 2 and d["code"]["status"] == "fixed" and not any("還有問題" in m["body"] for m in d["messages"]), (order(), [m["body"][:200] for m in d["messages"]][-3:])
