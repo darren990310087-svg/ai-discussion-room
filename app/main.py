@@ -471,9 +471,10 @@ def _add_quota(user, sid, ai, pct, tok):
 
 
 def _feedback(user, sid, b):
-    if not b.get("text", "").strip():
+    redo = b.get("redo") is True
+    if not redo and not b.get("text", "").strip():
         raise ValueError("請輸入修正意見")
-    engine.feedback(user, sid, b["text"], items=b.get("files"), folder=_folder(b))
+    engine.feedback(user, sid, b.get("text", ""), items=b.get("files"), folder=_folder(b), redo=redo)
 
 
 def _folder(b):

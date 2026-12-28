@@ -1211,6 +1211,7 @@ function docDoneCard(d) {
     <div class="row doc-files">${c.doc.files.map((f) => `<button class="btn primary" data-dopen="${esc(f)}">打開 ${esc(f)}</button>`).join("")}<button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button>${c.status === "stopped" ? `<button class="btn ghost" id="resumeBtn">繼續製作</button>` : ""}</div>
     <textarea data-keep="fb" id="fbText" rows="3" placeholder="還想改什麼？例如：${c.doc.kinds.includes("pptx") ? "第 3 頁文字太多、換成藍色系、加一張流程圖" : c.doc.kinds.includes("docx") ? "第二段寫詳細一點、標題改成綠色、加一張流程圖" : "加一欄小計、多一張總表"}…"></textarea>
     <p class="desc">你自己改過或正在開著的檔案不會被蓋掉，新版會另存一份。</p>
+    <label class="switch"><input type="checkbox" data-keep="fbRedo" id="fbRedo"><span></span>整份重做</label><p class="desc">不沿用這一份，從頭重寫、重新排版，會先檢查有沒有重複。用的額度跟第一次差不多，現在的檔案會留著。</p>
     <div class="attach-list hidden" id="cardFiles"></div>
     <div class="row end">${cardPlus()}<button class="btn primary" id="fbBtn">送出修正意見</button></div></div>`;
 }
@@ -1345,7 +1346,7 @@ function bindCards(d) {
   });
   on("redoBtn", async (e) => { e.target.disabled = true; try { await api(`/api/debate/${id}/redo-data`, {}); toast("正在重新整理資料…"); } catch (x) { toast(x.message, true); } S.sig = ""; S.tickAt = 0; tick(); });
   on("moreDataBtn", () => { $("fbText").value = "繼續查資料"; $("fbText").focus(); toast("已經幫你填好，按「送出修正意見」就會開始查"); });
-  on("fbBtn", () => sendCard("feedback", { text: $("fbText").value }));
+  on("fbBtn", () => sendCard("feedback", { text: $("fbText").value, redo: !!$("fbRedo")?.checked }));
   on("revertBtn", async () => { if (!confirm("把專案還原到 AI 寫程式之前的狀態？")) return; try { await api(`/api/debate/${id}/revert`, {}); toast("還原完成，結果寫在最後一則訊息"); } catch (e) { toast(e.message, true); } S.sig = ""; S.tickAt = 0; tick(); });
 }
 

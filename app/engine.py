@@ -4543,7 +4543,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
 
     def doc_talk(self, each=500):
         """做文件的人交接的話。"""
-        return "\n".join(f"- {self.label(m['agent'])}：{m['body'][:each]}" for m in self.data["messages"] if m["kind"] == "doc")[-4000:]
+        return "\n".join(f"- {self.label(m['agent'])}：{m['body'][:each]}" for m in self.data["messages"][self.data["code"]["doc"].get("since", 0):] if m["kind"] == "doc")[-4000:]
 
     def doc_job(self, job, ai, todo, tried, half):
         """做一次。tried：這次已經試過的圖；half：兩個人分，先做前半。"""
@@ -5808,12 +5808,14 @@ def extend(user, sid, extra, rounds=0, auto=None, text="", items=None, folder=""
 
 
 @_one_at_a_time
-def feedback(user, sid, text, fresh=True, items=None, folder=""):
-    """fresh=False：接著原本的用量算，不重新給一份額度（RSI 的「一輪最多用多少」才會準）。"""
+def feedback(user, sid, text, fresh=True, items=None, folder="", redo=False):
+    """fresh=False：接著原本的用量算，不重新給一份額度（RSI 的「一輪最多用多少」才會準）。redo：文件不沿用上一份，整份重做。"""
     s = _session(user, sid)
     c = s.data.get("code")
     if not c or s.data["stage"] != "code_done":
         raise ValueError("目前無法提出修正意見")
+    if redo and (not c.get("doc") or c["doc"].get("draw")):
+        raise ValueError("只有簡報、Word、Excel 可以整份重做")
     files = _load_more(user, s.data, items, folder)
     c["budget"] = min(c["budget"] + 60000, storage.HARD_MAX_CODE_BUDGET)  # 每次修正給一點額外額度
     c["review_rounds"] = max(1, min(c["review_rounds"], 2))
@@ -5826,8 +5828,21 @@ def feedback(user, sid, text, fresh=True, items=None, folder=""):
     for f in files:
         f["late"] = True   # 審查的人也要看得到
     text = f"{text.strip()[:10000]}\n\n{_put_more(s, files, folder)}".strip()
+    todo = f"使用者的修正意見（最優先）：\n{text}"
+    if redo:
+        todo, text = _redo_doc(s, text), f"【整份重做】{text}"
     s.add(agent="user", kind="feedback", body=text)
-    s.spawn(s.code_loop, f"使用者的修正意見（最優先）：\n{text}", fresh)
+    s.spawn(s.code_loop, todo, fresh)
+
+
+def _redo_doc(s, text):
+    """清掉做好的內容、排版和圖，從頭做；檔案留在資料夾，新的另存一份。回傳要交代給 AI 的話。"""
+    doc, msgs = s.data["code"]["doc"], s.data["messages"]
+    said = "\n".join(f"- {m['body'][:500]}" for m in msgs[s.data["code"].get("from", 0):] if m["kind"] in ("say", "feedback"))[-3000:]
+    old = "、".join(p["title"] for p in (doc["deck"] or {"pages": []})["pages"])
+    doc.update(deck=None, design=None, sheets=None, todo=[], fix={}, images={}, made={}, check=True, since=len(msgs))
+    return ("使用者要整份重做：從頭重新想，不要照抄上一份的順序、說法和構圖。" + (f"\n這次的要求（最優先）：\n{text}" if text else "")
+            + (f"\n使用者之前提過的要求，跟這次不衝突的仍然要做到：\n{said}" if said else "") + (f"\n上一份各頁的標題（只是讓你知道做過什麼，不是要你照著做）：{old}" if old else ""))
 
 
 def has_data(d):

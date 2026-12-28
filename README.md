@@ -1,10 +1,10 @@
 <p align="center"><img src="docs/icon.png" width="128" alt="AI協作討論室的圖示"></p>
 <h1 align="center">AI協作討論室</h1>
 <p align="center">讓 Claude、ChatGPT、Gemini、Grok、Mistral、GitHub Copilot 一起討論你的問題，<br>互相挑錯，談攏了再給你答案。</p>
-<p align="center"><img src="https://img.shields.io/badge/version-1.02-blue" alt="版本 1.02"> <img src="https://img.shields.io/badge/status-beta-orange" alt="狀態：Beta 測試版"></p>
-<p align="center"><a href="../../releases/tag/v1.02-beta"><b>下載 1.02 Beta 版</b></a>　Windows 10／11（64 位元）</p>
+<p align="center"><img src="https://img.shields.io/badge/version-1.02-blue" alt="版本 1.02"> <img src="https://img.shields.io/badge/status-beta%202-orange" alt="狀態：Beta 2 測試版"></p>
+<p align="center"><a href="../../releases/tag/v1.02-beta.2"><b>下載 1.02 Beta 2 版</b></a>　Windows 10／11（64 位元）</p>
 
-> **Beta 測試版**：功能大致完成，但還在測試，可能有錯誤，之後也可能會改。遇到問題請到 [Issues](../../issues) 回報。
+> **Beta 2 測試版**：功能大致完成，但還在測試，可能有錯誤，之後也可能會改。遇到問題請到 [Issues](../../issues) 回報。
 
 > **全 AI 編寫聲明**：這個專案的程式碼、畫面、圖示和說明文件，全部由 AI 編寫。作者負責提出需求、決定方向和試用。程式可能還有沒發現的錯誤，請自行評估後再使用。
 
@@ -55,7 +55,7 @@
 
 ## 開始使用
 
-1. 到[下載頁](../../releases/tag/v1.02-beta)下載「安裝程式」並打開。不想安裝就下載「免安裝版」，解壓縮後直接執行。
+1. 到[下載頁](../../releases/tag/v1.02-beta.2)下載「安裝程式」並打開。不想安裝就下載「免安裝版」，解壓縮後直接執行。
 2. 在 AI 的卡片上按「安裝並登入」，用你自己的帳號登入。討論至少要 2 個 AI。
 3. 輸入問題，按「開始」。
 

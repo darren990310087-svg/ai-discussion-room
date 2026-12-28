@@ -82,6 +82,13 @@ try:
     calls.clear(); engine.feedback(U, i, "第一頁改短"); wait(i); assert "same" not in [t for t, _ in order()], order()   # 之後的修正由審稿看
     i = new(); mode["same"] = J("", {"issues": [], "example": "有"}); d = make(i, kinds=["docx"])
     assert [t for t, _ in order()].count("copy") == 1 and "沒有找到" in notes(d) and "真實的例子" not in notes(d) and "長段落" in next(c for c in calls if c[0] == "same")[3], order()
+    # 整份重做：從頭寫、重新排版和檢查重複；不給看上一份的內容和交接，之前的要求還在；舊檔案留著，新的另存
+    i = new(); mode.update(same=J("", {"issues": []})); d = make(i, kinds=["pptx"]); folder, old = d["code"]["folder"], d["code"]["doc"]["files"]; engine.feedback(U, i, "標題用綠色"); wait(i); calls.clear()
+    was = open(os.path.join(folder, old[0]), "rb").read(); engine.feedback(U, i, "多講例子", redo=True); d = wait(i); p = calls[0][3]
+    assert order()[:3] == [("copy", "claude"), ("same", "mistral"), ("layout", "copilot")] and "已經做過一次" not in p and "目前的內容" not in p and "寫好" not in p.split("# 這次的任務")[0], (order(), p)
+    assert all(x in p for x in ("整份重做", "多講例子", "標題用綠色", "甲、乙")) and d["code"]["status"] == "approved" and d["messages"][d["code"]["doc"]["since"]]["body"] == "【整份重做】多講例子", p
+    assert d["code"]["doc"]["files"] != old and open(os.path.join(folder, old[0]), "rb").read() == was, d["code"]["doc"]["files"]
+    calls.clear(); engine.feedback(U, i, "", redo=True); d = wait(i); assert order()[0] == ("copy", "claude") and d["code"]["status"] == "approved" and len(d["code"]["doc"]["files"]) == 1, (order(), d["error"])   # 不寫意見也能重做
     def broke(n, p): raise providers.ProviderError("壞掉")
     i = new(); mode["same"] = broke; d = make(i, kinds=["pptx"]); assert d["code"]["status"] == "approved" and "先跳過" in notes(d), (d["error"], notes(d))
     def junk(n, p): return "看不懂" if "排版前先檢查" in p else J("寫好", four)
