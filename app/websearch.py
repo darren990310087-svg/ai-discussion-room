@@ -65,7 +65,7 @@ def available() -> bool:
 _ours = {"pid": 0, "busy": 0, "tick": 0, "hits": 0, "tabs": ""}   # App 叫起來的 ego；正在查幾次；上次看到的操作時間；使用者在 ego 裡操作了幾次；剛叫起來時使用者的分頁
 _ego_lock = threading.Lock()   # 正在關時又要查：等它關完再叫起來；正在叫起來時 App 要結束：等它起來再關
 _USED = 3   # 每 2 秒看一次，有 3 次正在操作 ego 就算用過。ego 被叫起來時會自己跳到最前面，切回 App 的那一兩下不算
-TABS = """const tabs = JSON.stringify((await listTaskSpaces()).filter((s) => !String(s.name).startsWith("AI協作討論室")).map((s) => [s.id, s.ownership, s.recentTabTitles]));
+TABS = """const tabs = JSON.stringify((await listTaskSpaces()).filter((s) => s.ownership === "user" || !String(s.name).startsWith("AI協作討論室")).map((s) => [s.id, s.ownership, s.recentTabTitles]));
 """
 CLOSE = TABS + """if (tabs === %s) { const t = await createTaskSpace("AI協作討論室 關閉"); try { await t.cdp("Browser.close"); } catch {} }"""   # 分頁變了：使用者或別的 AI 工具用過，不關
 
@@ -195,6 +195,8 @@ def search(queries, space="AI協作討論室查資料", per_query=2, chars=2500,
     out = (r.stdout or "") + (r.stderr or "")
     a = out.find(MARK)
     b = out.find(MARK, a + len(MARK)) if a >= 0 else -1
+    if a < 0 and "takeOverTaskSpace" in out:   # ego 規定：使用者停止或接手之後，不能自己再試
+        return {"ok": False, "error": "ego 查資料的分頁被停止或改由你操作了（例如按了停止、點了那個分頁）。AI 查資料時，請先不要動那個分頁", "results": []}
     if a < 0 or b < 0:
         return {"ok": False, "error": f"ego 沒有回傳結果：{out.strip()[-300:]}", "results": []}
     try:

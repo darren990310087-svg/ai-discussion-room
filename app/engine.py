@@ -187,7 +187,7 @@ DECK_STYLE = "\n【簡報的風格】App 有預設風格（深紫底、米白字
 DOC_WAIT = 900   # 寫文案、排版、做表格一次最多等幾秒（畫圖用 IMAGE_WAIT）
 DOC_ROWS, DOC_DATA = 15, 12_000   # 簡報和 Word 每一組最多查幾筆；查好的資料一次最多附幾個字
 DOC_WORDS = 8000   # 填了 Word 頁數時，一次最多寫幾個字：再多會被截斷，整份不能用
-DOC_PAGES, DOC_IMAGES = 12, 6   # 內容一次最多寫幾頁、圖一次最多畫幾張：再多會寫不完被截斷，分幾次做
+DOC_PAGES, DOC_IMAGES = 12, 3   # 內容一次最多寫幾頁、圖一次最多畫幾張：再多會寫不完，分幾次做。圖一次 6 張時，複雜的 5 分鐘畫不完（2026-12-31 實測兩次）
 
 _running = {}   # sid -> Session
 _busy, _folders, _busy_lock = {}, {}, threading.Lock()   # sid -> 正在處理它的執行緒；sid -> 正在寫程式的資料夾
@@ -4521,7 +4521,7 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         return jobs_for(self.data["code"]["doc"]["kinds"])
 
     def doc_who(self, job):
-        """負責的人（最多兩個，輪流做）。舊紀錄只存一個名字。"""
+        """負責的人（最多兩個，圖片同時畫，其他的輪流做）。舊紀錄只存一個名字。"""
         a = self.data["code"]["doc"]["roles"][job]
         return [x for x in ([a] if isinstance(a, str) else a) if x in self.ais()] or self.ais()[:1]   # 負責的人都退出了：由還在的人接手
 
@@ -4558,9 +4558,9 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         looks, n = (doc["design"] or {}).get("pages") or [], len(doc["deck"]["pages"])
         return [i for i in range(1, n + 1) if len(looks) != n or not looks[i - 1]]
 
-    def doc_undrawn(self, tried=()):
-        """還沒畫的圖在第幾頁。tried：這次已經試過的圖。"""
-        return [i for i, p in enumerate(self.data["code"]["doc"]["deck"]["pages"], 1) if p["image"] and p["image"] not in tried and not self.doc_png(p["image"])]
+    def doc_undrawn(self):
+        """還沒畫的圖在第幾頁。"""
+        return [i for i, p in enumerate(self.data["code"]["doc"]["deck"]["pages"], 1) if p["image"] and not self.doc_png(p["image"])]
 
     def doc_view(self, only=None, text=True):
         """內容給 AI 看的樣子：每頁帶頁碼。only：只給這幾頁；text=False：不帶講稿（排版不需要，省額度）。"""
@@ -4589,8 +4589,10 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         return job != "copy" and bool(self.data.get("drop_on_limit")) and self.doc_need(job) and not over & set(self.doc_who(job))
 
     def doc_do(self, job):
-        """做完一份工作：份量大的分幾次做，兩個人負責就輪流。回傳 False = 停止或到上限，還沒做完。"""
+        """做完一份工作：份量大的分幾次做，兩個人負責就輪流（圖片是同時畫）。回傳 False = 停止或到上限，還沒做完。"""
         todo, tried = self.data["code"]["doc"].setdefault("fix", {}).get(job) or "前面的人改過了，請把你的部分補齊，配合現在的內容。", set()
+        if job == "image":
+            return self.doc_images(todo)
         again = job == "copy" and self.data["code"]["doc"].get("todo") and todo != DOC_START   # 上次沒寫完，又有修正意見：補完之後，寫好的頁也要照意見改
         for turn in itertools.count():
             if self.stop_flag.is_set() or self.budget_hit(code=True) and not self.doc_spare(job):
@@ -4600,15 +4602,35 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
             try:
                 self.doc_job(job, ai, todo + ("\n（前面的部分已經做好，這次接著做剩下的，風格要一致。）" if turn and self.doc_need(job) else ""), tried, len(who) > 1 and not turn)
             except providers.ProviderError as x:   # 逾時或額度用完：換還在的人做，這次的不算試過
-                if not self.let_go(ai, x, IMAGE_WAIT * 2 if job == "image" else DOC_WAIT):
+                if not self.let_go(ai, x, DOC_WAIT):
                     raise
                 tried.clear()
                 tried.update(before)
                 continue
-            if not self.doc_need(job) or job == "image" and not self.doc_undrawn(tried):
+            if not self.doc_need(job):
                 if not again:
                     return True
                 again = False
+
+    def doc_images(self, todo):
+        """畫圖：兩個人負責就各畫一部分，同時畫；一個人一次最多畫 DOC_IMAGES 張新的。回傳值同 doc_do。"""
+        new, more = self.doc_undrawn(), ""
+        pages = {i: p["image"] for i, p in enumerate(self.data["code"]["doc"]["deck"]["pages"], 1) if p["image"]}
+        old = [] if new and self.data["code"]["doc"]["fix"].get("image", DOC_START) == DOC_START else [i for i in pages if i not in new]   # 已經有的圖：要改才給它看
+        named = {int(n) for n in re.findall(r"第\s*(\d+)\s*頁", todo)}
+        new, old = [list(dict.fromkeys(pages[i] for i in x)) for x in (new, [i for i in old if i in named] or old)]
+        while True:
+            if self.stop_flag.is_set() or self.budget_hit(code=True) and not self.doc_spare("image"):
+                return False
+            who = self.doc_who("image")
+            share = {ai: {*new[n::len(who)][:DOC_IMAGES], *old[n::len(who)]} for n, ai in enumerate(who)}
+            share = {ai: mine for ai, mine in share.items() if mine}
+            for ai, _ in self.ask_all({ai: ("", "", {"wait": IMAGE_WAIT, "mine": mine}) for ai, mine in share.items()}, f"{'、'.join(map(self.label, share))} 正在做圖片…",
+                                      lambda ai, *_, mine, **k: self.doc_job("image", ai, todo + more, set(), False, mine)):
+                new, old = [[x for x in xs if x not in share[ai]] for xs in (new, old)]   # 太慢而退出的人不會到這裡，它的圖留給還在的人畫
+            if not (new or old):
+                return True
+            more = "\n（前面的部分已經做好，這次接著做剩下的，風格要一致。）"
 
     def fetch(self, folder, want, seen, room):
         """AI 要看的專案檔案 → (接在提示後面的內容, 還能再看多少字)。seen：看過的，會一起更新。"""
@@ -4629,14 +4651,13 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
         """做文件的人交接的話。"""
         return "\n".join(f"- {self.label(m['agent'])}：{m['body'][:each]}" for m in self.data["messages"][self.data["code"]["doc"].get("since", 0):] if m["kind"] == "doc")[-4000:]
 
-    def doc_job(self, job, ai, todo, tried, half):
-        """做一次。tried：這次已經試過的圖；half：兩個人分，先做前半。"""
+    def doc_job(self, job, ai, todo, tried, half, mine=()):
+        """做一次。tried：空的 = 這份工作的第一次；half：兩個人分，先做前半；mine：這次由它負責的圖。"""
         c = self.data["code"]
         doc, name, redo = c["doc"], DOC_JOBS[job][0], not self.doc_need(job)
-        want = {i: p["image"] for i, p in enumerate((doc["deck"] or {}).get("pages") or [], 1) if p["image"]}
-        if job == "image" and not want:
-            return
-        self.set_phase(f"{self.label(ai)} 正在做{name}…", ai)
+        want = {i: p["image"] for i, p in enumerate((doc["deck"] or {}).get("pages") or [], 1) if p["image"] in mine}
+        if job != "image":   # 圖片可能有兩個人同時畫，由 ask_all 顯示
+            self.set_phase(f"{self.label(ai)} 正在做{name}…", ai)
         kinds = "和".join({"pptx": "簡報（PPT）", "docx": "Word 文件"}[k] for k in doc["kinds"] if k != "xlsx")
         # 排版和圖片只需要文案寫好的內容，不用再讀一次附加檔（最花額度的部分）
         sys = self.base_system(ai, "\n" + self.background(include_digest=job in ("copy", "sheet")) + providers.TASK_MARK + DOC_ASK[job] % {
@@ -4661,13 +4682,8 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
             new = self.doc_unlaid()
             part = "" if redo else f"第 {'、'.join(map(str, new))} 頁還沒排，一定要寫。已經排好的頁，沒有要改就不要寫。" if len(now) > len(new) else f"這次只排第 {'、'.join(map(str, now))} 頁，每一頁都要寫。"
         elif job == "image":
-            now = self.doc_undrawn(tried)
-            now = now[:min(DOC_IMAGES, -(-len(now) // 2) if half else DOC_IMAGES)]
-            old = [i for i in want if self.doc_png(want[i])] if not tried and (redo or job in doc["fix"]) else []   # 已經有的圖：要改才給它看
-            old = [i for i in old if i in named] or old
-            tried.update(want[i] for i in now)
-            want = {i: d for i, d in want.items() if i in now or i in old}
-            seen = set(want)
+            now = [i for i in self.doc_undrawn() if i in want]
+            redo, seen = not now, set(want)
         if doc["deck"]:
             prompt += f"\n\n# 目前的內容\n{self.doc_view(seen, text=job != 'layout' and not (job == 'copy' and now))}"
         if doc["design"] and job != "sheet":
@@ -4913,7 +4929,9 @@ issues 是給寫程式的 AI 看的：用精確術語，寫明檔案、位置、
                 os.replace(path + ".new", path)
                 with open(path[:-4] + ".svg", "w", encoding="utf-8") as f:
                     f.write(svg)
-                c["doc"]["images"][want[n]], flaws[n] = name, got
+                flaws[n] = got
+                with storage._lock:   # 另一個人可能同時在畫、在存檔
+                    c["doc"]["images"][want[n]] = name
             except ValueError as e:
                 if not isinstance(flaws.get(n), list):
                     flaws[n] = str(e)

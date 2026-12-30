@@ -1,5 +1,5 @@
 """做成簡報 / Word 的流程：分工順序、交接、審稿退回給對的人、額度與停止、不蓋掉使用者改過的檔案。AI 和瀏覽器都是假的。"""
-import json, os, re, shutil, sys, tempfile, time
+import json, os, re, shutil, sys, tempfile, threading, time
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, office, providers, storage
 
@@ -150,12 +150,26 @@ try:
     def big_layout(k, p):
         m = nums(p, "這次只排第") if "這次只排第" in p else range(1, N + 1); return J("排", {"pages": [FREE if n == 2 else "image_right" if n % 2 else "bullets" for n in m], "icons": []})
     def big_image(k, p): return "".join(f"<<<FILE 圖{n}.svg>>>\n<svg><text>字{n}</text></svg>\n<<<END>>>\n" for n in map(int, re.findall(r"- 第 (\d+) 頁：.*還沒畫", p)))
-    mode.update(copy=big_copy, layout=big_layout, image=big_image)
+    both = threading.Barrier(2, timeout=20)   # 兩個人沒有同時在畫，就會等到逾時出錯
+    def pair_image(k, p): k < 5 and both.wait(); return big_image(k, p)
+    mode.update(copy=big_copy, layout=big_layout, image=pair_image)
     i = new(("claude", "gpt", "gemini", "grok")); d = make(i, {"copy": ["claude", "gpt"], "layout": ["gemini", "claude"], "image": ["gpt", "gemini"]}); c = d["code"]; doc = c["doc"]
     assert c["status"] == "approved" and [p["title"] for p in doc["deck"]["pages"]] == [f"題{n}" for n in range(1, N + 1)] and not doc["todo"], (c["status"], d["error"], order())
-    assert order() == [("copy", "claude"), ("copy", "gpt"), ("copy", "claude"), ("same", "gemini"), ("layout", "gemini"), ("layout", "claude"), ("image", "gpt"), ("image", "gemini"), ("image", "gpt"), ("review", "grok")], order()
+    o = order(); assert o[:6] == [("copy", "claude"), ("copy", "gpt"), ("copy", "claude"), ("same", "gemini"), ("layout", "gemini"), ("layout", "claude")] and o[11:] == [("review", "grok")], o
+    drew = [(x[1], re.findall(r"- 第 (\d+) 頁：.*還沒畫", x[3])) for x in calls if x[0] == "image"]; assert sorted(a for a, _ in drew) == ["gemini"] * 2 + ["gpt"] * 3 and max(len(n) for _, n in drew) == 3 and sorted(int(n) for _, ns in drew for n in ns) == list(range(1, N + 1, 2)), drew
     assert [isinstance(x, list) for x in doc["design"]["pages"]].index(True) == 1 and doc["design"]["pages"][24] == "image_right" and len(doc["images"]) == 13
     assert len([n for n in office.zipfile.ZipFile(os.path.join(c["folder"], "大報告.pptx")).namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)]) == N + 1
+    # 兩個人同時畫，一個太慢退出：它的圖由另一個人畫完，不能少；重試時只補沒畫的，不把畫好的再送一次；改圖時兩個人各看一半
+    def slow_image(ai, system, prompt, cfg, **kw):
+        if ai == "gemini" and "你負責圖片" in system: raise providers.SlowError("太慢")
+        return fake(ai, system, prompt, cfg, **kw)
+    mode["image"] = big_image; providers.call = slow_image; team = {"copy": ["claude", "gpt"], "layout": ["claude"], "image": ["gpt", "gemini"]}
+    j = new(("claude", "gpt", "gemini", "grok")); d = make(j, team); x = d["code"]["doc"]; assert "gemini" in d["left"] and len(x["images"]) == 13 and not x["undrawn"], (d["left"], d["error"], x["images"])
+    providers.call = fake; s = engine._session(U, d["id"]); x = s.data["code"]["doc"]; s.data["left"] = {}; s.data["code"]["used"] = 0; calls.clear()
+    for n in (1, 3): x["images"].pop(f"圖說{n}")
+    x["fix"] = {"image": engine.DOC_START}; assert s.doc_images(engine.DOC_START) and len(calls) == 2 and len(x["images"]) == 13 and all("頁目前的圖" not in c[3] for c in calls), order()
+    calls.clear(); mode["image"] = "不用改"; x["fix"] = {"image": "顏色太花"}; assert s.doc_images("顏色太花"); assert sorted(c[3].count("頁目前的圖") for c in calls) == [6, 7], order()
+    calls.clear(); assert s.doc_images("第 7 頁的圖太花") and [c[3].count("頁目前的圖") for c in calls] == [1], order(); calls.clear()
     # 只改第 5 頁：不重寫別頁；插一頁、刪一頁：其他頁的內容和版型跟著走
     mode.update(copy=lambda k, p: J("改好", {"pages": [{"n": 5, "title": "新五", "points": ["改"]}]}), layout="不用改", image="不用改"); calls.clear()
     engine.feedback(U, i, "第 5 頁改短"); doc = wait(i)["code"]["doc"]; assert doc["deck"]["pages"][4]["title"] == "新五" and doc["deck"]["pages"][5]["title"] == "題6" and len(doc["deck"]["pages"]) == N

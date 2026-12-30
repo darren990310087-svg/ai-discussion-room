@@ -131,6 +131,9 @@ def run(quit=False, first=0):
     return log, w._ours["pid"]
 got = run(), run(quit=True), run(first=5, quit=True)
 check("ego: ours from the start, closed halfway, never started again", got == ((["tabs", 9, "tabs"], 9), (["tabs", 9, "close"], 0), ([0], 0)), got)
+# 使用者在 ego 裡停止查資料：說清楚原因，不要顯示給 AI 工具看的英文
+with mock.patch.object(w, "find_ego", lambda: "ego"), mock.patch.object(w.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout="", stderr="takeOverTaskSpace() cannot resume an ended task.")): w._ego_pid = lambda: 5; r = real_search(["a"])
+check("ego: stopped by the user is explained", not r["ok"] and "被停止" in r["error"] and "takeOver" not in r["error"], r)
 w._ego_pid, w._front, w._node = keep; w._ours.update(pid=0)
 
 shutil.rmtree(os.path.join(storage.APP_DIR, "users", hashlib.sha256(b"webtest").hexdigest()[:16]), ignore_errors=True)
