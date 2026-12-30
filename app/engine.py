@@ -179,7 +179,7 @@ DRAW_VOTE = """現在是投票：同一個題目有 %(n)s 張圖（%(names)s）�
 ```"""
 # 使用者隨口說「我覺得 B 比較好」不是證據：以前寫「優先照這個做」，跟懷疑原則互相矛盾，AI 會跟著改口
 SAID = "要做什麼、喜歡什麼，最優先照做；對事實或好壞的看法只是待查證的說法，不是新證據，照原本的標準判斷，不同意就直說理由"
-DRAW_NAMES, DRAW_VOTES = "甲乙丙丁戊己", 3   # 最多投幾輪：第一輪，平手後看過理由再投兩輪
+DRAW_NAMES, DRAW_VOTES = "甲乙丙丁戊己", 3   # 最多投幾輪：第一輪，平手後看過理由再投兩輪（只有兩個 AI 時只投一輪，見 draw_max）
 # 換掉簡報預設風格的項目：使用者自己說過才算數（真的發生過：使用者選「預設就好」，結論卻寫了淺底深字，整套就被換掉）
 STYLE_KEYS = ("bg", "text", "accent", "six", "corner", "strip", "cover")
 STYLE_BACK = re.compile(r"(請|幫我|我要|我想|想|就|都|照|使?用|維持|保持|選|改回|換回|恢復|回到|改成|套用|app|原本|原來|的|成)*預設", re.I)
@@ -1131,6 +1131,15 @@ def same_answer(a, b):
     num = lambda s: re.findall(r"\d+(?:\.\d+)?", s)
     a, b = sorted((a, b), key=len)
     return bool(a) and (a == b or bool(num(a)) and num(a) == num(b) and a in b and not FLIP.search(b.replace(a, " ", 1)))
+
+
+def disputed(msgs):
+    """有人不同意，或答案裡還有沒結論的 → 要重新判斷。"""
+    return any(m["stance"] == "disagree" for m in msgs) or bool(UNSOLVED.search(msgs[-1]["proposal"]))
+
+
+def first_answers(msgs):
+    return "\n\n".join(f"## 第 {i} 份\n{m['proposal'][:8000]}" for i, m in enumerate((m for m in msgs if m["stance"] == "open"), 1))
 
 
 def judged(redo):
@@ -2574,28 +2583,36 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             self.add(agent="system", kind="note", body=f"🔎 {self.name(on[0])} 核對過最終答案：改正 {done} 處，補回漏掉的 {len(add)} 項。")
         return text
 
+    def double_check(self, msgs):
+        """有爭議的重新判斷、大家都同意的抽查，同時做 → (要照著改的項目, 答案裡的關鍵項目各靠什麼成立)。"""
+        if len(self.ais()) > 1 and UNSOLVED.search(msgs[-1]["proposal"]):
+            try:
+                self.fill_gaps(msgs)   # 先查好，兩邊都看得到
+            except providers.Cancelled:
+                raise
+            except providers.ProviderError:   # 沒查成：照原本有的資料判斷
+                pass
+        ai = max(self.ais(), key=lambda a: providers.ai_iq(a, self.cfg), default="")
+        if ai:
+            self.set_phase(f"{self.label(ai)} 正在重新判斷有爭議的項目，同時抽查大家都同意的…" if disputed(msgs) else f"{self.label(ai)} 正在抽查關鍵答案…", ai)
+        with ThreadPoolExecutor(1) as ex:
+            job = ex.submit(self.solve_again, msgs)
+            basis, more = self.audit(msgs, job.result)
+            return job.result() + more, basis
+
     def solve_again(self, msgs):
         """有爭議或沒有結論的項目：在場最強的 AI 從頭判斷，跟目前的答案不一樣就再獨立判斷一次，兩次以上一樣才算數
         → [{item, answer, how, mark}]，mark 是 確認、改正、未確認。每一種題目都適用。
         只問同不同意沒有用：弱的會照抄別人的；只重算一次也不行：真的測過（2026-12-28），改對 1 題、改錯 3 題。"""
         on = sorted(self.ais(), key=lambda a: providers.ai_iq(a, self.cfg), reverse=True)
-        if len(on) < 2 or self.stop_flag.is_set() or not (any(m["stance"] == "disagree" for m in msgs) or UNSOLVED.search(msgs[-1]["proposal"])):
+        if len(on) < 2 or self.stop_flag.is_set() or not disputed(msgs):
             return []
-        first = "\n\n".join(f"## 第 {i} 份\n{m['proposal'][:8000]}" for i, m in enumerate((m for m in msgs if m["stance"] == "open"), 1))
-        try:
-            if UNSOLVED.search(msgs[-1]["proposal"]):
-                self.fill_gaps(msgs)
-        except providers.Cancelled:
-            raise
-        except providers.ProviderError:   # 沒查成：照原本有的資料判斷
-            pass
         given = self.context(include_digest=False)
         try:
-            self.set_phase(f"{self.label(on[0])} 正在重新判斷有爭議的項目…", on[0])
             redo = self.judge(on[0], given + f"""
 
 # 大家一開始各自的答案（不知道是誰寫的，可能全部都錯）
-{first}
+{first_answers(msgs)}
 
 # 目前的答案
 {msgs[-1]['proposal'][:8000]}
@@ -2652,7 +2669,6 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
             x["mark"] = "確認" if same_answer(x["answer"], x.get("now")) else ""
         left = [x for x in redo if not x["mark"]]
         if left and not self.stop_flag.is_set():
-            self.set_phase(f"{self.label(ai)} 正在獨立再判斷一次不一樣的項目…", ai)
             again = self.judge(ai, given + "\n\n# 這次只要回答這幾項\n" + "\n".join(f"{n}. {x['item']}" for n, x in enumerate(left, 1)) + f"""
 
 每一項都自己從頭來：{JUDGE_HOW}
@@ -2692,7 +2708,8 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 
     def audit(self, msgs, redo):
         """大家都同意也可能一起錯 → (答案裡的關鍵項目各靠什麼成立, 抽查後跟原本不同的)。
-        AI 只負責列項目、對編號；有幾個來源由 App 數。抽查的人看不到大家的答案；事實沒有 App 核對過的來源，不能拿來改答案。"""
+        AI 只負責列項目、對編號；有幾個來源由 App 數。抽查的人看不到大家的答案；事實沒有 App 核對過的來源，不能拿來改答案。
+        redo：等重新判斷做完、拿結果的函式。兩邊查到同一項時，以重新判斷的為準。"""
         on = sorted(self.ais(), key=lambda a: providers.ai_iq(a, self.cfg), reverse=True)
         if len(on) < 2 or self.stop_flag.is_set() or self.data.get("draw") or not self.data.get("ask", True):   # 畫圖沒有對錯；RSI 有自己的測試把關
             return [], []
@@ -2700,12 +2717,11 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
         given, items, rows = self.context(include_digest=False), [], []
         try:
             ai, model = self.cheap_ai()
-            self.set_phase("列出答案裡的關鍵項目…", ai)
             for x in self.judge(ai, given + f"""
 
 # 目前的答案（可能是錯的）
 {msgs[-1]['proposal'][:8000]}
-""" + ("\n# 剛才重新判斷過的（以這裡為準，check 一律寫 false）\n" + judged(redo) + "\n" if redo else "") + """
+""" + (f"\n# 大家一開始各自的答案\n{first_answers(msgs)}\n" if disputed(msgs) else "") + """
 # App 已經對過原文的依據
 """ + ("\n".join(f"{n}. {c['text']}（{c['source']}）" for n, c in enumerate(proof, 1)) or "（沒有）") + """
 
@@ -2714,17 +2730,16 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
 - now：目前的答案，只寫結論本身，40 字內。
 - kind：查得到的寫「事實」，從題目算出來或推出來的寫「推理」。
 - by：上面哪幾個依據直接說了這個答案，寫編號；只是有關係的不算，沒有就給空的。
-- check：錯了影響最大、別人也能重新做一次的寫 true，最多 3 項；要看檔案才知道的寫 false。
+- check：錯了影響最大、別人也能重新做一次的寫 true，最多 3 項；要看檔案才知道的寫 false。""" + ("各份答案不一樣，或寫著未確認、無解的也寫 false，那些另外有人在重新判斷。" if disputed(msgs) else "") + """
 ```json
 {"items": [{"item": "", "now": "", "kind": "事實", "by": [1], "check": true}]}
 ```""", "items", system="你負責列出答案裡的關鍵項目，不用判斷對錯。使用繁體中文。", model_override=model, effort="low")[:8]:
                 if x.get("item") and x.get("now"):
                     by = [proof[int(n) - 1] for n in dict.fromkeys(re.findall(r"\d+", x.get("by") or "")) if 1 <= int(n) <= len(proof)]
                     items.append({"item": x["item"][:200], "now": x["now"][:200], "fact": x.get("kind") != "推理", "from": gate.origins([c for c in by if gate.backs(c, x["now"])]),
-                                  "check": x.get("check", "").lower() == "true"})
+                                  "check": x.get("check", "").lower() == "true", "by": by})
             pick = [x for x in items if x["check"]][:3]
             if pick and not self.stop_flag.is_set():
-                self.set_phase(f"{self.label(on[0])} 正在抽查關鍵答案…", on[0])
                 got = {x.get("n"): x for x in self.judge(on[0], given + "\n\n# 請回答這幾項\n" + "\n".join(f"{n}. {x['item']}" for n, x in enumerate(pick, 1)) + f"""
 
 每一項都自己從頭來：{JUDGE_HOW}
@@ -2739,6 +2754,13 @@ source 和 quote：事實要附，source 寫網址，quote 從那個網頁照抄
             raise
         except providers.ProviderError:   # 抽查到一半失敗：還是可以說明靠什麼成立，但沒做完的不能算
             rows = []
+        if items and (done := redo()):
+            same = self.overlap(items, done)
+            if same is None:   # 對不出來哪些重複：答案可能互相矛盾，抽查的就不用
+                return [], []
+            rows = [x for x in rows if not any(x["of"] is of for of, _ in same)]
+            for of, x in same:
+                of.update(now=x["answer"][:200], **{"from": gate.origins([c for c in of["by"] if gate.backs(c, x["answer"])])})
         for x in rows:
             of, src = x["of"], []
             if x["mark"] == "改正" and of["fact"]:
@@ -2752,8 +2774,28 @@ source 和 quote：事實要附，source 寫網址，quote 從那個網頁照抄
         if rows:
             self.add(agent="system", kind="note", body=f"🔍 {self.name(on[0])} 在看不到大家答案的情況下，抽查了 {len(rows)} 項關鍵答案：\n" + judged(rows))
         for x in items:
-            del x["check"]
+            del x["check"], x["by"]
         return items, [x for x in rows if x["mark"] != "確認"]
+
+    def overlap(self, items, redo):
+        """抽查的清單裡，哪幾項跟重新判斷的問同一件事 → [(清單那一項, 重新判斷那一項)]；沒問成是 None。"""
+        if self.stop_flag.is_set():
+            return None
+        ai, model = self.cheap_ai()
+        try:
+            got = self.judge(ai, "# 清單\n" + "\n".join(f"{n}. {x['item']}：{x['now']}" for n, x in enumerate(items, 1)) +
+                             "\n\n# 重新判斷過的\n" + "\n".join(f"{n}. {x['item']}：{x['answer']}" for n, x in enumerate(redo, 1)) + """
+
+清單裡哪幾項跟重新判斷過的在問同一件事？答案不同也算；只是主題有關，或問的是不同的數字、對象，就不算。都沒有就給空的。n 是清單的編號，m 是重新判斷過的編號。
+```json
+{"pair": [{"n": 1, "m": 1}]}
+```""", "pair", system="你負責找出兩份清單裡問同一件事的項目，不用判斷誰對。使用繁體中文。", model_override=model, effort="low")
+        except providers.Cancelled:
+            raise
+        except providers.ProviderError:
+            return None
+        at = lambda x, k, xs: xs[int(x[k]) - 1] if str(x.get(k)).isdigit() and 1 <= int(x[k]) <= len(xs) else None
+        return [(a, b) for x in got if (a := at(x, "n", items)) and (b := at(x, "m", redo))]
 
     def finalize(self, status):
         self.closing = True   # 從這裡開始的補充來不及處理：say() 會直接告訴使用者
@@ -2769,10 +2811,9 @@ source 和 quote：事實要附，source 寫網址，quote 從那個網頁照抄
         final["checked"], final["unsure"] = len(sure), unsure
         if self.cfg["final_synthesis"] and msgs and not getattr(self, "deleted", False):   # 已經刪掉的不用再花額度整理
             try:
-                redo = [] if status == "stopped" or final["reason"] else self.solve_again(msgs)
+                redo = []
                 if status != "stopped" and not final["reason"]:
-                    final["basis"], more = self.audit(msgs, redo)
-                    redo += more
+                    redo, final["basis"] = self.double_check(msgs)
                 new = "\n\n# 重新判斷過的項目（這幾項以這裡為準，上面不一樣的都不要用）\n" + judged(redo) if redo else ""
                 self.set_phase("整理最終答案…", self.cheap_ai()[0])
                 left = self.data.get("left") or {}
@@ -5284,7 +5325,7 @@ who 寫該由誰改：""" + "、".join(DOC_JOBS[j][0] for j in self.doc_jobs()) 
                 d["win"] = 0
             if not d["votes"] and not d["run"]:
                 d["run"] = list(range(len(d["pics"])))
-            while d["win"] is None and len(d["votes"]) < DRAW_VOTES:
+            while d["win"] is None and len(d["votes"]) < self.draw_max():
                 if not self.draw_vote():
                     return
             self.draw_files()
@@ -5349,6 +5390,10 @@ who 寫該由誰改：""" + "、".join(DOC_JOBS[j][0] for j in self.doc_jobs()) 
         for x in (name, name[:-4] + ".svg"):
             os.remove(os.path.join(self.data["code"]["folder"], x))
 
+    def draw_max(self):
+        """最多投幾輪。只有兩個 AI 時沒有中立的人，再投也只是互相說服：平手就直接交給使用者。"""
+        return DRAW_VOTES if len(self.ais()) > 2 else 1
+
     def draw_vote(self):
         """投一輪票。False = 停止或到上限，還沒投完。"""
         d = self.data["code"]["doc"]["draw"]
@@ -5385,7 +5430,7 @@ who 寫該由誰改：""" + "、".join(DOC_JOBS[j][0] for j in self.doc_jobs()) 
             d["win"] = d["run"][0]
             self.add(agent="system", kind="note", body=f"🏆 {said}。{who(d['win'])} 畫的當選")
         else:
-            self.add(agent="system", kind="note", body=f"{said}。{'、'.join(map(who, d['run']))} 平手，" + ("看過彼此的理由，只比這幾張再投一次。" if n < DRAW_VOTES else "交給你選。"))
+            self.add(agent="system", kind="note", body=f"{said}。{'、'.join(map(who, d['run']))} 平手，" + ("看過彼此的理由，只比這幾張再投一次。" if n < self.draw_max() else "交給你選。"))
         self.save()
         return True
 

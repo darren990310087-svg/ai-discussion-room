@@ -155,7 +155,7 @@ assert torn([one("Katana", WHY)], [{"n": "1", "answer": "Katana", "how": WHY}], 
 print("PASS reason must back the answer")
 
 # 4f 大家都同意也可能一起錯：看不到答案的人抽查，兩次一樣才改；事實沒有 App 核對過的來源不能改；靠什麼成立由 App 數
-import websearch
+import threading, websearch
 U1, U2, U3 = "https://www.a.com/p", "https://b.org/q", "https://a.com/z"; PAGE = {U1: "玉山高度是 3952 公尺喔", U2: "根據測量，玉山高 3952 公尺", U3: "另一頁寫玉山 3952 公尺高", "https://c.tw": "新版說明：總長度是 88 公里整"}
 websearch.open_pages = lambda us: {u: (PAGE[u], "") for u in us if u in PAGE}
 def blind(items, first=(), again=(), text="【答案】整理好的"):
@@ -199,6 +199,29 @@ for now, new in (("77 公里", "99 公里"), ("雪梨", "坎培拉")):
 f, seen, note = blind([it("甲", "5", "推理")], [got(1, "-5")], [got(1, "-5")]); assert f["basis"][0]["redo"] == "改正" and f["basis"][0]["now"] == "-5"   # 正負號算錯要抓到
 f, seen, note = blind([it("甲", "5", "推理")], [got(1, "9")], [got(1, "9")], text="【答案】1995 年的題目，共 5 隻"); assert "- 甲：9" in f["text"], f["text"]   # 1995 裡的 9 不算寫對了
 assert gate.origins([{"source": U1, "quote": "同一句轉載的話"}, {"source": U2, "quote": "同一句 轉載的話"}, {"source": "a.py:3", "quote": "x"}, {"source": "a.py:9", "quote": "y"}, {"source": "使用者", "quote": "z"}]) == ["a.com", "a.py", "你提供的內容"]
+# 4g 重新判斷和抽查同時做：真的同時在跑；補查的資料兩邊都看得到；查到同一項以重新判斷的為準；對不出來時抽查的不能用
+def both(pair, last="甲＝5，乙＝無法確認"):
+    s = e.Session.__new__(e.Session); s.data, s.stop_flag, s.cfg = {"messages": []}, threading.Event(), storage.load_config(); meet, order, notes, asked = threading.Barrier(2), [], [], {}
+    s.ais = lambda: ["claude", "gpt"]; s.label = s.name = lambda a: a; s.set_phase = lambda *a: None; s.cheap_ai = lambda: ("claude", "haiku"); s.context = lambda **k: "資料"; s.add = lambda **k: notes.append(k["body"])
+    s.fill_gaps = lambda m: order.append("fill"); s.gate = lambda *a: ([], "")
+    def judge(ai, prompt, key, **k):
+        if key == "clash": return []
+        if key == "pair":
+            order.append("pair")
+            if isinstance(pair, Exception): raise pair
+            return pair
+        if key == "items":
+            asked["list"] = prompt; return [{"item": "甲多少", "now": "5", "kind": "推理", "by": "", "check": "True"}, {"item": "丙多少", "now": "1", "kind": "推理", "by": "", "check": "True"}]
+        if "請回答這幾項" in prompt or "目前的答案" in prompt: order.append("ask"); meet.wait(5)   # 沒有同時跑，這裡會等到逾時
+        if "甲多少" in prompt and "丙多少" in prompt: return [{"n": "1", "answer": "8", "how": ""}, {"n": "2", "answer": "2", "how": ""}]
+        return [{"item": "甲是多少", "now": "5", "answer": "6", "how": "", "n": "1"}]
+    s.judge = judge; msgs = [{"stance": "open", "proposal": "初稿甲"}, {"stance": "agree", "proposal": last}]; redo, basis = s.double_check(msgs); return redo, basis, order, notes, asked["list"]
+redo, basis, order, notes, ask = both([{"n": "1", "m": "1"}, {"n": "9", "m": "1"}, {"n": "x"}])
+assert order == ["fill", "ask", "ask", "pair"] and "初稿甲" in ask and "另外有人在重新判斷" in ask, order
+assert [(x["item"], x["mark"], x["answer"]) for x in redo] == [("甲是多少", "改正", "6"), ("丙多少", "改正", "2")] and [(x["now"], x.get("redo")) for x in basis] == [("6", None), ("2", "改正")] and all(set(x) <= {"item", "now", "fact", "from", "redo"} for x in basis), (redo, basis)
+assert len(notes) == 2 and not any("：8" in x for x in notes)   # 同一項不能同時說是 6 又是 8
+redo, basis, order, notes, ask = both(p.ProviderError("壞了")); assert [x["answer"] for x in redo] == ["6"] and basis == [] and len(notes) == 1
+print("PASS checks run side by side")
 # 用系統管理員身分執行時，Edge 會換身分重開、拿不到結果：App 自己的網頁叫它不要換，外面的網頁不可以
 for n, want in (("office", 1), ("syntaxcheck", 1), ("sitecheck", 1), ("websearch", 0)): src = open(os.path.join(os.path.dirname(e.__file__), n + ".py"), encoding="utf-8").read(); assert src.count('"--headless=new"') == 1 and src.count('"--do-not-de-elevate"') == want, n
 keep = p.cli_state; p.cli_state = lambda *a, **k: {}; assert isinstance(main.public_config(storage.load_config(), wait=False)["admin"], bool); p.cli_state = keep

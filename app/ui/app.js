@@ -1186,18 +1186,19 @@ function docStartCard(d) {
     <div class="row end"><button class="btn primary big" id="docStartBtn">開始製作</button></div></div>`;
 }
 function drawStartCard(d) {
-  return `<div class="card surface"><h3>要照這個結論畫成圖嗎？</h3><p class="desc">每個 AI 各畫一張，不看是誰畫的投票選最好的，一直平手就給你選。畫的是插畫，不是照片。額度用主畫面設定的「寫程式、文件上限」。</p>
+  return `<div class="card surface"><h3>要照這個結論畫成圖嗎？</h3><p class="desc">每個 AI 各畫一張，不看是誰畫的投票選最好的，平手就給你選。畫的是插畫，不是照片。額度用主畫面設定的「寫程式、文件上限」。</p>
     <div class="row end"><button class="btn primary big" id="drawStartBtn">開始畫圖</button></div></div>`;
 }
 // 畫好的圖：當選的排前面；平手時由使用者選
 function drawDoneCard(d) {
   const c = d.code, w = c.doc.draw, votes = w.votes.at(-1) || [], two = w.pics.length > 1;
-  const t = { drawn: "畫好了", tie: "投票一直平手，請你選一張", limit: "額度到上限，先停在這裡", stopped: "已停止", error: "發生錯誤" }[c.status] || "完成";
+  const t = { drawn: "畫好了", tie: "投票平手，請你選一張", limit: "額度到上限，先停在這裡", stopped: "已停止", error: "發生錯誤" }[c.status] || "完成";
   const pics = w.pics.map((p, i) => ({ ...p, i })).sort((a, b) => (b.i === w.win) - (a.i === w.win) || w.run.includes(b.i) - w.run.includes(a.i)).map((p) => {
     const who = (AIS[p.ai] || LEGACY[p.ai] || { name: p.ai }).name, n = votes.filter((v) => v.pick === p.i).length;
     return `<figure><img data-pic="${esc(p.name)}" alt="${esc(who)} 畫的圖"><figcaption><b>${esc(who)} 畫的</b>${two && votes.length ? `<span class="tag">${w.run.includes(p.i) || n ? `${n} 票` : "落選"}</span>` : ""}${two && p.i === w.win ? `<span class="tag ok">當選</span>` : ""}${two && p.i !== w.win ? `<button class="btn ${c.status === "tie" && w.run.includes(p.i) ? "primary" : "ghost"} tiny" data-pickpic="${p.i}">${w.win === null ? "選這張" : "改選這張"}</button>` : ""}<button class="btn ghost tiny" data-dopen="${esc(p.name)}">打開</button></figcaption></figure>`; }).join("");
   return `<div class="card surface end-card"><h3>${t}</h3><p class="desc">用了 ${fmt(c.used)} tokens。資料夾裡還有可以放大不會糊的 SVG 檔。</p>
     ${pics ? `<div class="pics">${pics}</div>` : ""}
+    ${c.status === "tie" ? votes.map((v) => `<p class="desc"><b>${esc(AIS[v.ai]?.name || v.ai)}</b> 選 ${esc(AIS[w.pics[v.pick].ai]?.name || w.pics[v.pick].ai)} 畫的：${esc(v.why)}</p>`).join("") : ""}
     <div class="row doc-files"><button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button>${c.status === "stopped" ? `<button class="btn ghost" id="resumeBtn">繼續製作</button>` : ""}</div>
     <textarea data-keep="fb" id="fbText" rows="3" placeholder="還想改什麼？例如：天空改成黃昏、主角放大一點、拿掉文字…"></textarea>
     <p class="desc">${two && w.win === null ? "還沒選就送出的話，平手的都會改，再投一次票。" : "只會改選中的那張，"}${two && w.win === null ? "" : "改之前的圖會留在資料夾裡。"}</p>

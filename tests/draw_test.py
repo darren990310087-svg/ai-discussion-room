@@ -57,15 +57,17 @@ print("PASS vote, blind, feedback, pick")
 i = go(["claude", "gpt"], claude=["乙"], gpt=["甲"]); BAD.update(claude=lambda *a: "不會畫", gpt=lambda *a: "不會畫"); d = wait(i); assert d["code"]["status"] == "error" and "還沒有畫出" in d["error"], d["error"]
 calls.clear(); BAD.clear(); e.retry(U, i); d = wait(i); assert sorted(x[1] for x in of("draw")) == ["claude", "gpt"] and len(D(d)["pics"]) == 2 and not d["error"], (d["error"], len(calls)); print("PASS retry after every drawing failed")
 
-# 兩個 AI 平手 → 看過理由再投 → 有人改投就分出勝負
+# 兩個 AI 平手 → 沒有中立的人，只投一次就交給使用者，不會互相說服
 i = go(["claude", "gpt"], claude=["甲", "乙"], gpt=["乙"]); d = wait(i)
-assert D(d)["win"] == 1 and len(D(d)["votes"]) == 2 and "上一輪平手" not in of("vote")[0][3] and "claude覺得構圖好" in of("vote")[-1][3], D(d)
+assert D(d)["win"] is None and len(D(d)["votes"]) == 1 and len(of("vote")) == 2 and d["code"]["status"] == "tie" and "再投一次" not in str(d["messages"]) and [v["why"] for v in D(d)["votes"][0]], D(d)
 # 三個人各得一票 → 三張再比；兩張並列 → 只比那兩張，輸的不再出現；投自己的不算
-i = go(["claude", "gpt", "gemini"], claude=["乙", "乙"], gpt=["丙", "丙"], gemini=["甲", "乙"]); d = wait(i); assert D(d)["win"] == 1 and len(D(d)["votes"]) == 2 and "平手" in str(d["messages"])
+i = go(["claude", "gpt", "gemini"], claude=["乙", "乙"], gpt=["丙", "丙"], gemini=["甲", "乙"]); d = wait(i); assert D(d)["win"] == 1 and len(D(d)["votes"]) == 2 and "平手" in str(d["messages"]) and "上一輪平手" not in of("vote")[0][3] and "claude覺得構圖好" in of("vote")[-1][3]
 i = go(["claude", "gpt", "gemini", "copilot"], claude=["乙", "乙"], gpt=["甲", "乙"], gemini=["甲", "乙"], copilot=["乙"]); d = wait(i); assert D(d)["win"] == 1 and [v["ai"] for v in D(d)["votes"][1]] == ["gemini", "copilot"] and len(D(d)["votes"]) == 2 and all("## 丙" not in x[3] and "## 丁" not in x[3] for x in of("vote")[4:]), D(d)
 i = go(["claude", "gpt", "gemini"], claude=["甲"], gpt=["丙"], gemini=["丙"]); d = wait(i); assert D(d)["win"] == 2 and "這票不算" in str(d["messages"])
-# 一直平手 → 最多三輪就交給使用者；還沒選就給修正意見：兩張都改、重新投票
-i = go(["claude", "gpt"], claude=["甲"], gpt=["乙"]); d = wait(i); assert D(d)["win"] is None and len(D(d)["votes"]) == 3 and d["code"]["status"] == "tie" and "交給你選" in str(d["messages"]) and d["phase"].startswith("投票平手")
+# 三個 AI 一直平手 → 最多三輪就交給使用者
+i = go(["claude", "gpt", "gemini"], claude=["乙"], gpt=["丙"], gemini=["甲"]); d = wait(i); assert D(d)["win"] is None and len(D(d)["votes"]) == 3 and d["code"]["status"] == "tie", D(d)
+# 還沒選就給修正意見：兩張都改、重新投票
+i = go(["claude", "gpt"], claude=["甲"], gpt=["乙"]); d = wait(i); assert D(d)["win"] is None and len(D(d)["votes"]) == 1 and d["code"]["status"] == "tie" and "交給你選" in str(d["messages"]) and d["phase"].startswith("投票平手")
 calls.clear(); VOTE.update(claude=["乙"]); e.feedback(U, i, "亮一點"); d = wait(i); assert len(of("draw")) == 2 and D(d)["win"] == 1 and len(D(d)["pics"]) == 2 and d["code"]["status"] == "drawn"
 # 沒有選的票不算
 i = go(["claude", "gpt"], claude=["一樣好"], gpt=["乙"]); d = wait(i); assert D(d)["win"] == 1 and "這票不算" in str(d["messages"])
