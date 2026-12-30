@@ -68,6 +68,26 @@ s = engine.Session.from_data(user, d, storage.load_config())
 s.data["stage"] = "coding"
 check("ego: coding context has no web data", "網頁內容" not in s.context())
 
+# 整理結論前還缺會影響結論的官方資料：App 自己補查，不受已經用完的次數限制；查過的不重查；沒開網路、停止時不查
+s.data["stage"] = "debate"; n0 = len(searched); gap = [{"q": "LOQ 15AHP11 Specifications"}, {"q": "台北天氣"}]
+s.judge = lambda ai, prompt, key, **k: gap if key == "search" and "色域未確認" in prompt and "- 台北天氣" in prompt else []
+s.data["web_used"] = websearch.MAX_QUERIES_PER_SESSION; s.fill_gaps([{"proposal": "選 LOQ，色域未確認"}])
+check("gap: official source looked up once", searched[n0:] == [["LOQ 15AHP11 Specifications"]] and "補查" in s.data["messages"][-1]["body"] and "LOQ 15AHP11 Specifications" in s.web_context(), searched[n0:])
+s.data["web"] = False; s.fill_gaps([{"proposal": "色域未確認"}]); s.data["web"] = True; check("gap: web off means no search", len(searched) == n0 + 1)
+
+# 網頁太長：選單、別人也看了不能把型號、規格擠掉；同一頁查到兩次合在一起
+other = "\n".join(f"ASUS 筆電 X{i} (i7/16G/RTX5060)\n${i + 30},999" for i in range(100))
+page = f"首頁\n購物車\n{other}\nMSI Cyborg 15 C13WFO 筆電\n網路售價\n$42,900\n{other}\n商品規格\n螢幕 15.6 吋 100%sRGB\n電池 60Whr\n{other}"
+got = websearch.pick(page, "MSI Cyborg 15 C13WFO 筆電 螢幕 電池", 600)
+check("pick: own price and specs survive", len(got) <= 600 and all(x in got for x in ("C13WFO", "$42,900", "100%sRGB", "60Whr", "…")) and got.index("$42,900") < got.index("100%sRGB"), got)
+check("pick: short page untouched, nothing related keeps the start", websearch.pick("a\nb", "x", 9) == "a\nb" and websearch.pick("開頭\n" + "字" * 900, "無關", 50).startswith("開頭"))
+hit = lambda t: {"hits": [{"title": "Cyborg", "url": "https://p.tw/1", "snippet": "", "text": t}]}
+s.data["messages"].append({"kind": "web", "results": [{"q": "Cyborg 螢幕", **hit("螢幕 100%sRGB")}, {"q": "Cyborg 電池", **hit("電池 60Whr")}]})
+ctx = s.web_context(); check("same page found twice is merged", ctx.count("https://p.tw/1") == 1 and "100%sRGB" in ctx and "60Whr" in ctx)
+j = lambda q: s.gate("claude", "```json\n" + json.dumps({"claims": [{"text": "規格", "source": "https://p.tw/1", "quote": q}]}, ensure_ascii=False) + "\n```", ())[0][0]
+check("gate reads both parts of the same page", all(j(q)["ok"] and not j(q)["why"] for q in ("螢幕 100%sRGB", "電池 60Whr")), j("螢幕 100%sRGB"))
+del s.judge
+
 # 次數上限
 s.data["stage"] = "debate"; s.data["web_used"] = websearch.MAX_QUERIES_PER_SESSION
 n0 = len(searched); s.maybe_search([("claude", {"search": ["新的關鍵字"]})])

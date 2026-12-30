@@ -52,6 +52,12 @@ try:
         try: engine.doc_file(U, i, bad); assert 0, bad
         except ValueError: pass
 
+    # 審稿 0 輪：照樣做好檔案，沒有人審；之後的修正意見、續加也不審；沒填還是 1 輪，寫程式不能是 0
+    j = new(); d = make(j, rounds=0); assert [o[0] for o in order()] == ["copy", "layout", "image"] and d["code"]["status"] == "unread" and d["code"]["doc"]["files"] and any("這次不審稿" in m["body"] for m in d["messages"]), (order(), d["code"]["status"])
+    calls.clear(); engine.feedback(U, j, "第一頁改短"); d = wait(j); assert calls and "review" not in [o[0] for o in order()] and d["code"]["status"] == "unread", order()
+    calls.clear(); engine.extend(U, j, {}, 1); d = wait(j); assert d["code"]["review_rounds"] == 1 and "review" in [o[0] for o in order()] and d["code"]["status"] == "approved", (order(), d["code"]["status"])
+    engine.extend(U, j, {}, 0); assert wait(j)["code"]["review_rounds"] == 0; calls.clear()
+
     # 修正意見：跟自己無關的回「不用改」；使用者改過的檔案不能蓋掉，另存一份
     with open(os.path.join(c["folder"], "標題 一.pptx"), "wb") as f: f.write(b"mine")
     calls.clear(); mode.update(image=lambda n, p: "不用改", layout=lambda n, p: "不用改")

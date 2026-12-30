@@ -95,12 +95,19 @@ try {
       if (at === old) return;   // 根本沒打開：不要把上一頁的內容當成這一頁
       if (!safeUrl(at)) { hit.off = true; return; }   // 轉到這台電腦、家裡的網路或個人頁面：不能讀
       const text = await page.evaluate(() => {
+        for (const e of document.querySelectorAll("nav, footer, [role=navigation]")) e.remove();   // 選單和頁尾不是內容
         const root = document.querySelector("article, main, [role=main]") || document.body;
-        return (root?.innerText || "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 30000);
+        const see = root?.innerText || "", more = [];
+        // 收在分頁或「看更多」裡的（例如詳細規格）：看不到，但寫在網頁裡。太短的多半是沒用到的提示（例如「已售完」），不算
+        for (const e of root?.querySelectorAll("*") || []) {
+          if (more.some((x) => x.contains(e)) || /^(script|style|noscript|template|svg|select|option|dialog)$/i.test(e.tagName) || (e.textContent || "").trim().length < 150 || getComputedStyle(e).display !== "none") continue;
+          e.style.setProperty("display", "block", "important"); more.push(e);
+        }
+        return [see, ...more.map((e) => e.innerText)].join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 30000);
       });
       // 打開後內容不相干（轉到首頁、要登入、人機驗證、標題騙人）：不給 AI 看
       if (text && !relevant(q, text)) hit.off = true;
-      else hit.text = text.slice(0, job.chars || 2500);
+      else hit.text = text.slice(0, job.chars || 30000);
     } catch {}
   };
   // 先讀前面幾個；不相干或讀不到的，用候補補一次

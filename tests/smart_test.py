@@ -104,8 +104,8 @@ print("PASS score counts people")
 HTML = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "ui", "index.html"), encoding="utf-8").read(); assert f'id="optRounds" min="1" max="{storage.HARD_MAX_ROUNDS}"' in HTML and f"上限 {storage.HARD_MAX_ROUNDS} 輪" in HTML and f"上限 ${{coding ? {storage.HARD_MAX_REVIEW} : {storage.HARD_MAX_ROUNDS}}}" in JS
 if shutil.which("node"):
     cap = JS[JS.index('for (const ev of ["input", "change"])'):]; cap = cap[:cap.index("}, true);") + 9]
-    js = "const S={config:{max_rounds:4}},H={},document={addEventListener:(k,f)=>H[k]=f};" + cap + "const go=(id,v)=>{const x={id,value:v,min:'1',max:'8',defaultValue:''};H.input({target:x});H.change({target:x});return +x.value};console.log(JSON.stringify([...['100','9','8','3','0','-5','2.6',''].map(v=>go('optRounds',v)),go('extRounds','50'),go('other','100')]))"
-    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8"); assert r.stdout.strip() == "[8,8,8,3,4,4,3,4,8,100]", (r.stdout, r.stderr)
+    js = "const S={config:{max_rounds:4}},H={},document={addEventListener:(k,f)=>H[k]=f};" + cap + "const go=(id,v)=>{const x={id,value:v,min:'1',max:'8',defaultValue:''};H.input({target:x});H.change({target:x});return +x.value};console.log(JSON.stringify([...['100','9','8','3','0','-5','2.6',''].map(v=>go('optRounds',v)),go('extRounds','50'),go('other','100'),...['0','','-1'].map(v=>{const x={id:'docRounds',value:v,min:'0',max:'4',defaultValue:'1'};H.input({target:x});H.change({target:x});return +x.value})]))"
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8"); assert r.stdout.strip() == "[8,8,8,3,4,4,3,4,8,100,0,1,1]", (r.stdout, r.stderr)
 print("PASS rounds capped on screen")
 
 # 4e 弱的會照抄強的，兩個人一起錯；只重算一次又會把對的改錯（都真的測過）：不一樣的再獨立判斷一次，兩次以上一樣才算數
@@ -139,6 +139,20 @@ assert solved([row(1, "5", "6")], p.ProviderError("壞了"))[1] == ""   # 第二
 solved([row(1, "5", "6")], [{"n": 1, "answer": "6"}], text="【答案】第1題 5", want="第1題 5\n\n**更正（以這裡為準）**\n- 第1題：6")   # 整理的人寫回舊答案：App 自己補更正
 assert e.same_answer("30", "30 小時。") and not e.same_answer("5", "15") and not e.same_answer("", "") and not e.same_answer("CFHJ", "CF") and e.same_answer("**ＣＦ**", "cf") and not e.same_answer("3 天 2 夜", "3 天")
 iq = lambda a, **c: p.ai_iq(a, {**storage.DEFAULT_CONFIG, "gemini_auth": "cli", **c}); assert iq("gemini", gemini_cli_model="gemini-4-hydrogen-low") > iq("claude", claude_model="haiku", claude_effort="low") and iq("claude", claude_model="opus", claude_effort="low") > iq("gemini", gemini_cli_model="gemini-helium-low") and iq("claude", claude_model="haiku", claude_effort="max") > iq("claude", claude_model="haiku"); p.call = fake; print("PASS disputed items are judged again")
+
+# 理由在支持另一個答案：不能算確認，要再獨立算一次；兩次都矛盾就不能算數
+def torn(redo, again, bad):
+    s, left = e.Session.__new__(e.Session), [again]; s.data, s.stop_flag, s.cheap_ai = {"id": "x"}, __import__("threading").Event(), lambda: ("claude", "haiku"); s.set_phase = s.label = lambda *a: ""
+    def judge(ai, prompt, key, **k):
+        if key == "clash": return [{"n": str(n)} for n, x in enumerate(prompt.split("理由：")[1:], 1) if bad in x]
+        return left.pop(0) if key == "redo" else []
+    s.judge = judge; s.twice("claude", "資料", redo); return [(x["mark"], x["answer"]) for x in redo]
+one = lambda a, how, now="Katana": {"item": "首選", "now": now, "answer": a, "how": how}
+WHY, GOOD = "LOQ 螢幕比較好而且只貴一千，所以選 LOQ", "Katana 比較便宜而且效能一樣，所以選它"
+assert torn([one("Katana", GOOD)], [], "選 LOQ") == [("確認", "Katana")]
+assert torn([one("Katana", WHY)], [{"n": "1", "answer": "LOQ", "how": GOOD}], "選 LOQ") == [("未確認", "Katana")] and torn([one("Katana", WHY)], [{"n": "1", "answer": "Katana", "how": GOOD}], "選 LOQ") == [("確認", "Katana")]
+assert torn([one("Katana", WHY)], [{"n": "1", "answer": "Katana", "how": WHY}], "選 LOQ") == [("未確認", "Katana")] and torn([one("Katana", WHY, "無法確認")], [], "選 LOQ") == [("未確認", "無法確認")]
+print("PASS reason must back the answer")
 
 # 4f 大家都同意也可能一起錯：看不到答案的人抽查，兩次一樣才改；事實沒有 App 核對過的來源不能改；靠什麼成立由 App 數
 import websearch

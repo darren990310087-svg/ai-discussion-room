@@ -142,6 +142,12 @@ def many(n_):
     except Exception as x: errs.append(repr(x))
 th = [threading.Thread(target=many, args=(x,)) for x in range(4)]; [x.start() for x in th]; [x.join() for x in th]; sys.setswitchinterval(.005); assert not errs, errs; print("PASS self review fixes")
 assert not ok("pay.py\n第 3 行", "return round(x, 3)") and ok("pay.py:3\n", "return 'NT$' + round(x, 2)"); print("PASS source with a line break")
+# 抄了真的句子，卻拿來撐沒寫在裡面的數字：不能算已核對（真的發生過：推薦筆電的價格）
+P = {"https://s.tw": "AERO X16 建議售價 立即折$5,901 網路售價 $53,999\nMSI Cyborg 15 (RTX5060-8G/i7-13620H/C13WFO-288TWNN) 即日起~2027/1/3免費升級至24G記憶體(限量) 售價 4.29 萬 重量 2.4 kg 顯卡 115W 電池 75Whr"}
+num = lambda t, q: gate.check([{"text": t, "source": "https://s.tw", "quote": q}], "", P, lambda f: [])[0]["why"]
+for t, q in (("AERO 售 $53,999", "建議售價 立即折$5,901"), ("Cyborg 列價 42,900", "MSI Cyborg 15 (RTX5060-8G/i7-13620H"), ("Cyborg 重 1.9 公斤", "重量 2.4 kg 顯卡 115W"), ("顯卡 140W", "重量 2.4 kg 顯卡 115W")): assert num(t, q) == gate.SOFT[6] and "數字" in gate.SOFT[6], (t, num(t, q))
+for t, q in (("AERO 售 53999 元", "立即折$5,901 網路售價 $53,999"), ("Cyborg 價格 42,900 元", "售價 4.29 萬 重量"), ("Cyborg 2027/1/3 前免費升級到 24G", "即日起~2027/1/3免費升級至24G記憶體(限量)"), ("Cyborg 用 RTX 5060，2026 年上市", "MSI Cyborg 15 (RTX5060-8G/i7-13620H"), ("電池 75 Wh、2.4 公斤", "重量 2.4 kg 顯卡 115W 電池 75Whr")): assert num(t, q) == "", (t, num(t, q))
+assert not gate.lacks("每人 46,767 美元、共 1.2 億元", "每人GDP 4萬6,767美元，總額 1億2,000萬元") and gate.lacks("共 3 億元", "共 3 萬元"); print("PASS number must be in the quote")
 class Slow:   # 一次只給一點點的網站：時間上限要有用
     headers = type("H", (), {"get_content_type": lambda s: "text/html", "get_content_charset": lambda s: "utf-8"})()
     def __enter__(self): return self

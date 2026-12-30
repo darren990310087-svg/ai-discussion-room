@@ -5,6 +5,7 @@
 安全：AI 只能給關鍵字，不能指定網址；腳本只開搜尋結果裡的公開 http(s) 網頁，
 擋掉本機、內網、信箱、登入、帳號類頁面。關鍵字以 JSON 字串嵌入，不會變成程式碼。
 """
+import collections
 import ctypes
 import ctypes.wintypes as wt
 import glob
@@ -23,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +36,7 @@ MARK = "@@EGO_RESULT@@"
 MAX_QUERIES_PER_TURN = 2
 MAX_QUERIES_AT_ONCE = 4   # 大家同時發言時，一次最多查幾個
 MAX_QUERIES_PER_SESSION = 8
+MAX_FILL = 4              # 整理結論前，還缺的規格或數字再補查幾個（不算在上面的次數裡）
 
 
 def find_ego() -> str:
@@ -164,7 +167,37 @@ def clean_queries(qs, limit=MAX_QUERIES_PER_TURN):
     return out
 
 
-def search(queries, space="AI協作討論室查資料", per_query=2, chars=2500, timeout=180):
+def _tokens(s):
+    """比對用的詞：英文數字一個字一組（B14WFK-897TW 是兩組），中文兩個字一組。"""
+    return {w[i:i + 2] if w[0] > "\u2fff" else w for w in re.findall(r"[a-z0-9][a-z0-9.+#]*|[\u3040-\u30ff\u3400-\u9fff]+", unicodedata.normalize("NFKC", s).lower())
+            for i in (range(max(1, len(w) - 1)) if w[0] > "\u2fff" else (0,)) if len(w) > 1}
+
+
+def pick(text, q, size):
+    """網頁太長：只留跟關鍵字有關的幾段，照原本的順序，中間略過的寫「…」。
+    愈少出現的詞愈重要：每一行都有的品牌名、選單和「別人也看了」不會把型號、規格擠掉。"""
+    if len(text) <= size:
+        return text
+    rows = [x for line in text.splitlines() for x in re.findall(r".{1,300}(?:[。！？；，、\s]|$)|.{1,300}", line) if x.strip()]
+    want = _tokens(q)
+    has = [_tokens(x) & want for x in rows]
+    count = collections.Counter(w for x in has for w in x)
+    own = [sum(1 / count[w] for w in x) for x in has]
+    # 旁邊幾行一起留：價格常寫在品名下面幾行，標題寫在內容上面一行
+    score = [max(own[k] * (.7 ** (i - k) if k <= i else .5) for k in range(max(0, i - 3), min(len(rows), i + 2))) for i in range(len(rows))]
+    first = {}
+    for i, x in enumerate(rows):
+        if first.setdefault(x.strip(), i) != i:   # 選單、規格表常整段重複：沒出現過的先留
+            score[i] /= 2
+    keep, room = set(), size
+    for i in sorted(range(len(rows)), key=lambda i: (-score[i], first[rows[i].strip()] != i, not re.search(r"\d", rows[i]), i)):
+        if len(rows[i]) + 3 <= room:
+            keep.add(i)
+            room -= len(rows[i]) + 3   # 換行和「…」
+    return "\n".join(("…\n" if i and i - 1 not in keep else "") + rows[i] for i in sorted(keep))
+
+
+def search(queries, space="AI協作討論室查資料", per_query=2, chars=6000, timeout=180):
     """回傳 {"ok", "results": [{"q", "hits": [{"title","url","snippet","text"}]}], "error"}。"""
     exe = find_ego()
     if not exe:
@@ -173,7 +206,7 @@ def search(queries, space="AI協作討論室查資料", per_query=2, chars=2500,
     if not queries:
         return {"ok": True, "results": []}
     job = {"queries": queries, "space": space[:60], "per_query": max(1, min(int(per_query), 3)),
-           "chars": max(500, min(int(chars), 6000))}
+           "chars": 30000}
     with open(_script_path(), encoding="utf-8") as f:
         body = f.read()
     script = f"const job = {json.dumps(job, ensure_ascii=True)};\n" + body
@@ -203,7 +236,12 @@ def search(queries, space="AI協作討論室查資料", per_query=2, chars=2500,
         j = json.loads(out[a + len(MARK):b])
     except json.JSONDecodeError:
         return {"ok": False, "error": "ego 回傳格式不對", "results": []}
-    return j if isinstance(j, dict) else {"ok": False, "error": "ego 回傳格式不對", "results": []}
+    if not isinstance(j, dict):
+        return {"ok": False, "error": "ego 回傳格式不對", "results": []}
+    for x in j.get("results") or []:
+        for h in x.get("hits") or []:
+            h["text"] = pick(h.get("text") or "", f"{x.get('q')}", chars)
+    return j
 
 
 # ---------------- 核對 AI 引用的網頁：AI 內建的搜尋在它們的伺服器上跑，App 看不到 → 自己打開它引用的網址，比對原文 ----------------

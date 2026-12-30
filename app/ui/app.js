@@ -171,7 +171,7 @@ $("optClarify").onchange = () => P.set("clarify", $("optClarify").checked);
 for (const ev of ["input", "change"]) document.addEventListener(ev, ({ target: x }) => {
   if (!/^((opt|ext|dir|code|doc|rsi)Rounds|sReview)$/.test(x.id)) return;
   if (+x.value > +x.max) x.value = x.max;
-  else if (ev === "change" && !(Number.isInteger(+x.value) && +x.value >= 1)) x.value = Math.round(+x.value) >= 1 ? Math.round(+x.value) : x.defaultValue || Math.min(S.config.max_rounds, +x.max);
+  else if (ev === "change" && !(x.value && Number.isInteger(+x.value) && +x.value >= +x.min)) x.value = x.value && Math.round(+x.value) >= +x.min ? Math.round(+x.value) : x.defaultValue || Math.min(S.config.max_rounds, +x.max);
 }, true);
 $("optRounds").oninput = $("optRounds").onchange = () => { const v = Math.round(+$("optRounds").value); if (v >= 1 && v <= 8) P.set("rounds", v); };
 $("prefsReset").onclick = async () => {
@@ -543,7 +543,7 @@ function modeUI() {
   $("flow").innerHTML = M.flow.map((t) => `<span>${t}</span>`).join(""); $("modeHint").textContent = M.hint; $("topic").placeholder = M.ph;
   if (m === "talk" || m === "draw") return;
   const pick = (key, title, cur) => `<label class="pick">${title} <select data-who="${key}">${on.map((a) => `<option value="${a}" ${a === cur ? "selected" : ""}>${AIS[a].name}</option>`).join("")}</select></label>`;
-  const rounds = on.length < 2 ? "" : `<label class="og-num">${m === "code" ? "審查" : "審稿"}最多 <input type="number" id="dirRounds" min="1" max="4" value="${D.rounds[m]}"> 輪<span class="og-hint">上限 4 輪</span></label>`;
+  const rounds = on.length < 2 ? "" : `<label class="og-num">${m === "code" ? "審查" : "審稿"}最多 <input type="number" id="dirRounds" min="${m === "code" ? 1 : 0}" max="4" value="${D.rounds[m]}"> 輪<span class="og-hint">上限 4 輪${m === "code" ? "" : "，0 = 不審稿"}</span></label>`;
   box.innerHTML = `<span class="og-label">${M.name}</span>` + (m === "code"
     ? `<button class="btn ghost tiny" id="dirFolder" type="button">${ic("folder")}${S.folder ? "更換" : "選擇"}資料夾</button><span class="og-hint">${esc(S.folder || "還沒選（可以選空資料夾）")}</span>${on.length ? pick("writer", "誰來寫", (D.writer = on.includes(D.writer) ? D.writer : on.includes("claude") ? "claude" : on[0])) : ""}${rounds}`
     : Object.entries(DOC_KINDS).map(([k, t]) => `<label class="switch"><input type="checkbox" data-kind-on="${k}" ${D.kinds[k] ? "checked" : ""}><span></span>${t}</label>`).join("") + pageInputs(kindsOn()) + rounds + `<div class="picks" id="dirPicks"></div>`);
@@ -551,7 +551,7 @@ function modeUI() {
   if (m === "doc" && on.length) jobPicks($("dirPicks"), kindsOn(), on);
   box.querySelectorAll("[data-who]").forEach((el) => (el.onchange = () => (D.writer = el.value)));
   box.querySelectorAll("[data-kind-on]").forEach((el) => (el.onchange = () => { D.kinds[el.dataset.kindOn] = el.checked; modeUI(); }));
-  if ($("dirRounds")) $("dirRounds").onchange = () => (D.rounds[m] = Math.min(4, Math.max(1, Math.round(+$("dirRounds").value) || 1)));
+  if ($("dirRounds")) $("dirRounds").onchange = () => (D.rounds[m] = +$("dirRounds").value);
   if ($("dirFolder")) $("dirFolder").onclick = async () => { const f = await pickFolder().catch((e) => toast(e.message, true)); if (f) { S.folder = f; renderAttach(); } };
 }
 document.querySelectorAll("input[name=mode]").forEach((r) => (r.onchange = renderAiCards));
@@ -1116,7 +1116,7 @@ function dropBtn(d, ai) {
 // 按「繼續」之前的核對內容：誰參加、額度用到哪、每次大約多少、會不會自動續加
 // fresh：剛查到的 {now: 帳號剩幾 %, used: 這場已用幾 %}
 function extendSummary(d, extra, auto, fresh) {
-  const coding = d.stage === "code_done", q = d.quota || {}, caps = (coding && d.code.caps) || q.caps || {}, rounds = +$("extRounds").value || 1;
+  const coding = d.stage === "code_done", q = d.quota || {}, caps = (coding && d.code.caps) || q.caps || {}, rounds = +$("extRounds").value;
   const back = (id) => (extra[id]?.pct || extra[id]?.tok) > 0, on = d.participants.filter((p) => !isOut(d, p.ai) || (!coding && back(p.ai)));
   const lines = d.participants.map((p) => {
     const name = (AIS[p.ai] || { name: p.ai }).name, cap = caps[p.ai] || {}, add = extra[p.ai] || {};
@@ -1130,7 +1130,7 @@ function extendSummary(d, extra, auto, fresh) {
     return `・${name}：${quota}${last?.tokens ? `，上次發言 ${fmt(last.tokens)} tokens` : ""}`;
   });
   return [coding ? `繼續${d.code.doc ? "製作" : "寫程式"}前，請核對：` : "繼續討論前，請核對：", "",
-    coding ? (on.length > 1 ? `再${d.code.doc ? "審稿" : "審查"} ${rounds} 輪` : "只有一個 AI，沒有別人檢查") : d.endless?.on ? "無限討論：不限輪數，要按停止或額度到上限才會停" : `再討論 ${rounds} 輪，最多 ${rounds * on.length} 次發言`, ...lines,
+    coding ? (on.length > 1 ? !rounds ? "不審稿，做完就好" : `再${d.code.doc ? "審稿" : "審查"} ${rounds} 輪` : "只有一個 AI，沒有別人檢查") : d.endless?.on ? "無限討論：不限輪數，要按停止或額度到上限才會停" : `再討論 ${rounds} 輪，最多 ${rounds * on.length} 次發言`, ...lines,
     auto.on ? `・自動續加：開。到上限會自己再加，每次 +${auto.pct}%（查不到 % 的 +${fmt(auto.tok)} tokens），最多 ${auto.max} 次` : "・自動續加：關", "", "確定開始？"].join("\n");
 }
 function extendCard(d, coding) {
@@ -1141,7 +1141,7 @@ function extendCard(d, coding) {
   }).join(""), solo = coding && d.participants.filter((p) => !isOut(d, p.ai)).length < 2;
   return `<div class="card surface extend-card"><h3>${coding ? "要讓 AI 接著做完嗎？" : "還沒滿意？繼續討論"}</h3>
     <p class="desc">${d.final?.reason || d.limit_reason ? `停下原因：${esc(plain(d.final?.reason || d.limit_reason)).replace(/。$/, "")}。` : ""}從中斷的地方接著做，不用重來。填 0 代表那個 AI 不加${coding ? "" : "，沿用原本剩下的額度"}。${!coding && Object.keys(d.left || {}).length ? `<br>${esc(Object.keys(d.left).map((a) => (AIS[a] || { name: a }).name).join("、"))} 已退出：有加額度就會回到討論，填 0 就繼續不參加。` : ""}</p>
-    <div class="${capGrid(d.participants.length + !solo)}">${rows}<label${solo ? ' class="hidden"' : ""}>${coding ? (d.code.doc ? "再審稿幾輪" : "再審查幾輪") : "再討論幾輪"}（上限 ${coding ? 4 : 8}） <input id="extRounds" type="number" min="1" max="${coding ? 4 : 8}" value="${coding ? 1 : 2}"></label></div>
+    <div class="${capGrid(d.participants.length + !solo)}">${rows}<label${solo ? ' class="hidden"' : ""}>${coding ? (d.code.doc ? "再審稿幾輪" : "再審查幾輪") : "再討論幾輪"}（上限 ${coding ? 4 : 8}${coding && d.code.doc ? "，0 = 不審稿" : ""}） <input id="extRounds" type="number" min="${coding && d.code.doc ? 0 : 1}" max="${coding ? 4 : 8}" value="${coding ? 1 : 2}"></label></div>
     <label class="switch" title="之後再到上限時自動續加（額度只剩 2% 時一定會停）"><input type="checkbox" id="extAuto" ${a.on ? "checked" : ""}><span></span>之後到上限也自動續加（最多 ${S.auto.max} 次）</label>
     ${coding ? "" : `<textarea data-keep="extText" id="extText" rows="2" maxlength="5000" placeholder="還想問什麼、補充什麼？AI 會先看這裡再接著討論（可不填）"></textarea><div class="attach-list hidden" id="cardFiles"></div>`}
     <div class="row end">${coding ? "" : cardPlus() + dropBtn(d, d.limit_ai)}<button class="btn primary" id="extendBtn">${coding ? "加額度，接著做" : "繼續討論"}</button></div></div>`;
@@ -1179,7 +1179,7 @@ function docStartCard(d) {
     <div class="row doc-kinds"><label class="switch"><input type="checkbox" data-keep="pptx" data-dkind="pptx" checked><span></span>簡報（PPT）</label><label class="switch"><input type="checkbox" data-keep="docx" data-dkind="docx" checked><span></span>Word</label><label class="switch"><input type="checkbox" data-keep="xlsx" data-dkind="xlsx"><span></span>Excel</label></div>
     <div class="row doc-kinds" id="docPages"></div>
     <p class="desc">分工：每份工作最多選兩個 AI 分著做（Excel 表格只能一個），不選就自動分配。</p><div class="picks" id="docPicks"></div>
-    <div class="code-form"><label>審稿最多幾輪（上限 4） <input id="docRounds" data-keep="docRounds" type="number" min="1" max="4" value="1"></label></div>
+    <div class="code-form"><label>審稿最多幾輪（上限 4，0 = 不審稿） <input id="docRounds" data-keep="docRounds" type="number" min="0" max="4" value="1"></label></div>
     <b>做文件上限</b><p class="desc">每個 AI 這次最多能用掉多少額度，到了就停。跟討論、寫程式分開算，已照主畫面設定填好，可以改。</p>
     <div class="${capGrid(d.participants.length)}">${capInputs(d, "dcap")}</div>
     <p class="desc">圖片是 AI 畫的圖表和示意圖，不是照片。</p>
@@ -1211,7 +1211,7 @@ async function showPic(id, img) {
   catch (e) { img.alt = "讀不到這張圖（檔案可能被移動或刪除）"; }
 }
 function docDoneCard(d) {
-  const c = d.code, t = { approved: "做好了，審稿通過", fixed: "做好了，最後一次意見也改了（沒有再審）", solo: "做好了（只有一個 AI，沒有別人審稿）", limit: d.limit_reason ? "額度到上限，先停在這裡" : "做好了，但審稿沒有結論", stopped: "已停止", error: "發生錯誤" }[c.status] || "完成";
+  const c = d.code, t = { approved: "做好了，審稿通過", fixed: "做好了，最後一次意見也改了（沒有再審）", unread: "做好了（沒有審稿，請自己檢查）", solo: "做好了（只有一個 AI，沒有別人審稿）", limit: d.limit_reason ? "額度到上限，先停在這裡" : "做好了，但審稿沒有結論", stopped: "已停止", error: "發生錯誤" }[c.status] || "完成";
   return `<div class="card surface end-card"><h3>${t}</h3><p class="desc">存在：${esc(c.folder)}　·　用了 ${fmt(c.used)} tokens</p>
     ${c.doc.undrawn?.length ? `<p class="desc mid-t">第 ${c.doc.undrawn.join("、")} 頁的圖還沒畫好，先用沒有圖的版面。想補的話，在下面寫「補上第 ${c.doc.undrawn.join("、")} 頁的圖，其他頁不要改」。</p>` : ""}
     <div class="row doc-files">${c.doc.files.map((f) => `<button class="btn primary" data-dopen="${esc(f)}">打開 ${esc(f)}</button>`).join("")}<button class="btn ghost" data-dopen="">${ic("folder")}打開資料夾</button>${c.status === "stopped" ? `<button class="btn ghost" id="resumeBtn">繼續製作</button>` : ""}</div>

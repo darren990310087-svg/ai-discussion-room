@@ -6,13 +6,14 @@ from urllib.parse import unquote
 
 NONE = "沒有查到資料"   # AI 自己承認沒有依據：不算作假，但一樣不能寫成事實
 SOFT = ("這是推論，不是查到的資料", "AI 自己搜尋的網頁，App 沒辦法核對原文", "這是常識，沒有查來源", "App 打開了網頁，但沒有自動找到對應的句子", "這是以前討論的結論，這次沒有重新找依據",
-        "這是討論中問使用者的題目，不是使用者的回答")   # 不退回，但也不能說「已核對」
+        "這是討論中問使用者的題目，不是使用者的回答", "原文是真的，但抄的這段沒有寫到這個數字")   # 不退回，但也不能說「已核對」
 MIN_QUOTE = 6
 MAX_CLAIMS = 8
 ASK = """
 【資料閘道】App 會用程式核對你的依據，對不上就退回重寫。最後的 JSON 要在最後面多加一個欄位 claims，列出你的答案靠的每個重要事實（最多 %d 項；同意別人時，也要列出你採用的事實）：
 "claims": [{"text": "說法（40 字內）", "source": "來源", "quote": "從來源照抄的一小段原文，至少 %d 個字"}]
 - source 只能寫這幾種：網址、附加檔案的檔名、專案的「檔名:行號」、「使用者」（題目、回答或途中補充裡寫的）、「推理」（只能是由其他有依據的項目算出來或推出來的）、「常識」（課本程度、不會變的知識；會變的數字、日期、價格、人物、論文、產品規格都不算）、「無」（憑記憶，或查不到）。
+- text 裡的金額、數量、規格數字，quote 要抄到同一個數字，不然不算有依據。
 - quote 逐字照抄，不要改寫、翻譯或自己拼；原文有雙引號時寫成 \\"。「推理」「常識」「無」不用 quote。
 - 寫「無」沒關係，編造來源才會被退回。寫「無」的說法，內文和 proposal 裡都要註明「沒有查到來源」。
 - 「沒有來源」和「答案無法確認」是兩回事：判斷得出對錯的就照樣判斷，再說明有沒有來源。本來就無法確認的事不是事實，寫在內文就好，不要列進 claims。
@@ -90,6 +91,26 @@ def _flat(s):
     mon = "(" + "|".join(_MON) + r")[a-z]*\.?"
     s = re.sub(mon + r" (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})(?!\d)", lambda m: ymd(m[3], _MON.index(m[1]) + 1, m[2]), s)
     return re.sub(r"(?<!\d)(\d{1,2}) " + mon + r",? (\d{4})(?!\d)", lambda m: ymd(m[3], _MON.index(m[2]) + 1, m[1]), s)
+
+
+_AMOUNT = re.compile(r"(?:[$€£¥]\s*)(\d+(?:\.\d+)?)|(?<![a-z0-9.,-])(\d+(?:\.\d+)?)\s*(?:[元塊%吋]|公[斤克里尺分]|(?:kg|whr?|mah|[gtm]b?|[mg]?hz|nits|[ck]?m|w)(?![a-z]))")
+
+
+def _full(s):
+    """千分位和萬、億換成完整的數字（4萬6,767 → 46767），後面補「元」表示這是數量，不是型號或年份。"""
+    def whole(m):
+        if not (m[1] or m[2] or "," in (m[3] or "")):
+            return m[0]
+        n = sum(float((x or "0").replace(",", "")) * k for x, k in zip(m.groups(), (10 ** 8, 10 ** 4, 1)))
+        return f"{n:.6f}".rstrip("0").rstrip(".") + "元"
+    num = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    return re.sub(rf"(?=\d)(?:{num}\s*億)?(?:{num}\s*萬)?{num}?", whole, unicodedata.normalize("NFKC", s).lower())
+
+
+def lacks(text, quote):
+    """說法裡的金額、數量，摘錄裡沒有。型號、年份、日期不管：「RTX 5060」「2026 年」不是要核對的數字。"""
+    want = {float(a or b) for a, b in _AMOUNT.findall(_full(text))}
+    return not want <= {float(n) for n in re.findall(r"\d+(?:\.\d+)?", _full(quote))}
 
 
 def _words(t):
@@ -179,6 +200,8 @@ def check(claims, user, pages, lines_of, opened=None, asked=()):
             out.append({**c, "ok": True, "why": "" if c["quote"] else SOFT[3] if got else SOFT[1], "found": bool(c["quote"])})
             continue
         why = _why(c["source"], c["quote"], user, pages, lines_of, opened, asked)
+        if not why and not c["source"].startswith("使用者") and lacks(c["text"], c["quote"]):   # 抄了真的句子，卻拿來撐沒寫在裡面的數字
+            why = SOFT[6]
         out.append({**c, "ok": not why or why in SOFT, "why": why})
     return out
 
