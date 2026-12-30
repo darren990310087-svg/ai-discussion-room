@@ -1,4 +1,5 @@
 # 「繼續討論」的額度數字要準：停下後在別處用掉的、額度重置、最後一次發言，都要算對
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, time
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, providers, storage

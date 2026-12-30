@@ -1,4 +1,5 @@
 # 討論卡住（一直爭同一點）→ 停下來問使用者；回答後照決定接著討論，不會一直問
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, os, time, json
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage

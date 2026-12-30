@@ -1,3 +1,4 @@
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 from unittest import mock
 # 額度更新要快：模型清單和額度同時查、模型清單記一小時；其中一個逾時不影響另一個
 import sys, json, subprocess, threading, types

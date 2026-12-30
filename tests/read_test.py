@@ -1,4 +1,5 @@
 # 附專案時：AI 要求看哪裡，App 就讀給它；只讀得到專案裡的文字檔；Claude 的額度看 5 小時內，每週快用光也會停
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, os, time, tempfile
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage

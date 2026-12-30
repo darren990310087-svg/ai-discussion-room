@@ -1,4 +1,5 @@
 # AI 工作途中替 AI 加額度：退出的會回來、一定說到話才結束；沒退出的不會到上限停下
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, os, time, json, tempfile
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage

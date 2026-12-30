@@ -1,4 +1,5 @@
 # 有專案時 Grok 不讀檔案，只審查別人的說法；沒有專案時照舊。全部用假的 AI
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, os, time, json, tempfile
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage

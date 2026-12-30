@@ -50,7 +50,9 @@ print("PASS stable background")
 s = engine._session(U, i); q.clear(); s.over_cap(s.caps(), known=True); assert not q; slow = []
 providers.refresh_left = lambda a, *x, **k: (slow.append(1), time.sleep(1.5), {z: 50 for z in a})[2]
 t = time.time(); engine.extend(U, i, {}, 1); assert time.time() - t < 1, time.time() - t
-assert engine._running[i].data["phase"] in ("核對額度…",) or True; wait(i); print("PASS extend fast")
+s = engine._running[i]; saw = set()
+while i in engine._running and "核對額度…" not in saw: saw.add(s.data["phase"]); time.sleep(.01)
+assert "核對額度…" in saw, saw; wait(i); assert slow; print("PASS extend fast")
 # 5 設定頁不能再改主畫面的選項
 c = storage.load_config(); before = {k: c[k] for k in ("max_rounds", "token_budget", "quota_mode", "quota_pct")}; main.apply_settings(c, {"max_rounds": 8, "token_budget": 9000, "quota_mode": "tokens", "quota_pct": 99, "code_quota_pct": 30, "reply_words": 100})
 assert {k: c[k] for k in before} == before and c["code_quota_pct"] == 30 and c["reply_words"] == 100; print("PASS settings")

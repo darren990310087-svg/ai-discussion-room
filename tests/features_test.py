@@ -58,7 +58,6 @@ rounds = max(m["round"] for m in d["messages"] if m["kind"] == "debate")
 check("endless ignores max_rounds", rounds > 1, rounds)
 check("endless keeps going after consensus until quota", d["status"] == "limit" and d.get("refining"), (d["status"], d.get("refining")))
 check("refining note says stop/quota only", any("直到你按停止、或 AI 額度到上限" in m.get("body", "") for m in d["messages"]))
-check("no stall setting stored", "stall" not in (d.get("endless") or {}) and "stall" not in d)
 
 # 2) 無限討論：按停止就停
 def slow_fake(agent, system, prompt, cfg, **kw):

@@ -1,3 +1,4 @@
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, time, hashlib, os, shutil
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, providers, storage
@@ -12,7 +13,7 @@ def fake(agent, system, prompt, cfg, **kw):
             return {"text": '你說要多人用，需要確認：\n```json\n{"questions": [{"q": "預計多少人同時使用？", "options": ["10", "100", "1000+"]}, {"q": "用什麼語言？"}]}\n```', "in": 5, "out": 5, "cost": 0}
         return {"text": '夠了\n```json\n{"questions": []}\n```', "in": 5, "out": 5, "cost": 0}
     if "釐清需求" in system:
-        assert "可以複選" in system and "最多 8 題" in system or "最多 4 題" in system, system
+        assert "可以複選" in system and "最多 4 題" in system, system
         qs = [{"q": f"問題{i}", "options": ["A", "B", "C", "D", "E", "F"]} for i in range(10)]
         qs[0]["q"] = "用什麼語言？"
         import json

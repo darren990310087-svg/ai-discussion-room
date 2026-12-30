@@ -1,4 +1,5 @@
 # 資料閘道：AI 的說法由 App 用程式核對來源；對不上就退回一次，還是對不上就不能算共識、也要列給使用者看
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, os, time, tempfile
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, gate, providers as p, storage
@@ -88,7 +89,7 @@ d = storage.load_debate("gatetest", i); assert d["status"] == "error" and found 
 import rules; R = tempfile.mkdtemp(); w = lambda n, t: open(os.path.join(R, n), "w", encoding="utf-8").write(t) and os.path.join(R, n)
 a, b, c = w("懷疑原則.md", rules.BUILTIN["懷疑原則"] + "\n\n"), w("我的.md", "一律用公制"), w("副本.md", "一律用公制\n"); w("CLAUDE.md", "一律用 公制")
 r = e.load_rules(R, [a, b, c]); assert r["name"] == "我的.md" and r["content"].count("公制") == 1 and e.load_rules("", [a]) is None; print("PASS same rules sent once")
-old = {"claims": None}; assert "沒有附依據" in gate.note(old) and gate.note({}) == ""; print("ALL OK")
+old = {"claims": None}; assert "沒有附依據" in gate.note(old) and gate.note({}) == ""
 # AI 內建搜尋引用的網頁：App 自己打開核對。測試不連外網，網頁用假的
 import websearch as ws, gate, socket, threading, http.server
 LONG = "這是網頁上的其他內容。" * 80; page = {"https://a.tw/ok": (LONG + "台灣面積約三萬六千平方公里", ""), "https://a.tw/js": ("載入中", '{"t":"玉山主峰海拔三九五二公尺"}'), "https://a.tw/thin": ("載入中", ""), "https://a.tw/no": (LONG, LONG), "https://a.tw/dead": None}
@@ -154,3 +155,4 @@ class Slow:   # 一次只給一點點的網站：時間上限要有用
     def __exit__(self, *a): pass
     def read1(self, n): time.sleep(.02); return b"x"
 importlib.reload(ws); ws.PAGE_SECS = .3; ws.urllib.request.OpenerDirector.open = lambda *a, **k: Slow(); t0 = time.time(); assert ws._open_page("http://a.tw/slow") and time.time() - t0 < 3; print("PASS slow page")
+print("ALL OK")

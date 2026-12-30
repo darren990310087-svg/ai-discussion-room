@@ -87,7 +87,6 @@ open(f, "w", encoding="utf-8").write(fake + src)
 lines = subprocess.run(["node", f], capture_output=True, text=True, encoding="utf-8").stdout.splitlines(); r = json.loads(lines[1].split("@@EGO_RESULT@@")[1])["results"]
 assert [[h["url"][-4:] for h in x["hits"]] for x in r] == [["tw/3", "tw/4"], [], ["tw/1"]] and "無關" in r[1]["error"] and "error" not in r[2] and all(len(h["text"]) <= 100 for x in r for h in x["hits"]), r
 assert len(json.loads(lines[0])) == 6; print("PASS off-topic pages replaced")
-print("ALL OK")
 # 8 暫停：正在講的講完就停在原地，不再叫 AI、時間不算；繼續從原地接著跑；暫停中也能停止
 def until(f):
     e = time.time() + 20
@@ -100,3 +99,4 @@ try: engine.pause(i, True); assert 0
 except ValueError as x: assert "已經停下來" in str(x)
 i = new(A3, clarify=False); s = engine._running[i]; until(lambda: len(log) == 3); engine.pause(i, True); until(lambda: len(of(s.data, "debate")) == 3); time.sleep(.5); engine.stop(i); d = wait(i)
 assert d["status"] == "stopped" and d["stage"] == "done" and not d["error"] and [x[0] for x in log if x[0] != "final"] == ["open"] * 3, (d["status"], d["error"], [x[:2] for x in log]); print("PASS pause")
+print("ALL OK")

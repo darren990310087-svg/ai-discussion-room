@@ -37,9 +37,10 @@ def refuse(fn, word):
 refuse(lambda: rsi.start(U, AIS, 1, "", {}), "開發者模式"); refuse(rsi.apply, "開發者模式"); devmode.STATE["on"] = True
 
 # 0 真正的專案複製過去之後，要對照 app 以外檔案的測試也要能過（漏複製的話，RSI 一開始就會被擋下來）
-import subprocess
-rsi._prepare(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), False); r = subprocess.run([sys.executable, os.path.join(rsi.WORK, "tests", "phone_test.py")], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, env={**os.environ, "APPDATA": tempfile.mkdtemp(dir=T)}); assert r.returncode == 0, (r.stdout + r.stderr)[-1500:]
-import shutil; shutil.rmtree(rsi.DIR); print("PASS real project copy is complete")
+import subprocess, types
+keep = rsi.APP, rsi.GOOD, rsi.WORK; rsi.APP, rsi.GOOD, rsi.WORK = (os.path.join(T, "full", x) for x in (r"work\app", "good", "work"))   # 放在別的位置，才能跟下面同時跑；最後再看結果
+rsi._prepare(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), False); out = open(os.path.join(T, "full.txt"), "w+b"); copy = subprocess.Popen([sys.executable, os.path.join(rsi.WORK, "tests", "phone_test.py")], stdout=out, stderr=out, env={**os.environ, "APPDATA": tempfile.mkdtemp(dir=T)}); rsi.APP, rsi.GOOD, rsi.WORK = keep
+rsi.time = types.SimpleNamespace(sleep=lambda s: time.sleep(.03))   # 平常每 0.3 秒看一次討論結束了沒，這裡要等一百多次
 
 # 1 第一輪通過；第二輪測試沒過、修一次還是沒過 → 作廢；第三輪從第一輪的版本接著改，之後找不到了
 s = go(5, [("a.py", "v = 1"), ("a.py", "BAD = 1"), ("a.py", "BAD = 2"), ("b.py", "w = 3")], "要快")
@@ -63,6 +64,9 @@ assert "按了停止" in s["end"] and s["files"] == ["a.py"] and [x["ok"] for x 
 put("app/a.py", "BAD\n"); s = go(1, [("a.py", "v = 7")]); assert "本來就沒有通過" in s["end"] and not log; put("app/a.py", "v = 5\n"); print("PASS baseline first")
 # 7 跑到一半 App 關掉：重開後不會卡在「進行中」
 rsi.S["on"] = True; rsi._save(); rsi.S.clear(); s = rsi.status(); assert not s["on"] and "關掉" in s["end"]; print("PASS restart")
+def quick():   # 跟 RUN 一樣的條件，但不開 PowerShell（每次約 0.5 秒）。真的那條路在第 1～6、10b 段測
+    bad = devmode.self_test(rsi.APP) or ["壞在這裡"] * ("BAD" in open(os.path.join(rsi.APP, "a.py"), encoding="utf-8").read()); return not bad, "\n".join(bad)
+ps_test, rsi._test = rsi._test, quick
 
 # 8 用自己的一場討論：先清點，再一輪修一項還沒修的；最後看得出什麼修完、什麼沒有
 storage.save_debate("local", {"id": "mine", "topic": "我的討論", "status": "limit", "created": 1, "final": {"text": "結論甲乙丙"}, "messages": []})
@@ -96,7 +100,7 @@ assert good() == "v = 31\n"; s = go(0, []); assert s["files"] == ["a.py"] and go
 s = go(1, [("b.py", "w = 4")]); assert s["files"] == ["a.py", "b.py"] and good() == "v = 31\n", s; rsi.discard(); assert not rsi.status()["files"]; refuse(rsi.apply, "沒有可以套用")
 s = go(1, [("a.py", "v = 41")]); assert s["files"] == ["a.py"]; put("app/main.py", "x = 3\n"); s = go(0, []); assert not s["files"] and good() == "v = 5\n"; print("PASS untaken improvements kept"); rsi.discard()   # 真正的程式碼又被改過：舊的改進已經不能套用，從新的開始
 # 10b 只挑幾項安裝：接在沒選的項目後面改的要一起選；組合要先通過測試；沒通過就什麼都不動
-mine = rsi.start; rsi.start = real_start; A = "".join(f"l{i} = 0\n" for i in range(9)); put("app/a.py", A); ed = lambda t, i, v: t.replace(f"l{i} = 0", f"l{i} = {v}")
+rsi._test = ps_test; mine = rsi.start; rsi.start = real_start; A = "".join(f"l{i} = 0\n" for i in range(9)); put("app/a.py", A); ed = lambda t, i, v: t.replace(f"l{i} = 0", f"l{i} = {v}")
 s = go(3, [("a.py", ed(A, 1, 1)), ("a.py", ed(ed(A, 1, 1), 7, 2)), ("a.py", ed(ed(ed(A, 1, 1), 7, 2), 2, 3))]); now = lambda: read("app/a.py").rstrip("\n") + "\n"
 assert [(x["id"], x["files"]) for x in s["steps"]] == [(1, ["a.py"]), (2, ["a.py"]), (3, ["a.py"])], s
 refuse(lambda: rsi.apply([]), "至少選一項"); refuse(lambda: rsi.apply([2, 3]), "第 3 項"); assert read("app/a.py") == A and len(rsi.status()["steps"]) == 3 and not rsi.status()["on"]
@@ -110,7 +114,7 @@ before_b = read("app/b.py"); rsi._put_bytes = full; refuse(rsi.apply, "已換回
 rsi.apply([1, 2]); assert read("app/b.py").strip() == "w = 8" and read("app/c.py").strip() == "z = 1"
 s = go(1, [("a.py", "v = 77")]); rsi.S.clear(); assert rsi.status()["files"]; put("app/main.py", "x = 9\n"); rsi.S.clear(); s = rsi.status(); assert not s["files"] and "過期" in s["end"]
 m = lambda *t: rsi._merge(*(x if x is None else x.encode() for x in t)); assert m("1\n2\n3\n4\n", "1\n4\n", "0\n1\n2\n3\n4\n") == (True, b"0\n1\n4\n") and m(None, "x", None) == (True, b"x") and m("x", None, "x") == (True, None) and not m("x", None, "y")[0] and not m("1\n", "2\n", "3\n")[0]
-put("app/a.py", "v = 5\n"); rsi.start = mine; print("PASS pick which improvements to install")
+put("app/a.py", "v = 5\n"); rsi.start = mine; rsi._test = quick; print("PASS pick which improvements to install")
 # 11 按停止、額度到了：那一項還是「還沒修」，不是「沒修好」
 def h(ph):
     if ph == "write": rsi.stop()
@@ -193,3 +197,4 @@ while rsi.status()["on"] and time.time() < t: time.sleep(.05)
 s = rsi.status(); rsi._test = real_test; tops = [x[1] for x in log if x[0] == "debate"]
 assert "都跑完了" in s["end"] and [x.get("talk") for x in s["log"]] == [True, True] and not s["files"] and not any(x[0] in ("write", "review") for x in log), s
 assert "只討論過：改進a" in tops[-1] and "這次不要重複提" in tops[-1]; s = go(1, [("a.py", "v = 99")]); assert s["log"][0]["ok"] and s["files"] == ["a.py"] and "可以直接接著做" in [x[1] for x in log if x[0] == "debate"][0], s; print("PASS talk only")
+copy.wait(180); out.seek(0); assert copy.returncode == 0, out.read().decode("utf-8", "replace")[-1500:]; print("PASS real project copy is complete")

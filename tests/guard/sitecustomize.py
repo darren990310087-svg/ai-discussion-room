@@ -1,5 +1,5 @@
 # 每個測試啟動時 Python 會自動載入這個檔（run.ps1 設定 PYTHONPATH）：測試不准啟動真的 AI 程式，才不會用到使用者的額度
-import re, sys
+import os, re, sys
 
 
 def _guard(event, args):
@@ -14,3 +14,8 @@ def _guard(event, args):
 
 
 sys.addaudithook(_guard)
+
+# 沒有經過 run.ps1、直接執行某個測試時，也不能碰到使用者真正的設定和紀錄（那些測試第一行會載入這個檔）
+if os.path.normcase(os.environ.get("APPDATA", "")) == os.path.normcase(os.path.expanduser(r"~\AppData\Roaming")):
+    import atexit, shutil, tempfile
+    os.environ["APPDATA"] = tempfile.mkdtemp(prefix="cma_test_"); atexit.register(shutil.rmtree, os.environ["APPDATA"], True)

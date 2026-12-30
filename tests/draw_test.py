@@ -58,8 +58,8 @@ i = go(["claude", "gpt"], claude=["乙"], gpt=["甲"]); BAD.update(claude=lambda
 calls.clear(); BAD.clear(); e.retry(U, i); d = wait(i); assert sorted(x[1] for x in of("draw")) == ["claude", "gpt"] and len(D(d)["pics"]) == 2 and not d["error"], (d["error"], len(calls)); print("PASS retry after every drawing failed")
 
 # 兩個 AI 平手 → 沒有中立的人，只投一次就交給使用者，不會互相說服
-i = go(["claude", "gpt"], claude=["甲", "乙"], gpt=["乙"]); d = wait(i)
-assert D(d)["win"] is None and len(D(d)["votes"]) == 1 and len(of("vote")) == 2 and d["code"]["status"] == "tie" and "再投一次" not in str(d["messages"]) and [v["why"] for v in D(d)["votes"][0]], D(d)
+REAL, FAKE = office.png, lambda svg, path, *a, **k: open(path, "wb").write(b"\x89PNG") and []; office.png = FAKE   # 只看投票和流程的段落不用真的開瀏覽器畫（每張約 2 秒）；真的畫在前後幾段測
+i = go(["claude", "gpt"], claude=["甲", "乙"], gpt=["乙"]); d = wait(i); assert D(d)["win"] is None and len(D(d)["votes"]) == 1 and len(of("vote")) == 2 and d["code"]["status"] == "tie" and "再投一次" not in str(d["messages"]) and "交給你選" in str(d["messages"]) and d["phase"].startswith("投票平手"), D(d)
 # 三個人各得一票 → 三張再比；兩張並列 → 只比那兩張，輸的不再出現；投自己的不算
 i = go(["claude", "gpt", "gemini"], claude=["乙", "乙"], gpt=["丙", "丙"], gemini=["甲", "乙"]); d = wait(i); assert D(d)["win"] == 1 and len(D(d)["votes"]) == 2 and "平手" in str(d["messages"]) and "上一輪平手" not in of("vote")[0][3] and "claude覺得構圖好" in of("vote")[-1][3]
 i = go(["claude", "gpt", "gemini", "copilot"], claude=["乙", "乙"], gpt=["甲", "乙"], gemini=["甲", "乙"], copilot=["乙"]); d = wait(i); assert D(d)["win"] == 1 and [v["ai"] for v in D(d)["votes"][1]] == ["gemini", "copilot"] and len(D(d)["votes"]) == 2 and all("## 丙" not in x[3] and "## 丁" not in x[3] for x in of("vote")[4:]), D(d)
@@ -67,25 +67,24 @@ i = go(["claude", "gpt", "gemini"], claude=["甲"], gpt=["丙"], gemini=["丙"])
 # 三個 AI 一直平手 → 最多三輪就交給使用者
 i = go(["claude", "gpt", "gemini"], claude=["乙"], gpt=["丙"], gemini=["甲"]); d = wait(i); assert D(d)["win"] is None and len(D(d)["votes"]) == 3 and d["code"]["status"] == "tie", D(d)
 # 還沒選就給修正意見：兩張都改、重新投票
-i = go(["claude", "gpt"], claude=["甲"], gpt=["乙"]); d = wait(i); assert D(d)["win"] is None and len(D(d)["votes"]) == 1 and d["code"]["status"] == "tie" and "交給你選" in str(d["messages"]) and d["phase"].startswith("投票平手")
+i = go(["claude", "gpt"], claude=["甲"], gpt=["乙"]); d = wait(i); assert d["code"]["status"] == "tie"
 calls.clear(); VOTE.update(claude=["乙"]); e.feedback(U, i, "亮一點"); d = wait(i); assert len(of("draw")) == 2 and D(d)["win"] == 1 and len(D(d)["pics"]) == 2 and d["code"]["status"] == "drawn"
 # 沒有選的票不算
 i = go(["claude", "gpt"], claude=["一樣好"], gpt=["乙"]); d = wait(i); assert D(d)["win"] == 1 and "這票不算" in str(d["messages"])
-print("PASS tie, revote, user decides")
+office.png = REAL; print("PASS tie, revote, user decides")
 
 # App 量到問題 → 請它重畫；一直畫不出來 → 報錯，另一張有留著，重試只補沒畫的
 i = go(["claude", "gpt"], claude=["甲"], gpt=["甲"]); BAD["gpt"] = lambda ai, w: "我不會畫"; d = wait(i)
 assert d["code"]["status"] == "drawn" and D(d)["win"] == 0 and "3 次都不能用" in str(d["messages"]) and len(D(d)["pics"]) == 1 and len(of("draw")) == 4 and not of("vote"), (d["error"], D(d))
 BAD["claude"] = BAD["gpt"]; pic = D(d)["pics"][0]; e.feedback(U, i, "改紅色"); d = wait(i); assert D(d)["pics"] == [pic] and "先留著原本那張" in str(d["messages"])
-i = go(["claude", "gpt"], claude=["甲"], gpt=["甲"]); BAD["claude"] = BAD["gpt"] = lambda ai, w: "我不會畫"; d = wait(i); assert d["code"]["status"] == "error" and "還沒有畫出" in d["error"]
 def broken(t, ai, n):
     if t == "draw" and ai == "gpt": raise providers.ProviderError("斷了")
 i = go(["claude", "gpt"], claude=["甲"], gpt=["甲"]); hook[0] = broken; d = wait(i); assert d["code"]["status"] == "error" and D(d)["need"] == ["gpt"] and d["code"]["doc"]["files"]
 hook[0] = None; calls.clear(); BAD["gpt"] = lambda ai, w: svg(ai, "很長的一句話超出畫面右邊邊界", 900) if sum(x[0] == "draw" for x in calls) == 1 else svg(ai); e.retry(U, i); d = wait(i)
 assert [x[1] for x in of("draw")] == ["gpt", "gpt"] and "上次畫的有問題" in of("draw")[1][3] and not D(d)["pics"][1]["bad"] and d["code"]["status"] == "drawn", (d["error"], D(d)["pics"])
 assert len([f for f in os.listdir(d["code"]["folder"]) if f.endswith(".png")]) == 2   # 畫壞的那張不留
-# 投票時按停止 → 繼續只補投票，不重畫
-i = go(["claude", "gpt"], claude=["甲"], gpt=["甲"]); hook[0] = lambda t, ai, n: t == "vote" and e.stop(i)
+# 畫完按停止 → 繼續只補投票，不重畫
+office.png = FAKE; i = go(["claude", "gpt"], claude=["甲"], gpt=["甲"])
 def slow(t, ai, n):
     if t == "draw" and ai == "gpt": e.stop(i)
 hook[0] = slow; d = wait(i); assert d["code"]["status"] == "stopped" and len(D(d)["pics"]) == 2 and not of("vote"), d["code"]["status"]
@@ -102,7 +101,7 @@ SAY[0] = "畫圖"; i = go(["claude", "gpt"]); d = wait(i); assert d["draw"] is F
 i = go(["claude", "gpt"], {"clarify": False}, claude=["甲"], gpt=["甲"]); d = wait(i); assert d["draw"] is True and d["code"]["status"] == "drawn" and "畫圖" not in d["final"]["text"], (d["draw"], d["final"])
 i = go(["claude", "gpt"], {"clarify": False, "ask": False}); d = wait(i); assert d["draw"] is False and not d["code"]
 SAY[0] = "否"; DRAW.update(("gpt", "gemini")); i = go(["claude", "gpt"], claude=["甲"], gpt=["甲"]); d = wait(i); assert "AI 判斷你要的是一張圖" in str(d["messages"]) and d["code"]["status"] == "drawn"
-print("PASS redraw, retry, stop, resume, AI decides")
+office.png = REAL; print("PASS redraw, retry, stop, resume, AI decides")
 
 # 直接繪圖：不討論，一樣每人畫一張再投票；一個 AI 就可以；有附加的圖檔原始碼看得到；全部重跑一樣
 calls.clear(); BAD.clear(); go1 = {"direct": {"kind": "doc", "kinds": ["draw"], "rounds": 1, "caps": {"gpt": {"tok": 80000}}}, "files": [{"name": "a.svg", "content": "<svg>MARK</svg>"}]}

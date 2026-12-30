@@ -1,4 +1,5 @@
 # AI 工作途中使用者補充：下一個 AI 看得到、沒看過的人要再說一次、寫程式和做文件會照著改
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, os, time, json, tempfile, zipfile
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine as e, providers as p, storage, office

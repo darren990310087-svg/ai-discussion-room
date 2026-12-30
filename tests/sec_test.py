@@ -1,3 +1,4 @@
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import http.client, json, os, sys, tempfile, threading
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, main, providers  # noqa
@@ -73,6 +74,9 @@ check("path traversal", req("GET", "/..%2f..%2fmain.py")[0] == 404 and req("GET"
 import tempfile; near, was = tempfile.mkdtemp(), main.UI_DIR; main.UI_DIR = os.path.join(near, "ui")
 for n in ("ui", "ui2"): os.makedirs(os.path.join(near, n)); open(os.path.join(near, n, "x.js"), "w").write("1")
 check("sibling folder with a similar name", req("GET", "/x.js")[0] == 200 and req("GET", "/../ui2/x.js")[0] == 404 and req("GET", "/..\\ui2\\x.js")[0] == 404); main.UI_DIR = was
-check("open-url not whitelisted ignored", req("POST", "/api/open-url", T, json.dumps({"url": "file:///C:/Windows/System32/calc.exe"}))[0] == 200)
+shown = []; main.loginwin.show = lambda url, **k: shown.append(url)   # 不會真的打開
+for bad in ("file:///C:/Windows/System32/calc.exe", "https://claude.ai.evil.com/", "http://claude.ai/", "javascript:alert(1)", ""): req("POST", "/api/open-url", T, json.dumps({"url": bad}))
+check("open-url not whitelisted ignored " + str(shown), not shown)
+req("POST", "/api/open-url", T, json.dumps({"url": "https://claude.ai/x"})); check("open-url whitelisted opened", shown == ["https://claude.ai/x"])
 srv.shutdown()
 print("ALL OK" if ok else "SOME FAILED")

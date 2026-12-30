@@ -1,4 +1,5 @@
 # 下載 → 另一台電腦匯入：內容完整、不會蓋掉既有的、壞檔和惡意檔擋得住、匯入後能接著討論
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, os, json, time, tempfile, copy
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, providers, storage

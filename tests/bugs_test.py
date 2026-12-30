@@ -281,9 +281,11 @@ def 畫面():
     o = json.loads(r.stdout); assert (o["writes"], o["left"], o["renders"], o["feed"], o["label"]) == (1, "892", 0, "", "5"), o
 @test
 def 手機選的模型():
-    seen = []; keep = P.ai_info; P.ai_info = lambda ai, cfg, **k: seen.append(cfg["claude_model"]) or {}
-    h = types.SimpleNamespace(path="/api/ai-info?ai=claude", _cfg=lambda: {"claude_model": "手機選的"}, headers={}, _send=lambda *a, **k: None); main.STATE["user"] = U
-    src = open(os.path.join(APP, "main.py"), encoding="utf-8").read(); P.ai_info = keep; assert re.search(r'path == "/api/ai-info".*\n\s+return self\._send\(200, providers\.ai_info\(ai, self\._cfg\(\)', src)
+    seen = []; keep = P.ai_info, main.STATE.get("user"); P.ai_info = lambda ai, cfg, **k: seen.append(cfg["claude_model"]) or {}; main.STATE["user"] = U
+    class H(main.PhoneHandler):
+        path = "/api/ai-info?ai=claude"; __init__ = lambda s: None; _host_ok = _authed = lambda s: True; _beat = lambda s: None; _send = lambda s, *a, **k: None; _mine = lambda s: {"set": {"claude_model": "phone-pick"}, "prefs": {}}
+    try: main.Handler._get(H()); assert seen == ["phone-pick"], seen
+    finally: P.ai_info, main.STATE["user"] = keep
 
 # ---------- 看使用者的報告和網站時找到的 ----------
 @test

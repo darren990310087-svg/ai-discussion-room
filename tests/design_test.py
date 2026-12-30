@@ -1,4 +1,5 @@
 """AI 自己設計每一頁：固定的是風格，不是版型。App 量得出重疊、放不下、漏重點、擺法重複；使用者要別種風格時整套換掉。"""
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import json, os, re, sys, tempfile, zipfile
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, office

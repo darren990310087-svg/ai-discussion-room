@@ -1,3 +1,4 @@
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, time, os, shutil, hashlib, tempfile
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, providers, storage

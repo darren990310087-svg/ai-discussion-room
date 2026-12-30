@@ -1,3 +1,4 @@
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, time, hashlib, os, shutil, subprocess, json, types
 from unittest import mock
 sys.path.insert(0, r"C:\claude\AI討論\app")

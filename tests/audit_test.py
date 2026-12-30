@@ -1,4 +1,5 @@
 """2026-12-22 完整審查找到的問題：每一項都先在舊版重現過。"""
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import os, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.environ.get("AUDIT_APP") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import devmode, engine as e, office, providers as p, storage, syntaxcheck

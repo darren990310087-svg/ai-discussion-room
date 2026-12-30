@@ -1,4 +1,5 @@
 # 中途附加：回答 AI 的問題、途中補充、修正意見，都跟提問時一樣能附檔案；還沒寫程式前也能加專案資料夾
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import sys, os, time, json, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
 import engine as e, providers as p, storage

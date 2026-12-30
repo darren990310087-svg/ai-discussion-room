@@ -1,4 +1,5 @@
 """做成簡報 / Word 的流程：分工順序、交接、審稿退回給對的人、額度與停止、不蓋掉使用者改過的檔案。AI 和瀏覽器都是假的。"""
+import guard.sitecustomize  # noqa  單獨執行時也不碰真正的紀錄
 import json, os, re, shutil, sys, tempfile, threading, time
 sys.path.insert(0, r"C:\claude\AI討論\app")
 import engine, office, providers, storage
