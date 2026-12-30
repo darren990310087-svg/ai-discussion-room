@@ -27,7 +27,7 @@ def render(edge, svg_text, size, work):
     with open(html, "w", encoding="utf-8") as f:
         f.write("<!doctype html><style>html,body{margin:0;background:transparent;overflow:hidden}"
                 f"svg{{width:{size}px;height:{size}px;display:block}}</style>{svg_text}")
-    subprocess.run([edge, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
+    subprocess.run([edge, "--headless=new", "--do-not-de-elevate", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
                     "--default-background-color=00000000", f"--window-size={size},{size}",
                     f"--user-data-dir={os.path.join(work, 'profile')}", f"--screenshot={png}",
                     "file:///" + html.replace("\\", "/")], capture_output=True, timeout=60)

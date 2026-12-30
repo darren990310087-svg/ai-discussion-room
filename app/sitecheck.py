@@ -148,7 +148,7 @@ def _open(exe, port, page, shot):
     try:
         rules = ",".join([f"MAP {HOST} 127.0.0.1:{port}", *(f"MAP {x} ~NOTFOUND" for x in LOCAL)])
         # 視窗要比網頁高：瀏覽器的外框會佔掉約 150，不夠高時固定在底部的選單不會出現在圖裡
-        args = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-sync",
+        args = [exe, "--headless=new", "--do-not-de-elevate", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-sync",
                 "--hide-scrollbars", "--mute-audio", "--no-proxy-server", "--deny-permission-prompts", f"--host-resolver-rules={rules}", f"--user-data-dir={os.path.join(work, 'profile')}",
                 f"--window-size={WIDE + 20 + PHONE},{TALL + 200}", "--virtual-time-budget=9000", f"--screenshot={shot}", "--dump-dom", f"http://{HOST}/__arena?p={urllib.parse.quote(page.replace(os.sep, '/'))}"]
         try:

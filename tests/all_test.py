@@ -59,7 +59,7 @@ def browse(folder, script):
     page = os.path.join(folder, "_test.html"); html = open(os.path.join(folder, "index.html"), encoding="utf-8").read()
     with open(page, "w", encoding="utf-8") as f: f.write(html + f"<script>addEventListener('load',()=>setTimeout(()=>{{let r;try{{r=(()=>{{{script}}})()}}catch(x){{r='錯誤 '+x}}document.body.innerHTML='';document.body.textContent='GOT['+r+']GOT'}},400))</script>")
     try:
-        r = subprocess.run([office.find_browser("chrome") or office.find_browser("edge"), "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--host-resolver-rules=MAP * ~NOTFOUND", f"--user-data-dir={tempfile.mkdtemp()}", "--virtual-time-budget=4000", "--dump-dom", "file:///" + page.replace("\\", "/")], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+        r = subprocess.run([office.find_browser("chrome") or office.find_browser("edge"), "--headless=new", "--do-not-de-elevate", "--disable-gpu", "--no-first-run", "--disable-extensions", "--host-resolver-rules=MAP * ~NOTFOUND", f"--user-data-dir={tempfile.mkdtemp()}", "--virtual-time-budget=4000", "--dump-dom", "file:///" + page.replace("\\", "/")], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
     finally: os.remove(page)
     m = re.search(r"GOT\[(.*?)\]GOT", r.stdout.decode("utf-8", "replace"), re.S); assert m, "網頁沒有回應"; return m[1]
 def xml(path):

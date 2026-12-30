@@ -143,7 +143,8 @@ def _check_js(snips, missed, timeout=60):
         page = os.path.join(work, "check.html")
         with open(page, "w", encoding="utf-8") as f:
             f.write(_CHECKER.replace("__SNIPS__", blob))
-        args = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+        # App 用系統管理員身分執行時，Edge 會換成一般身分重開，拿不到結果：叫它不要換。只用在 App 自己做的網頁，上網查資料的不加（用管理員身分開外面的網頁太危險）
+        args = [exe, "--headless=new", "--do-not-de-elevate", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                 "--disable-extensions", "--disable-background-networking", "--disable-sync",
                 f"--user-data-dir={os.path.join(work, 'profile')}", "--dump-dom",
                 "file:///" + page.replace("\\", "/")]

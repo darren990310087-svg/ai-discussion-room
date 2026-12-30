@@ -143,10 +143,10 @@ assert json.loads(r.stdout or "0") == [False, True, False, True, False, True, Fa
 class Win:
     args, code = [main.WINDOW], None
     def poll(self): return self.code
-wins = []
+wins, closed = [], []   # closed：叫 ego 關掉的那一刻還有沒有工作
 def opened(*a, **k): wins.append(Win()); return wins[-1]
 phone.start(main.phone_port()); assert until(lambda: phone._now["state"] == "ready"), phone._now
-with mock.patch.object(main, "open_window", opened), mock.patch.object(main.providers, "warm_up", lambda c: None), mock.patch.object(main.providers, "kill_all", lambda: None), mock.patch.object(main.websearch, "watch_ego", lambda: None), mock.patch.object(main.websearch, "close_ego", lambda: None), mock.patch.object(main, "only_one", lambda: main._k.CreateEventW(None, False, False, None)) as _:
+with mock.patch.object(main, "open_window", opened), mock.patch.object(main.providers, "warm_up", lambda c: None), mock.patch.object(main.providers, "kill_all", lambda: None), mock.patch.object(main.websearch, "watch_ego", lambda: None), mock.patch.object(main.websearch, "close_ego", lambda: closed.append(bool(main.engine._running))), mock.patch.object(main, "only_one", lambda: main._k.CreateEventW(None, False, False, None)) as _:
     show = []; main.only_one = lambda real=main.only_one: show.append(real()) or show[0]
     t = threading.Thread(target=main.main, daemon=True); t.start(); assert until(lambda: wins and phone._now["state"] == "ready"); time.sleep(.3); assert phone.is_on()
     phone._now.update(state="error", host="", at=0.0); assert until(lambda: phone._now["state"] == "ready"), phone._now   # 剛開機沒接上：沒人打開設定頁也要自己接好
@@ -157,7 +157,8 @@ with mock.patch.object(main, "open_window", opened), mock.patch.object(main.prov
     # 按 X 只是藏到右下角：再開一次 App 會把它叫出來；在圖示選「結束」才馬上停
     said = []; Win.stdin = type("In", (), {"write": lambda self, x: said.append(x.strip()), "flush": lambda self: None})()
     show.clear(); wins.clear(); t = threading.Thread(target=main.main, daemon=True); t.start(); assert until(lambda: b"idle" in said), said
-    main.engine._running["x"] = 1; assert until(lambda: b"busy" in said); del main.engine._running["x"]
+    main.engine._running["x"] = 1; assert until(lambda: b"busy" in said); closed.clear(); time.sleep(2.5); assert not closed; del main.engine._running["x"]; assert until(lambda: closed == [False])   # 有工作時不關 ego，做完就關
     main._k.SetEvent(show[0]); assert until(lambda: b"show" in said) and len(wins) == 1 and t.is_alive()
-    wins[0].code = main.QUIT; t.join(8); assert not t.is_alive() and not phone.is_on() and len(wins) == 1
+    main.engine._running["x"] = 1; closed.clear()   # 查到一半就結束 App：也要叫 ego 關掉
+    wins[0].code = main.QUIT; t.join(8); del main.engine._running["x"]; assert closed == [True] and not t.is_alive() and not phone.is_on() and len(wins) == 1
 print("PASS phone drops when the window closes")

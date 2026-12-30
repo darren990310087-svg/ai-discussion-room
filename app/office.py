@@ -385,7 +385,7 @@ def png(svg, path, bg="", tall=1.2):
             f.write('<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" '
                     f"content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'\">" "<style>html,body{margin:0;overflow:hidden;"
                     "background:transparent}text,tspan{font-family:'Microsoft JhengHei',sans-serif!important}body>svg{display:block;width:1200px;height:%dpx}</style>" % h + svg + f'<script nonce="{nonce}">const BG={json.dumps(_lum(bg) if bg else None)};{_MEASURE}</script>')
-        args = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+        args = [exe, "--headless=new", "--do-not-de-elevate", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                 "--disable-extensions", "--disable-background-networking", "--disable-sync", "--hide-scrollbars",
                 f"--user-data-dir={os.path.join(work, 'profile')}", f"--window-size=1200,{h}",
                 "--force-device-scale-factor=2", "--default-background-color=00000000", f"--screenshot={shot}", "--dump-dom",

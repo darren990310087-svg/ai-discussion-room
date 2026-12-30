@@ -61,8 +61,9 @@ def available() -> bool:
     return bool(find_ego())
 
 
-# ---------------- App 叫起來的 ego，App 結束時幫忙關掉；使用者自己打開的、或用過的都不關 ----------------
+# ---------------- App 叫起來的 ego，工作做完或 App 結束時幫忙關掉；使用者自己打開的、或用過的都不關 ----------------
 _ours = {"pid": 0, "busy": 0, "tick": 0, "hits": 0, "tabs": ""}   # App 叫起來的 ego；正在查幾次；上次看到的操作時間；使用者在 ego 裡操作了幾次；剛叫起來時使用者的分頁
+_ego_lock = threading.Lock()   # 正在關時又要查：等它關完再叫起來；正在叫起來時 App 要結束：等它起來再關
 _USED = 3   # 每 2 秒看一次，有 3 次正在操作 ego 就算用過。ego 被叫起來時會自己跳到最前面，切回 App 的那一兩下不算
 TABS = """const tabs = JSON.stringify((await listTaskSpaces()).filter((s) => !String(s.name).startsWith("AI協作討論室")).map((s) => [s.id, s.ownership, s.recentTabTitles]));
 """
@@ -116,14 +117,26 @@ def watch_ego():
 
 
 def close_ego():
-    """App 要結束了：ego 是 App 叫起來的、還是同一個、使用者沒用過，才關。"""
-    if _ours["pid"] and _ours["tabs"] and _ours["hits"] < _USED and _ego_pid() == _ours["pid"]:
-        _node(CLOSE % json.dumps(_ours["tabs"]))   # 關不掉就留著，不能強制結束：使用者的分頁會不見
+    """工作都做完、或 App 要結束了：ego 是 App 叫起來的、還是同一個、使用者沒用過，才關。只試一次，沒關就留給使用者。"""
+    with _ego_lock:
+        pid, _ours["pid"] = _ours["pid"], 0
+        if pid and _ours["tabs"] and _ours["hits"] < _USED and _ego_pid() == pid:
+            _node(CLOSE % json.dumps(_ours["tabs"]))   # 關不掉就留著，不能強制結束：使用者的分頁會不見
+            for _ in range(50):   # 等它真的結束，下一次查資料才會重新叫起來
+                if _ego_pid() != pid:
+                    break
+                time.sleep(0.1)
 
 
-def _node(script):
+def _remember():
+    """ego 是 App 叫起來的：記住是哪一個、使用者有哪些分頁（ego 還沒開的話會順便叫起來）。"""
+    m = re.search(r"^TABS(.*)$", _node(TABS + 'console.log("TABS" + tabs);', 30), re.M)
+    _ours.update(pid=_ego_pid(), hits=0, tabs=m.group(1).strip() if m else "")
+
+
+def _node(script, timeout=8):
     try:
-        r = subprocess.run([find_ego(), "nodejs"], input=script, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, creationflags=CREATE_NO_WINDOW)
+        r = subprocess.run([find_ego(), "nodejs"], input=script, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=CREATE_NO_WINDOW)
         return r.stdout + r.stderr   # ego 的 console.log 會印在 stderr
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -164,8 +177,11 @@ def search(queries, space="AI協作討論室查資料", per_query=2, chars=2500,
     with open(_script_path(), encoding="utf-8") as f:
         body = f.read()
     script = f"const job = {json.dumps(job, ensure_ascii=True)};\n" + body
-    fresh = not _ego_pid()   # 現在沒開：等一下出現的就是 App 叫起來的
-    _ours["busy"] += 1
+    with _ego_lock:
+        fresh = not _ego_pid()   # 現在沒開：等一下出現的就是 App 叫起來的
+        _ours["busy"] += 1
+        if fresh:
+            _remember()   # 先記住再查：查到一半 App 就結束，也知道要關
     try:
         r = subprocess.run([exe, "nodejs"], input=script, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, creationflags=CREATE_NO_WINDOW)
@@ -173,9 +189,9 @@ def search(queries, space="AI協作討論室查資料", per_query=2, chars=2500,
         return {"ok": False, "error": "ego 查資料逾時", "results": []}
     finally:
         _ours["busy"] -= 1
-        if fresh:
-            m = re.search(r"^TABS(.*)$", _node(TABS + 'console.log("TABS" + tabs);'), re.M)
-            _ours.update(pid=_ego_pid(), hits=0, tabs=m.group(1).strip() if m else "")
+        with _ego_lock:
+            if fresh and _ours["pid"] and _ego_pid() == _ours["pid"]:   # 剛叫起來時分頁可能還沒載完，再記一次；已經關掉的不能又叫起來
+                _remember()
     out = (r.stdout or "") + (r.stderr or "")
     a = out.find(MARK)
     b = out.find(MARK, a + len(MARK)) if a >= 0 else -1

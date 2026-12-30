@@ -57,6 +57,7 @@ def public_config(cfg, wait=True):
     c["pct_ais"] = list(providers.PCT_AIS)   # 查得到剩餘 % 的 AI（其他的用 Token 數當上限）
     c["cli"] = providers.cli_state(cfg, wait)   # 每個 AI 各自的安裝 / 登入狀態（None = 檢查中）
     c["ego"] = websearch.available()   # 有沒有裝 ego lite（上網查資料的「ego 瀏覽器」選項）
+    c["admin"] = bool(ctypes.windll.shell32.IsUserAnAdmin())   # 用系統管理員身分執行：Edge 打不開要跑程式的網頁，畫面要提醒
     c["ui_prefs"] = storage.load_prefs()   # 上次開新問題時的選擇
     c["rules"] = {k: engine.rules_status(cfg[v], k) for k, v in engine.RULE_KEYS.items()}   # 已加入的常駐規則檔（畫面上的清單，三種模式各一份）
     c["config_bad"] = "".join(storage.config_bad)   # 設定檔壞掉、已改用預設值：原檔的新名稱
@@ -737,6 +738,8 @@ def main():
             if asked and tell(proc, "show"):   # 視窗藏在右下角：叫出來
                 asked = 0
             websearch.watch_ego()
+            if not busy():
+                websearch.close_ego()   # 工作都做完了：不用等 App 結束
         elif phone.is_on() and proc is not None and proc.args[0] == WINDOW:   # 視窗關了，手機馬上斷開；背景多留 30 秒只是等使用者重開。Chrome 會換手，行程結束不代表視窗關了
             phone.stop(forget=False)
         if asked and not STATE.get("quit"):

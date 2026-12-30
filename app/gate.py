@@ -184,9 +184,14 @@ def check(claims, user, pages, lines_of, opened=None, asked=()):
 
 
 def backs(claim, now):
-    """這個依據講的是不是答案裡的同一個數字：編號是 AI 對的，數字對不上就不能拿來撐可信度。"""
-    want, got = ({n for n in re.findall(_NUM, _flat(t)) if len(n) > 1} for t in (now, f"{claim['text']} {claim['quote']}"))
-    return not want or bool(want & got)
+    """這個依據講的是不是同一個答案：編號是 AI 對的，對不上就不能拿來撐可信度。
+    數字要全部出現在原文裡（只有年份可以寫在說法裡）；沒有數字的，用詞要有四成一樣。寧可少算，不可以多算。"""
+    said, quote = (_flat(t) for t in (f"{claim['text']} {claim['quote']}", claim["quote"]))
+    want, words = set(re.findall(_NUM, _flat(now))), _words(_flat(now))
+    if want:
+        main = {n for n in want if not re.fullmatch(r"(19|20)\d\d", n)} or want
+        return main <= set(re.findall(_NUM, quote)) and want <= set(re.findall(_NUM, said))
+    return bool(words) and len(words & _words(said)) >= .4 * len(words)
 
 
 def origins(claims):

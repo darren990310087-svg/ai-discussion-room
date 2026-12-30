@@ -172,7 +172,22 @@ f, seen, note = blind([it("甲", "5", "推理"), it("乙", "台北")], [got(1, "
 f, seen, note = blind([it("甲", "5", "推理")], [got(1, "6")], [got(1, "7")]); assert f["basis"][0]["redo"] == "未確認" and f["basis"][0]["now"] == "5" and "更正" not in f["text"]   # 兩次不一樣不能改
 f, seen, note = blind([it("甲", "5", "推理")], p.ProviderError("壞了")); assert "redo" not in f["basis"][0] and f["text"] == "整理好的" and not note
 assert blind("壞的")[0]["basis"] == blind([])[0]["basis"] == blind([{"item": "", "now": None}, 3])[0]["basis"] == []
+# 多寫的字會改變意思的不算一樣；單位、說明照樣算一樣
+for a, b in (("5", "-5"), ("5", "−5"), ("3 天內", "超過 3 天內"), ("5%", "減少 5%"), ("是 5", "不是 5"), ("10", "10 以上"), ("3 天", "3 天前")): assert not e.same_answer(a, b) and not e.same_answer(b, a), (a, b)
+for a, b in (("-5", "-5 度"), ("30", "大約 30 小時"), ("5 座", "共 5 座"), ("5%", "增加 5%")): assert e.same_answer(a, b) and e.same_answer(b, a), (a, b)
+# 依據要真的有這個答案：只有年份一樣、只有一位數也要比、沒有數字的看用詞
+c = lambda text, quote: {"text": text, "quote": quote, "source": U1}
+for now, x, want in (("2024 年 2,340 萬人", c("2024 年人口", "人口是 2,100 萬人"), False), ("2024 年 2,340 萬人", c("2024 年人口", "人口是 2340 萬人"), True), ("2024 年 2,340 萬人", c("2020 年人口", "人口是 2340 萬人"), False), ("99 公里", c("長 99 公里", "總長 88 公里"), False),
+                     ("9 座", c("", "一共 5 座"), False), ("2024 年", c("", "2024 年成立"), True), ("坎培拉", c("", "雪梨是最大的城市"), False), ("坎培拉", c("首都是坎培拉", "Canberra is the capital"), True), ("是", c("", "這是真的"), False)): assert gate.backs(x, now) is want, (now, x)
+# 改正事實：附的原文是真的，但沒有寫到新的答案 → 不能改
+for now, new in (("77 公里", "99 公里"), ("雪梨", "坎培拉")):
+    f, seen, note = blind([it("甲", now)], [got(1, new, source="https://c.tw", quote="總長度是 88 公里整")], [got(1, new)]); assert (f["basis"][0]["now"], f["basis"][0]["from"], f["basis"][0]["redo"]) == (now, [], "未確認") and "更正" not in f["text"], f
+f, seen, note = blind([it("甲", "5", "推理")], [got(1, "-5")], [got(1, "-5")]); assert f["basis"][0]["redo"] == "改正" and f["basis"][0]["now"] == "-5"   # 正負號算錯要抓到
+f, seen, note = blind([it("甲", "5", "推理")], [got(1, "9")], [got(1, "9")], text="【答案】1995 年的題目，共 5 隻"); assert "- 甲：9" in f["text"], f["text"]   # 1995 裡的 9 不算寫對了
 assert gate.origins([{"source": U1, "quote": "同一句轉載的話"}, {"source": U2, "quote": "同一句 轉載的話"}, {"source": "a.py:3", "quote": "x"}, {"source": "a.py:9", "quote": "y"}, {"source": "使用者", "quote": "z"}]) == ["a.com", "a.py", "你提供的內容"]
+# 用系統管理員身分執行時，Edge 會換身分重開、拿不到結果：App 自己的網頁叫它不要換，外面的網頁不可以
+for n, want in (("office", 1), ("syntaxcheck", 1), ("sitecheck", 1), ("websearch", 0)): src = open(os.path.join(os.path.dirname(e.__file__), n + ".py"), encoding="utf-8").read(); assert src.count('"--headless=new"') == 1 and src.count('"--do-not-de-elevate"') == want, n
+keep = p.cli_state; p.cli_state = lambda *a, **k: {}; assert isinstance(main.public_config(storage.load_config(), wait=False)["admin"], bool); p.cli_state = keep
 if shutil.which("node"):
     fn = JS[JS.index("const basisList"):JS.index("const claimList")]; row = lambda **k: {"item": "<b>", "now": "5", "fact": True, "from": [], **k}
     h = subprocess.run(["node", "-e", "const esc = (s) => String(s).replace(/</g, '&lt;');" + fn + f"console.log(basisList({json.dumps([row(**{'from': ['a', 'b']}), row(**{'from': ['a']}), row(), row(fact=False, redo='確認'), row(**{'from': ['a', 'b']}, redo='未確認')])}))"], capture_output=True, text=True, encoding="utf-8").stdout

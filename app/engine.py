@@ -1122,11 +1122,15 @@ def apply_file_blocks(folder: str, text: str, refused=None, blocked=None, failed
 JSON_TAIL = re.compile(r"```json\s*(\{.*?\})\s*```|(\{[^{}]*\"(?:stance|questions|approve|read|proposal|worth|items|pages|add|done|user)\"[\s\S]*\})\s*$", re.S)
 
 
+FLIP = re.compile(r"[-−–<>≤≥不非未沒無負減降跌虧逾前後]|[大小多少高低早晚]於|以[上下內外]|超過|至[少多]|最[多少]")   # 多寫了這些，意思就不一樣：-5 和 5、超過 3 天和 3 天
+
+
 def same_answer(a, b):
-    """兩個短答案是不是同一個：不管空白和標點；一個多寫了單位（30 和 30 小時）也算，數字不同就不算。"""
+    """兩個短答案是不是同一個：不管空白和標點；一個多寫了單位（30 和 30 小時）也算，數字不同、或多寫的字會改變意思就不算。"""
     a, b = (gate._norm(x).strip("。.，,、；;：:*") for x in (a, b))
     num = lambda s: re.findall(r"\d+(?:\.\d+)?", s)
-    return bool(a and b) and (a == b or bool(num(a)) and num(a) == num(b) and (a in b or b in a))
+    a, b = sorted((a, b), key=len)
+    return bool(a) and (a == b or bool(num(a)) and num(a) == num(b) and a in b and not FLIP.search(b.replace(a, " ", 1)))
 
 
 def judged(redo):
@@ -2662,7 +2666,7 @@ stance=agree 代表你完全接受上一位的 proposal：proposal 只寫「同�
                 got = {x.get("n"): x for x in self.judge(on[0], given + "\n\n# 請回答這幾項\n" + "\n".join(f"{n}. {x['item']}" for n, x in enumerate(pick, 1)) + f"""
 
 每一項都自己從頭來：{JUDGE_HOW}
-source 和 quote：事實要附，source 寫網址，quote 從那個網頁照抄至少 {gate.MIN_QUOTE} 個字；看不到原文時 quote 留空。推理就都留空。
+source 和 quote：事實要附，source 寫網址，quote 從那個網頁照抄至少 {gate.MIN_QUOTE} 個字，要直接寫出這個答案；看不到原文時 quote 留空。推理就都留空。
 ```json
 {{"redo": [{{"n": 1, "answer": "只寫結論本身，40 字內，理由寫在 how", "how": "關鍵步驟或依據，80 字內", "source": "", "quote": ""}}]}}
 ```""", "redo", web=True)}
@@ -2677,7 +2681,7 @@ source 和 quote：事實要附，source 寫網址，quote 從那個網頁照抄
             of, src = x["of"], []
             if x["mark"] == "改正" and of["fact"]:
                 claim = {"text": f"{of['item']} {x['answer']}", "source": x.get("source", ""), "quote": x.get("quote", "")}
-                src = gate.origins([c for c in (self.gate(on[0], "```json\n" + json.dumps({"claims": [claim]}, ensure_ascii=False) + "\n```", ())[0] or [])[:1] if c["ok"] and not c["why"] and gate.backs(c, x["answer"])])
+                src = gate.origins([c for c in (self.gate(on[0], "```json\n" + json.dumps({"claims": [claim]}, ensure_ascii=False) + "\n```", ())[0] or [])[:1] if c["ok"] and not c["why"] and gate.backs({**c, "text": ""}, x["answer"])])   # 說法是 App 用答案拼的，只能看原文
                 if not src:
                     x.update(mark="未確認", how=f"重新查了兩次都是 {x['answer']}，但沒有 App 核對得到的來源", answer=of["now"])
             of["redo"] = x["mark"]
@@ -2764,7 +2768,7 @@ source 和 quote：事實要附，source 寫網址，quote 從那個網頁照抄
                 if status != "stopped" and not final["reason"]:
                     text = self.check_final(text, msgs, tail)
                 # 真的發生過：重新算對了，整理的人還是寫舊的。shortcut: 只看答案有沒有出現在文字裡，太長的答案不比，要更準再逐項對照
-                lost = [x for x in redo if x["mark"] != "未確認" and len(x["answer"]) <= 20 and gate._norm(x["answer"]) not in gate._norm(text)]
+                lost = [x for x in redo if x["mark"] != "未確認" and len(x["answer"]) <= 20 and not gate._has(text, x["answer"])]
                 if lost:
                     text += "\n\n**更正（以這裡為準）**\n" + "\n".join(f"- {x['item']}：{x['answer']}" for x in lost)
                 final["text"] = text.strip() + ("\n\n**要做的項目**\n" + "\n".join(f"- {x}" for x in final["items"]) if final["items"] else "")
