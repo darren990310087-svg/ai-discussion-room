@@ -1,7 +1,7 @@
 //! App 的視窗，由 main.py 啟動。
 //! aidiscuss-window.exe <網址> <資料夾>：主畫面，用 Windows 內建的 WebView2 顯示本機的網頁。
-//! 　main.py 從標準輸入告訴它：busy 有工作在做、idle 沒有、show 把視窗叫出來。
-//! 　按 X 只是藏到右下角，在那個圖示按右鍵選「結束」才會真的結束。
+//! 　main.py 從標準輸入告訴它：busy 有工作在做、idle 沒有、show 把視窗叫出來、bye 要關掉它了。
+//! 　App 開著時右下角一直有圖示；按 X 只是把視窗藏起來，在圖示按右鍵選「結束」才會真的結束。
 //! aidiscuss-window.exe --pick folder|files|import：選資料夾或檔案，選到的位置一行一個印出來；取消就什麼都不印。
 #![windows_subsystem = "windows"]
 use std::{env, io::BufRead, process::{Command, exit}, sync::atomic::{AtomicBool, Ordering::SeqCst}, thread};
@@ -22,8 +22,8 @@ use windows::{
             Shell::{Common::COMDLG_FILTERSPEC, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH},
             Shell::{DefSubclassProc, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, SetWindowSubclass, Shell_NotifyIconW},
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow, GetSystemMetrics, HICON, IMAGE_ICON, LR_SHARED, LoadImageW, MF_STRING, PostMessageW, RegisterWindowMessageW,
-                SM_CXSMICON, SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WM_APP, WM_CLOSE, WM_LBUTTONUP, WM_RBUTTONUP,
+                AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow, GetSystemMetrics, HICON, IMAGE_ICON, IsIconic, LR_SHARED, LoadImageW, MF_STRING, PostMessageW, RegisterWindowMessageW,
+                SM_CXSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WM_APP, WM_CLOSE, WM_LBUTTONUP, WM_RBUTTONUP,
             },
         },
     },
@@ -36,19 +36,20 @@ const NO_WEBVIEW: i32 = 3; // main.py 看到這個代碼，會改用 Chrome 或 
 
 const QUIT: i32 = 4; // 使用者在右下角選「結束」：main.py 看到就停止工作、馬上結束
 const TRAY: u32 = WM_APP + 71; // 右下角圖示被點了
-const WORD: u32 = WM_APP + 72; // main.py 說了一句話：0 idle、1 busy、2 show、3 main.py 不在了
+const WORD: u32 = WM_APP + 72; // main.py 說了一句話：0 idle、1 busy、2 show、3 main.py 不在了、4 bye
 static BUSY: AtomicBool = AtomicBool::new(false);
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 static TOLD: AtomicBool = AtomicBool::new(false); // 「藏到右下角」的通知，每次開 App 只說一次
 
-fn tray(hwnd: HWND, todo: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE, tell: &str) {
+/// 更新右下角的圖示，還沒有就放一個。tell：順便跳出的通知。
+fn tray(hwnd: HWND, tell: &str) {
     fn put(to: &mut [u16], text: &str) {
         for (a, b) in to.iter_mut().zip(text.encode_utf16()) {
             *a = b;
         }
     }
     let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: 1, uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP, uCallbackMessage: TRAY, ..Default::default() };
-    put(&mut n.szTip, if BUSY.load(SeqCst) { "AI協作討論室：背景工作中" } else { "AI協作討論室：目前沒有工作" });
+    put(&mut n.szTip, if BUSY.load(SeqCst) { "AI協作討論室：工作中" } else { "AI協作討論室：目前沒有工作" });
     if !tell.is_empty() {
         n.uFlags |= NIF_INFO;
         put(&mut n.szInfoTitle, "AI協作討論室");
@@ -59,15 +60,22 @@ fn tray(hwnd: HWND, todo: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE, tell: 
         if let Ok(i) = GetModuleHandleW(None).and_then(|m| LoadImageW(Some(m.into()), PCWSTR(1 as _), IMAGE_ICON, size, size, LR_SHARED)) {
             n.hIcon = HICON(i.0);
         }
-        let _ = Shell_NotifyIconW(todo, &n);
+        if !Shell_NotifyIconW(NIM_MODIFY, &n).as_bool() {
+            let _ = Shell_NotifyIconW(NIM_ADD, &n);
+        }
     }
+}
+
+/// 拿掉圖示。視窗程式結束前沒有拿，圖示會留到滑鼠移過去才消失。
+fn untray(hwnd: HWND) {
+    let n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: 1, ..Default::default() };
+    let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &n) };
 }
 
 fn open(hwnd: HWND) {
     HIDDEN.store(false, SeqCst);
-    tray(hwnd, NIM_DELETE, "");
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
         let _ = SetForegroundWindow(hwnd);
     }
 }
@@ -93,7 +101,7 @@ unsafe extern "system" fn watch(hwnd: HWND, msg: u32, a: WPARAM, b: LPARAM, _: u
         WM_CLOSE => {
             if !HIDDEN.swap(true, SeqCst) {
                 let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
-                tray(hwnd, NIM_ADD, if TOLD.swap(true, SeqCst) { "" } else { "App 還在背景執行。點這個圖示可以打開，按右鍵可以結束。" });
+                tray(hwnd, if TOLD.swap(true, SeqCst) { "" } else { "App 還在背景執行。點這個圖示可以打開，按右鍵可以結束。" });
             }
             return LRESULT(0);
         }
@@ -103,29 +111,29 @@ unsafe extern "system" fn watch(hwnd: HWND, msg: u32, a: WPARAM, b: LPARAM, _: u
             if go == 1 {
                 open(hwnd);
             } else if go == 2 {
-                tray(hwnd, NIM_DELETE, "");
+                untray(hwnd);
                 exit(QUIT);
             }
             return LRESULT(0);
         }
         WORD => {
-            let hidden = HIDDEN.load(SeqCst);
             match a.0 {
                 2 => open(hwnd),
-                3 if hidden => {
-                    tray(hwnd, NIM_DELETE, "");
+                3 if HIDDEN.load(SeqCst) => {
+                    untray(hwnd);
                     exit(0);
                 }
+                4 => untray(hwnd),
                 n @ 0..=1 => {
-                    if BUSY.swap(n == 1, SeqCst) != (n == 1) && hidden {
-                        tray(hwnd, NIM_MODIFY, "");
+                    if BUSY.swap(n == 1, SeqCst) != (n == 1) {
+                        tray(hwnd, "");
                     }
                 }
                 _ => {}
             }
             return LRESULT(0);
         }
-        _ if msg as usize == again && HIDDEN.load(SeqCst) => tray(hwnd, NIM_ADD, ""),
+        _ if msg as usize == again => tray(hwnd, ""),
         _ => {}
     }
     unsafe { DefSubclassProc(hwnd, msg, a, b) }
@@ -210,6 +218,7 @@ fn main() {
     unsafe {
         let _ = SetWindowSubclass(HWND(id as _), Some(watch), 1, RegisterWindowMessageW(w!("TaskbarCreated")) as usize);
     }
+    tray(HWND(id as _), "");
     thread::spawn(move || {
         let say = |n: usize| unsafe {
             let _ = PostMessageW(Some(HWND(id as _)), WORD, WPARAM(n), LPARAM(0));
@@ -219,6 +228,7 @@ fn main() {
                 "idle" => say(0),
                 "busy" => say(1),
                 "show" => say(2),
+                "bye" => say(4),
                 _ => {}
             }
         }

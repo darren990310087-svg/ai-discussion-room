@@ -753,6 +753,7 @@ def main():
                 asked = 0
             continue
         if STATE.get("quit"):   # 開發者模式「重新打包並重開」：關掉視窗，讓背景打包接手
+            tell(proc, "bye")   # 直接關掉視窗程式的話，右下角的圖示會留著
             time.sleep(1.5)     # 讓畫面先收到回應
             if proc is not None and proc.poll() is None:
                 try:
